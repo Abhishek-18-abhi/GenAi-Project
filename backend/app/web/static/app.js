@@ -814,7 +814,7 @@
     quizFlipped: false,
     quizMastered: {},
     quizLoading: false,
-    showPdfPane: true,
+    showPdfPane: typeof window !== "undefined" ? window.innerWidth > 960 : true,
     pdfViewMode: "text",
     activePage: 1,
     pagesData: [],
@@ -1382,6 +1382,21 @@
     loadPagesForSelected(docId);
     loadChatForSelected(docId);
     loadPdfBlobIfNeeded(docId);
+    closeMobileSidebar();
+  }
+
+  function openMobileSidebar() {
+    const sb = $("workspace-sidebar");
+    const bd = $("sidebar-backdrop");
+    if (sb) sb.classList.add("open");
+    if (bd) bd.classList.remove("hidden");
+  }
+
+  function closeMobileSidebar() {
+    const sb = $("workspace-sidebar");
+    const bd = $("sidebar-backdrop");
+    if (sb) sb.classList.remove("open");
+    if (bd) bd.classList.add("hidden");
   }
 
   function jumpToPage(page) {
@@ -1391,6 +1406,9 @@
     renderPdfTextPane();
     if (ws.selectedDocId && ws.pdfViewMode === "pdf") {
       loadPdfBlobIfNeeded(ws.selectedDocId);
+    }
+    if (typeof window !== "undefined" && window.innerWidth <= 960 && $("pdf-pane")) {
+      $("pdf-pane").scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }
 
@@ -1450,9 +1468,19 @@
   refreshBootstrap();
 
   // ---------- Event Wiring ----------
+  if ($("btn-mobile-sidebar")) {
+    $("btn-mobile-sidebar").addEventListener("click", openMobileSidebar);
+  }
+  if ($("btn-close-sidebar")) {
+    $("btn-close-sidebar").addEventListener("click", closeMobileSidebar);
+  }
+  if ($("sidebar-backdrop")) {
+    $("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+  }
   $("btn-library-view").addEventListener("click", () => {
     ws.viewMode = "library";
     renderTopAndVisibility();
+    closeMobileSidebar();
   });
   $("btn-back-library").addEventListener("click", () => {
     ws.viewMode = "library";
@@ -1887,8 +1915,13 @@
   $("btn-toggle-pdf").addEventListener("click", () => {
     ws.showPdfPane = !ws.showPdfPane;
     renderTopAndVisibility();
-    if (ws.showPdfPane && ws.selectedDocId && ws.pdfViewMode === "pdf") {
-      loadPdfBlobIfNeeded(ws.selectedDocId);
+    if (ws.showPdfPane) {
+      if (ws.selectedDocId && ws.pdfViewMode === "pdf") {
+        loadPdfBlobIfNeeded(ws.selectedDocId);
+      }
+      if (typeof window !== "undefined" && window.innerWidth <= 960 && $("pdf-pane")) {
+        $("pdf-pane").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
   });
   $("btn-view-text").addEventListener("click", () => {
@@ -2086,6 +2119,7 @@
       openPalette();
     } else if (e.key === "Escape") {
       closePalette();
+      closeMobileSidebar();
     }
   });
 

@@ -708,6 +708,8 @@ def test_python_served_web_ui_and_assets(tmp_path: Path) -> None:
     assert "PaperLens" in home.text
     assert "landing-view" in home.text
     assert "workspace-view" in home.text
+    assert "btn-mobile-sidebar" in home.text
+    assert "sidebar-backdrop" in home.text
     assert "landing-cat-pills" in home.text
     assert "wf-preview-modal" in home.text
     assert "/static/cards/exec-brief.svg" in home.text

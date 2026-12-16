@@ -23,6 +23,8 @@ ICON_EYE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="
 ICON_LOGOUT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>'
 ICON_USER_DEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" x2="22" y1="8" y2="13"/><line x1="22" x2="17" y1="8" y2="13"/></svg>'
 ICON_GRID = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>'
+ICON_MENU = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" x2="21" y1="6" y2="6"/><line x1="3" x2="21" y1="12" y2="12"/><line x1="3" x2="21" y1="18" y2="18"/></svg>'
+ICON_CLOSE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>'
 
 SHOWCASE_WORKFLOWS = [
     {
@@ -103,13 +105,13 @@ def _layout(title: str, body_html: str, boot_config: dict) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)}</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e1b4b'/%3E%3Cstop offset='0.55' stop-color='%234338ca'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M18 6H11a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11l-5-5Z' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='15.5' cy='17.5' r='3.5' fill='none' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='m18.2 20.2 2.2 2.2' stroke='%2338bdf8' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   {body_html}
   <div id="toast" class="toast hidden" role="status"></div>
   <script>window.DOCUMIND_BOOT = {cfg_json};</script>
-  <script src="/static/app.js?v=8" defer></script>
+  <script src="/static/app.js?v=9" defer></script>
 </body>
 </html>"""
 
@@ -383,7 +385,7 @@ def render_app_shell(
           <kbd class="kbd-badge">Filter</kbd>
         </div>
 
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div class="header-auth-actions">
           <a href="/login" class="btn btn-ghost">Sign In</a>
           <a href="/login?mode=register" class="btn btn-white">Get Started</a>
         </div>
@@ -512,7 +514,8 @@ def render_app_shell(
   <!-- VIEW B: AUTHENTICATED SAAS WORKSPACE                                -->
   <!-- ================================================================== -->
   <div id="workspace-view" class="workspace-shell{' hidden' if not force_workspace else ''}">
-    <aside class="sidebar">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+    <aside id="workspace-sidebar" class="sidebar">
       <div class="sidebar-head">
         <div class="brand-row">
           <div class="brand-icon">{ICON_BRAND}</div>
@@ -521,9 +524,14 @@ def render_app_shell(
             <span class="brand-sub">Document Intelligence</span>
           </div>
         </div>
-        <button type="button" id="btn-library-view" class="btn btn-ghost btn-sm" title="All Documents Library Grid">
-          {ICON_GRID} Library
-        </button>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" id="btn-library-view" class="btn btn-ghost btn-sm" title="All Documents Library Grid">
+            {ICON_GRID} Library
+          </button>
+          <button type="button" id="btn-close-sidebar" class="btn btn-ghost btn-sm mobile-only-btn" aria-label="Close sidebar">
+            {ICON_CLOSE}
+          </button>
+        </div>
       </div>
 
       <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
@@ -581,17 +589,20 @@ def render_app_shell(
 
     <main class="workspace-main">
       <div class="topbar">
-        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+        <div class="topbar-left">
+          <button type="button" id="btn-mobile-sidebar" class="btn btn-ghost btn-sm mobile-only-btn" aria-label="Open workspace menu">
+            {ICON_MENU} Menu
+          </button>
           <button type="button" id="btn-back-library" class="btn btn-ghost btn-sm hidden">&larr; Library</button>
-          <div id="topbar-meta" style="font-size:12px; color:#94a3b8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Workspace &bull; Library</div>
+          <div id="topbar-meta" class="topbar-meta">Workspace &bull; Library</div>
         </div>
 
         <button type="button" id="btn-open-palette" class="topbar-search-btn">
-          <span style="display:inline-flex; align-items:center; gap:7px;">{ICON_SEARCH} Search PDFs &amp; passages...</span>
+          <span style="display:inline-flex; align-items:center; gap:7px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{ICON_SEARCH} Search PDFs &amp; passages...</span>
           <kbd class="kbd-badge">Ctrl K</kbd>
         </button>
 
-        <div style="display:flex; align-items:center; gap:8px;">
+        <div class="topbar-actions">
           <button type="button" id="btn-topbar-upload" class="btn btn-primary btn-sm">{ICON_UPLOAD} Upload</button>
           <button type="button" id="btn-export-pack" class="btn btn-ghost btn-sm hidden">Export Study Pack</button>
           <button type="button" id="btn-toggle-pdf" class="btn btn-ghost btn-sm hidden">Hide PDF</button>
