@@ -33,10 +33,11 @@ def _base_url(settings: Settings) -> str:
     return url
 
 
-def _headers(origin: str) -> dict[str, str]:
-    clean_origin = (origin or "http://localhost:8000").strip().rstrip("/")
+def _headers(base: str, origin: str = "") -> dict[str, str]:
+    parsed = httpx.URL(base)
+    auth_origin = f"{parsed.scheme}://{parsed.host}" if parsed.host else (origin or "http://localhost:8000")
     return {
-        "Origin": clean_origin,
+        "Origin": auth_origin,
         "Content-Type": "application/json",
     }
 
@@ -53,7 +54,7 @@ async def neon_sign_in(
 ) -> tuple[str, str, str]:
     """Authenticate a Neon Auth user and retrieve their JWT bearer token."""
     base = _base_url(settings)
-    hdrs = _headers(origin)
+    hdrs = _headers(base, origin)
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.post(
             f"{base}/sign-in/email",
@@ -97,7 +98,7 @@ async def neon_sign_up_and_send_email_otp(
 ) -> None:
     """Create Neon Auth account and trigger 6-digit email verification OTP."""
     base = _base_url(settings)
-    hdrs = _headers(origin)
+    hdrs = _headers(base, origin)
     clean_email = email.strip()
     name = clean_email.split("@")[0] or "DocuMind User"
     async with httpx.AsyncClient(timeout=20.0) as client:
@@ -125,7 +126,7 @@ async def neon_verify_email_otp(
 ) -> None:
     """Verify email OTP with Neon Auth."""
     base = _base_url(settings)
-    hdrs = _headers(origin)
+    hdrs = _headers(base, origin)
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.post(
             f"{base}/email-otp/verify-email",
@@ -141,7 +142,7 @@ async def neon_request_password_reset(
 ) -> None:
     """Request a password reset OTP email from Neon Auth."""
     base = _base_url(settings)
-    hdrs = _headers(origin)
+    hdrs = _headers(base, origin)
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.post(
             f"{base}/email-otp/request-password-reset",
@@ -157,7 +158,7 @@ async def neon_reset_password_and_send_verify(
 ) -> None:
     """Apply new password via Neon Auth OTP and send final verification code."""
     base = _base_url(settings)
-    hdrs = _headers(origin)
+    hdrs = _headers(base, origin)
     clean_email = email.strip()
     async with httpx.AsyncClient(timeout=20.0) as client:
         reset_res = await client.post(
