@@ -148,7 +148,7 @@ class RegisterStartResponse(BaseModel):
     phone: str
     message: str
     email_delivery: Literal["smtp", "preview"]
-    phone_delivery: Literal["sms", "preview"]
+    phone_delivery: Literal["sms", "email_fallback", "preview"]
     preview_email_code: str | None = None
     preview_phone_code: str | None = None
 
@@ -222,7 +222,7 @@ class PhoneOtpStartResponse(BaseModel):
     challenge_token: str
     phone: str
     message: str
-    phone_delivery: Literal["sms", "preview"]
+    phone_delivery: Literal["sms", "email_fallback", "preview"]
     preview_phone_code: str | None = None
 
 
@@ -310,7 +310,7 @@ class NeonRegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
     phone_challenge_token: str = Field(..., min_length=10)
-    phone_code: str = Field(..., min_length=4, max_length=12)
+    phone_code: str = Field(..., min_length=4, max_length=24)
 
 
 class NeonVerifyEmailRequest(BaseModel):

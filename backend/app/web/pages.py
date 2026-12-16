@@ -103,13 +103,13 @@ def _layout(title: str, body_html: str, boot_config: dict) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)}</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e1b4b'/%3E%3Cstop offset='0.55' stop-color='%234338ca'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M18 6H11a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11l-5-5Z' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='15.5' cy='17.5' r='3.5' fill='none' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='m18.2 20.2 2.2 2.2' stroke='%2338bdf8' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   {body_html}
   <div id="toast" class="toast hidden" role="status"></div>
   <script>window.DOCUMIND_BOOT = {cfg_json};</script>
-  <script src="/static/app.js?v=7" defer></script>
+  <script src="/static/app.js?v=8" defer></script>
 </body>
 </html>"""
 
@@ -202,7 +202,7 @@ def render_login_page(
             <div class="field-head"><label for="reg-phone">Phone Number (for SMS OTP Verification)</label></div>
             <div class="input-wrap">
               <span class="input-icon">{ICON_PHONE}</span>
-              <input id="reg-phone" name="phone" type="tel" autocomplete="tel" required placeholder="+91 9876543210" class="input input-with-icon" />
+              <input id="reg-phone" name="phone" type="tel" autocomplete="tel" required placeholder="+91 Enter 10-digit mobile" class="input input-with-icon" />
             </div>
           </div>
           {_password_field("reg-password", "Create Password", "Min 8 chars (letters + numbers)", autocomplete="new-password")}
@@ -230,11 +230,11 @@ def render_login_page(
               <input id="reg-email-code" name="email_otp" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code sent to email" class="input input-with-icon" />
             </div>
           </div>
-          <div class="field">
+          <div id="wrap-reg-phone-otp" class="field">
             <div class="field-head"><label for="reg-phone-code">Phone SMS OTP Code</label></div>
             <div class="input-wrap">
               <span class="input-icon">{ICON_PHONE}</span>
-              <input id="reg-phone-code" name="phone_otp" type="text" required inputmode="numeric" maxlength="6" placeholder="6-digit SMS code sent to phone" class="input input-with-icon" />
+              <input id="reg-phone-code" name="phone_otp" type="text" required inputmode="numeric" maxlength="12" placeholder="6-digit SMS code sent to phone" class="input input-with-icon" />
             </div>
           </div>
           <button type="submit" id="btn-reg-verify" class="btn btn-primary btn-full" style="padding:11px;">

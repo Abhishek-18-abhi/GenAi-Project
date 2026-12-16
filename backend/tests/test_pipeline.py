@@ -853,3 +853,115 @@ def test_trained_nlp_modes_persistence_qa_and_quiz(tmp_path: Path) -> None:
     assert quiz["model_used"] == "paperlens-ml-v1"
     assert len(quiz["cards"]) >= 4
     assert all(c["question"].endswith("?") for c in quiz["cards"])
+
+
+def test_twilio_trial_unverified_number_falls_back_to_email_otp(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify Twilio Trial 21608 falls back to Email OTP while verified SMS stays strict."""
+    import httpx
+
+    client = _create_test_client(tmp_path)
+
+    class TrialBlockResp:
+        is_error = True
+        status_code = 400
+        text = '{"code": 21608, "message": "Add a verified tester in Try out Verify"}'
+
+        @staticmethod
+        def json():
+            return {
+                "code": 21608,
+                "message": "The number +919876543210 is unverified. Add a verified tester.",
+            }
+
+    async def fake_twilio_block(self, url, **kwargs):
+        return TrialBlockResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_twilio_block)
+
+    # 1. Neon Auth flow: /phone-otp/start falls back cleanly on Twilio Trial 21608
+    neon_trial_settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        uploads_dir=tmp_path / "uploads",
+        storage_mode="auto",
+        dev_otp_preview=False,
+        neon_auth_base_url="https://auth.example.neon.tech/neondb/auth",
+        neon_auth_jwks_url="https://auth.example.neon.tech/neondb/auth/.well-known/jwks.json",
+        twilio_account_sid="ACtest123",
+        twilio_auth_token="tokensecret",
+        twilio_verify_service_sid="VAtest456",
+    )
+    client.app.dependency_overrides[get_settings] = lambda: neon_trial_settings  # type: ignore[union-attr]
+
+    start_resp = client.post(
+        "/api/auth/phone-otp/start",
+        json={"email": "teammate@gmail.com", "phone": "+91 9876543210"},
+    )
+    assert start_resp.status_code == 200, start_resp.text
+    start_data = start_resp.json()
+    assert start_data["phone_delivery"] == "email_fallback"
+    assert start_data["preview_phone_code"] is None
+    assert start_data["phone"] == "+919876543210"
+
+    # Mock Neon email OTP signup call in auth router
+    captured_neon: list[str] = []
+
+    async def fake_neon_signup(settings, email, password, origin):
+        captured_neon.append(email)
+
+    monkeypatch.setattr("app.routers.auth.neon_sign_up_and_send_email_otp", fake_neon_signup)
+
+    reg_resp = client.post(
+        "/api/auth/neon/register",
+        json={
+            "email": "teammate@gmail.com",
+            "password": "Password1",
+            "confirm_password": "Password1",
+            "phone_challenge_token": start_data["challenge_token"],
+            "phone_code": "EMAIL_OTP",
+        },
+    )
+    assert reg_resp.status_code == 200, reg_resp.text
+    assert captured_neon == ["teammate@gmail.com"]
+
+    # 2. Local registration flow also falls back to Email OTP cleanly when preview/SMTP enabled
+    local_trial_settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        uploads_dir=tmp_path / "uploads",
+        storage_mode="local",
+        dev_otp_preview=True,
+        twilio_account_sid="ACtest123",
+        twilio_auth_token="tokensecret",
+        twilio_from_number="+15005550006",
+    )
+    client.app.dependency_overrides[get_settings] = lambda: local_trial_settings  # type: ignore[union-attr]
+
+    local_start = client.post(
+        "/api/auth/register/start",
+        json={
+            "email": "localteam@gmail.com",
+            "phone": "+919876543210",
+            "password": "Password1",
+            "confirm_password": "Password1",
+        },
+    )
+    assert local_start.status_code == 200, local_start.text
+    ls_data = local_start.json()
+    assert ls_data["phone_delivery"] == "email_fallback"
+    assert ls_data["preview_phone_code"] is None
+    assert ls_data["preview_email_code"]
+
+    local_verify = client.post(
+        "/api/auth/register/verify",
+        json={
+            "challenge_id": ls_data["challenge_id"],
+            "email_code": ls_data["preview_email_code"],
+            "phone_code": "EMAIL_OTP",
+        },
+    )
+    assert local_verify.status_code == 201, local_verify.text
+    assert local_verify.json()["user"]["email_verified"] is True
+    assert local_verify.json()["user"]["phone_verified"] is False

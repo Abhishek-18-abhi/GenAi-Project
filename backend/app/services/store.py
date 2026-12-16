@@ -404,7 +404,10 @@ class LocalSQLiteStore(_AuthHelperMixin, BaseStore):
                 raise PermissionError("Too many failed attempts. Please register again.")
 
             email_ok = hmac.compare_digest(self._hash_otp(email_code), row["email_code_hash"])
-            phone_ok = hmac.compare_digest(self._hash_otp(phone_code), row["phone_code_hash"])
+            is_email_fallback = row["phone_code_hash"] == "__EMAIL_FALLBACK__"
+            phone_ok = True if is_email_fallback else hmac.compare_digest(
+                self._hash_otp(phone_code), row["phone_code_hash"]
+            )
             if not email_ok or not phone_ok:
                 conn.execute(
                     "UPDATE verification_challenges SET attempts = attempts + 1 WHERE id = ?",
@@ -421,18 +424,26 @@ class LocalSQLiteStore(_AuthHelperMixin, BaseStore):
                 """
                 INSERT INTO local_users (
                     id, email, phone, password_hash, email_verified, phone_verified, created_at
-                ) VALUES (?, ?, ?, ?, 1, 1, ?)
+                ) VALUES (?, ?, ?, ?, 1, ?, ?)
                 """,
                 (
                     user_id,
                     row["email"],
                     row["phone"],
                     row["pending_password_hash"],
+                    0 if is_email_fallback else 1,
                     _utc_now_iso(),
                 ),
             )
             conn.execute("DELETE FROM verification_challenges WHERE id = ?", (challenge_id,))
         return self._issue_token(user_id, row["email"]), user_id, row["email"], row["phone"]
+
+    def allow_email_fallback_for_registration(self, challenge_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE verification_challenges SET phone_code_hash = '__EMAIL_FALLBACK__' WHERE id = ? AND purpose = 'register'",
+                (challenge_id,),
+            )
 
     def authenticate_local_user(self, email: str, password: str) -> tuple[str, str, str, str]:
         norm_email = email.strip().lower()
@@ -1392,7 +1403,10 @@ class NeonPostgresStore(_AuthHelperMixin, BaseStore):
                 raise PermissionError("Too many failed attempts. Please register again.")
 
             email_ok = hmac.compare_digest(self._hash_otp(email_code), row["email_code_hash"])
-            phone_ok = hmac.compare_digest(self._hash_otp(phone_code), row["phone_code_hash"])
+            is_email_fallback = row["phone_code_hash"] == "__EMAIL_FALLBACK__"
+            phone_ok = True if is_email_fallback else hmac.compare_digest(
+                self._hash_otp(phone_code), row["phone_code_hash"]
+            )
             if not email_ok or not phone_ok:
                 conn.execute(
                     "UPDATE public.verification_challenges SET attempts = attempts + 1 WHERE id = %s",
@@ -1409,12 +1423,20 @@ class NeonPostgresStore(_AuthHelperMixin, BaseStore):
                 """
                 INSERT INTO public.app_users (
                     id, email, phone, password_hash, email_verified, phone_verified
-                ) VALUES (%s, %s, %s, %s, true, true)
+                ) VALUES (%s, %s, %s, %s, true, %s)
                 """,
-                (user_id, row["email"], row["phone"], row["pending_password_hash"]),
+                (user_id, row["email"], row["phone"], row["pending_password_hash"], not is_email_fallback),
             )
             conn.execute("DELETE FROM public.verification_challenges WHERE id = %s", (challenge_id,))
         return self._issue_token(user_id, row["email"]), user_id, row["email"], row["phone"]
+
+    def allow_email_fallback_for_registration(self, challenge_id: str) -> None:
+        self.ensure_schema()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE public.verification_challenges SET phone_code_hash = '__EMAIL_FALLBACK__' WHERE id = %s AND purpose = 'register'",
+                (challenge_id,),
+            )
 
     def authenticate_local_user(self, email: str, password: str) -> tuple[str, str, str, str]:
         self.ensure_schema()

@@ -43,7 +43,9 @@ from app.services.neon_auth_client import (
     neon_verify_email_otp,
 )
 from app.services.notifier import (
+    TwilioTrialUnverifiedError,
     check_twilio_verify_sms,
+    format_e164_phone,
     is_twilio_verify_enabled,
     send_email_notification,
     send_phone_otp,
@@ -116,6 +118,15 @@ def _get_otp_hmac_secret(settings: Settings) -> bytes:
     return resolve_hmac_secret(settings)
 
 
+def _sign_otp_token(settings: Settings, payload_obj: dict) -> str:
+    payload = json.dumps(payload_obj).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(
+        _get_otp_hmac_secret(settings), payload_b64.encode("ascii"), hashlib.sha256
+    ).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+
 @router.post("/phone-otp/start", response_model=PhoneOtpStartResponse)
 async def start_phone_otp(
     body: PhoneOtpStartRequest,
@@ -133,20 +144,29 @@ async def start_phone_otp(
     if is_twilio_verify_enabled(settings):
         try:
             to_e164 = await start_twilio_verify_sms(settings, valid_phone)
+        except TwilioTrialUnverifiedError:
+            to_e164 = format_e164_phone(valid_phone, settings.default_phone_country_code)
+            return PhoneOtpStartResponse(
+                challenge_token=_sign_otp_token(
+                    settings, {"phone": to_e164, "provider": "email_fallback", "exp": exp}
+                ),
+                phone=to_e164,
+                message=(
+                    f"Twilio Trial only sends SMS to verified caller IDs, so SMS for {to_e164} "
+                    "was skipped — verifying via Email OTP instead."
+                ),
+                phone_delivery="email_fallback",
+                preview_phone_code=None,
+            )
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Could not deliver SMS OTP to {valid_phone}: {exc}",
             ) from exc
-        payload = json.dumps(
-            {"phone": to_e164, "provider": "twilio_verify", "exp": exp}
-        ).encode("utf-8")
-        payload_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
-        sig = hmac.new(
-            _get_otp_hmac_secret(settings), payload_b64.encode("ascii"), hashlib.sha256
-        ).hexdigest()
         return PhoneOtpStartResponse(
-            challenge_token=f"{payload_b64}.{sig}",
+            challenge_token=_sign_otp_token(
+                settings, {"phone": to_e164, "provider": "twilio_verify", "exp": exp}
+            ),
             phone=to_e164,
             message=f"SMS verification code sent to {to_e164}. Check your phone.",
             phone_delivery="sms",
@@ -155,14 +175,26 @@ async def start_phone_otp(
 
     code = f"{secrets.randbelow(900000) + 100000}"
     code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
-    payload = json.dumps({"phone": valid_phone, "hash": code_hash, "exp": exp}).encode("utf-8")
-    payload_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
-    sig = hmac.new(
-        _get_otp_hmac_secret(settings), payload_b64.encode("ascii"), hashlib.sha256
-    ).hexdigest()
+    challenge_token = _sign_otp_token(
+        settings, {"phone": valid_phone, "hash": code_hash, "exp": exp}
+    )
 
     try:
         phone_sent = await send_phone_otp(settings, valid_phone, code)
+    except TwilioTrialUnverifiedError:
+        to_e164 = format_e164_phone(valid_phone, settings.default_phone_country_code)
+        return PhoneOtpStartResponse(
+            challenge_token=_sign_otp_token(
+                settings, {"phone": to_e164, "provider": "email_fallback", "exp": exp}
+            ),
+            phone=to_e164,
+            message=(
+                f"Twilio Trial only sends SMS to verified caller IDs, so SMS for {to_e164} "
+                "was skipped — verifying via Email OTP instead."
+            ),
+            phone_delivery="email_fallback",
+            preview_phone_code=None,
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -180,7 +212,7 @@ async def start_phone_otp(
         )
 
     return PhoneOtpStartResponse(
-        challenge_token=f"{payload_b64}.{sig}",
+        challenge_token=challenge_token,
         phone=valid_phone,
         message=(
             f"SMS verification code sent to {valid_phone}. Check your phone."
@@ -216,6 +248,9 @@ async def _verify_phone_otp_token(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Phone OTP expired. Request a new code."
         )
+
+    if payload.get("provider") == "email_fallback":
+        return str(payload["phone"])
 
     if payload.get("provider") == "twilio_verify":
         approved = await check_twilio_verify_sms(settings, str(payload["phone"]), code)
@@ -285,15 +320,25 @@ async def start_registration(
             f"This code expires in 10 minutes."
         ),
     )
+    phone_fallback = False
     try:
         phone_sent = await send_phone_otp(settings, valid_phone, phone_code)
+    except TwilioTrialUnverifiedError as exc:
+        if not (email_sent or settings.dev_otp_preview):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Could not deliver SMS OTP to {valid_phone}: {exc}",
+            ) from exc
+        app_store.allow_email_fallback_for_registration(challenge_id)
+        phone_sent = False
+        phone_fallback = True
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Could not deliver SMS OTP to {valid_phone}: {exc}",
         ) from exc
 
-    if not phone_sent and not settings.dev_otp_preview:
+    if not phone_sent and not phone_fallback and not settings.dev_otp_preview:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
@@ -308,13 +353,20 @@ async def start_registration(
         email=valid_email,
         phone=valid_phone,
         message=(
-            "Verification codes sent to your email and phone number. "
-            "Enter both codes to complete registration."
+            "Twilio Trial SMS only delivers to verified caller IDs, so SMS was skipped — "
+            "enter the Email Authorization Code to finish creating your account."
+            if phone_fallback
+            else (
+                "Verification codes sent to your email and phone number. "
+                "Enter both codes to complete registration."
+            )
         ),
         email_delivery="smtp" if email_sent else "preview",
-        phone_delivery="sms" if phone_sent else "preview",
+        phone_delivery="sms" if phone_sent else ("email_fallback" if phone_fallback else "preview"),
         preview_email_code=None if email_sent or not settings.dev_otp_preview else email_code,
-        preview_phone_code=None if phone_sent or not settings.dev_otp_preview else phone_code,
+        preview_phone_code=(
+            None if phone_sent or phone_fallback or not settings.dev_otp_preview else phone_code
+        ),
     )
 
 
@@ -347,7 +399,7 @@ async def verify_registration(
             email=email,
             phone=phone,
             email_verified=True,
-            phone_verified=True,
+            phone_verified=body.phone_code.strip() != "EMAIL_OTP",
             mode="local_auth",
             usage=usage,
         ),

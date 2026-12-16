@@ -115,6 +115,10 @@ async def send_email_notification(
     return False
 
 
+class TwilioTrialUnverifiedError(RuntimeError):
+    """Raised when Twilio Free Trial restricts SMS to Verified Caller IDs (code 21608)."""
+
+
 def is_twilio_verify_enabled(settings: Settings) -> bool:
     """Return True when Twilio Verify Service SID is configured."""
     return bool(
@@ -143,13 +147,12 @@ async def start_twilio_verify_sms(settings: Settings, phone: str) -> str:
                 err_json = resp.json()
                 tw_code = err_json.get("code")
                 tw_msg = err_json.get("message") or err_detail
-                if tw_code == 21608:
-                    err_detail = (
+                if tw_code == 21608 or "verified caller ids" in tw_msg.lower() or "verified tester" in tw_msg.lower():
+                    raise TwilioTrialUnverifiedError(
                         f"Twilio Trial limit: verify {to_e164} in Twilio Console -> "
                         f"Verified Caller IDs ({tw_msg})."
                     )
-                else:
-                    err_detail = f"Twilio Verify error {tw_code}: {tw_msg}"
+                err_detail = f"Twilio Verify error {tw_code}: {tw_msg}"
             except ValueError:
                 pass
             raise RuntimeError(err_detail)
@@ -212,12 +215,12 @@ async def send_phone_otp(settings: Settings, phone: str, code: str) -> bool:
                     err_json = resp.json()
                     tw_code = err_json.get("code")
                     tw_msg = err_json.get("message") or err_detail
-                    if tw_code == 21608:
-                        err_detail = (
+                    if tw_code == 21608 or "verified caller ids" in tw_msg.lower() or "verified tester" in tw_msg.lower():
+                        raise TwilioTrialUnverifiedError(
                             f"Twilio Trial limit: verify {to_e164} in Twilio Console -> "
                             f"Phone Numbers -> Verified Caller IDs ({tw_msg})."
                         )
-                    elif tw_code == 21408:
+                    if tw_code == 21408:
                         err_detail = (
                             f"Enable SMS Geo Permissions for {to_e164[:3]} in Twilio Console -> "
                             f"Messaging -> Settings -> Geo permissions ({tw_msg})."

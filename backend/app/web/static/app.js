@@ -244,6 +244,7 @@
       confirmPassword: "",
       challengeId: "",
       phoneChallengeToken: "",
+      phoneFallback: false,
       verifyChallengeId: "",
     };
 
@@ -311,6 +312,17 @@
         } else {
           emailWrap.classList.remove("hidden");
           emailOtpInp.setAttribute("required", "required");
+        }
+      }
+      const phoneWrap = $("wrap-reg-phone-otp");
+      const phoneOtpInp = $("reg-phone-code");
+      if (phoneWrap && phoneOtpInp) {
+        if (!state.neonAuth && state.phoneFallback) {
+          phoneWrap.classList.add("hidden");
+          phoneOtpInp.removeAttribute("required");
+        } else {
+          phoneWrap.classList.remove("hidden");
+          phoneOtpInp.setAttribute("required", "required");
         }
       }
     }
@@ -413,6 +425,35 @@
           });
           state.phoneChallengeToken = res.challenge_token;
           state.phone = res.phone;
+          state.phoneFallback = res.phone_delivery === "email_fallback";
+
+          if (state.phoneFallback) {
+            btn.textContent = "Sending Email Code...";
+            const neonRes = await apiJson("/api/auth/neon/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email,
+                password: pw,
+                confirm_password: cpw,
+                phone_challenge_token: res.challenge_token,
+                phone_code: "EMAIL_OTP",
+              }),
+            });
+            $("neon-email-code").value = "";
+            setAlert(
+              "auth-notice",
+              "Twilio Trial SMS only sends to verified numbers, so SMS for " +
+                res.phone +
+                " was skipped. A 6-digit verification code has been emailed to " +
+                email +
+                "."
+            );
+            setAlert("auth-preview", null);
+            setView("neon_email_verify");
+            return;
+          }
+
           $("reg-phone-code").value = "";
           setAlert("auth-notice", res.message);
           if (res.preview_phone_code) {
@@ -431,8 +472,9 @@
             }),
           });
           state.challengeId = res.challenge_id;
+          state.phoneFallback = res.phone_delivery === "email_fallback";
           $("reg-email-code").value = "";
-          $("reg-phone-code").value = "";
+          $("reg-phone-code").value = state.phoneFallback ? "EMAIL_OTP" : "";
           setAlert("auth-notice", res.message);
           const previews = [];
           if (res.preview_email_code) previews.push("Email OTP: " + res.preview_email_code);
