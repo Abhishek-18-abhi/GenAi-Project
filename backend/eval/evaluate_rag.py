@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import get_settings
 from app.services.llm_client import GeminiAIClient, _deterministic_fallback_embedding
+from app.services.nlp_engine import synthesize_summary
 from app.services.retrieval import compute_bm25_scores, cosine_similarity, hybrid_rank_chunks, tokenize
 
 CORPUS_CHUNKS = [
@@ -208,11 +209,7 @@ async def run_benchmark(use_live_gemini: bool = False) -> dict:
         "pgvector cosine similarity using 768-dim MRL embeddings, while Map-Reduce and LoRA "
         "enable scalable summarization and efficient fine-tuning."
     )
-    sample_generated = (
-        "Retrieval-Augmented Generation lowers hallucinations by grounding answers. Combining "
-        "pgvector 768-dim embeddings with BM25 via RRF (k=60) improves retrieval, and Map-Reduce "
-        "summarizes large PDFs alongside LoRA fine-tuning."
-    )
+    sample_generated = synthesize_summary(CORPUS_CHUNKS, mode="executive", filename="genai_handbook.pdf")
     if live_mode:
         sample_generated, _ = await ai_client.generate_text(
             prompt="Summarize these technical notes in 2 sentences:\n" + "\n".join(texts),
@@ -221,7 +218,7 @@ async def run_benchmark(use_live_gemini: bool = False) -> dict:
         )
 
     report = {
-        "mode": "live_gemini" if live_mode else "offline_deterministic",
+        "mode": "live_gemini" if live_mode else "trained_nlp_hybrid",
         "num_queries": len(TEST_QUERIES),
         "avg_retrieval_latency_ms": latency_ms,
         "retrieval": {

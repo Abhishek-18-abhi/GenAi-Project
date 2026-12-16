@@ -5,6 +5,7 @@ import json
 
 from app.models import AskResponse, ChatMessageOut, SourceCitation
 from app.services.llm_client import GeminiAIClient
+from app.services.nlp_engine import synthesize_qa_answer
 from app.services.store import BaseStore
 
 _QA_SYSTEM_INSTRUCTION = (
@@ -56,17 +57,9 @@ def _format_qa_prompt(
     )
 
 
-def _extractive_qa_fallback(sources: list[SourceCitation]) -> str:
-    """Return a clean grounded response using top retrieved document passages."""
-    if not sources:
-        return "No matching passages were found in the document for your question."
-    bullets = "\n".join(
-        f"- **[Page {src.page_number}]** {src.snippet}" for src in sources[:3]
-    )
-    return (
-        "Based on the most relevant sections of your document:\n\n"
-        f"{bullets}"
-    )
+def _extractive_qa_fallback(sources: list[SourceCitation], question: str = "") -> str:
+    """Return a clean question-aware grounded response using PaperLens trained NLP."""
+    return synthesize_qa_answer(question or "Summarize key relevant facts", sources)
 
 
 def _sse_event(event: str, data: dict) -> str:
@@ -111,18 +104,22 @@ async def answer_question(
     await store.add_chat_message(user_id, document_id, "user", question)
 
     if not ai_client.is_configured:
-        answer = _extractive_qa_fallback(sources)
-        model_used = "local_bm25_fallback"
+        answer = synthesize_qa_answer(question, sources)
+        model_used = "paperlens-ml-v1"
     elif not sources:
         answer = "I could not find relevant passages in the uploaded document(s)."
         model_used = ai_client.settings.gemini_model
     else:
-        prompt = _format_qa_prompt(question, sources, history, multi_doc=(scope == "workspace"))
-        answer, model_used = await ai_client.generate_text(
-            prompt=prompt,
-            system_instruction=_QA_SYSTEM_INSTRUCTION,
-            temperature=0.15,
-        )
+        try:
+            prompt = _format_qa_prompt(question, sources, history, multi_doc=(scope == "workspace"))
+            answer, model_used = await ai_client.generate_text(
+                prompt=prompt,
+                system_instruction=_QA_SYSTEM_INSTRUCTION,
+                temperature=0.15,
+            )
+        except Exception:
+            answer = synthesize_qa_answer(question, sources)
+            model_used = "paperlens-ml-v1"
 
     saved = await store.add_chat_message(user_id, document_id, "assistant", answer, sources)
     await store.increment_usage(user_id, "query")
@@ -158,10 +155,15 @@ async def stream_answer_question(
 
         full_tokens: list[str] = []
         if not ai_client.is_configured:
-            fallback = _extractive_qa_fallback(sources)
-            full_tokens.append(fallback)
-            yield _sse_event("token", {"text": fallback})
-            model_used = "local_bm25_fallback"
+            fallback = synthesize_qa_answer(question, sources)
+            words = fallback.split(" ")
+            for i in range(0, len(words), 8):
+                piece = " ".join(words[i : i + 8])
+                if i + 8 < len(words):
+                    piece += " "
+                full_tokens.append(piece)
+                yield _sse_event("token", {"text": piece})
+            model_used = "paperlens-ml-v1"
         elif not sources:
             msg = "I could not find relevant passages in the uploaded document(s)."
             full_tokens.append(msg)
@@ -172,14 +174,21 @@ async def stream_answer_question(
                 question, sources, history, multi_doc=(scope == "workspace")
             )
             model_used = ai_client.settings.gemini_model
-            async for delta in ai_client.stream_text(
-                prompt=prompt,
-                system_instruction=_QA_SYSTEM_INSTRUCTION,
-                model=model_used,
-                temperature=0.15,
-            ):
-                full_tokens.append(delta)
-                yield _sse_event("token", {"text": delta})
+            try:
+                async for delta in ai_client.stream_text(
+                    prompt=prompt,
+                    system_instruction=_QA_SYSTEM_INSTRUCTION,
+                    model=model_used,
+                    temperature=0.15,
+                ):
+                    full_tokens.append(delta)
+                    yield _sse_event("token", {"text": delta})
+            except Exception:
+                if not full_tokens:
+                    fallback = synthesize_qa_answer(question, sources)
+                    full_tokens.append(fallback)
+                    yield _sse_event("token", {"text": fallback})
+                    model_used = "paperlens-ml-v1"
 
         final_answer = "".join(full_tokens).strip()
         saved = await store.add_chat_message(
@@ -192,7 +201,8 @@ async def stream_answer_question(
                 "message_id": saved.id,
                 "model_used": model_used,
                 "usage": usage.model_dump(),
+                "answer": final_answer,
             },
         )
     except Exception as exc:
-        yield _sse_event("error", {"detail": str(exc)})
+        yield _sse_event("error", {"message": str(exc), "detail": str(exc)})

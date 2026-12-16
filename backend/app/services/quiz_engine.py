@@ -6,6 +6,7 @@ import uuid
 
 from app.models import QuizCard, QuizResponse
 from app.services.llm_client import GeminiAIClient
+from app.services.nlp_engine import synthesize_flashcards
 
 _QUIZ_SYSTEM = (
     "You generate accurate study flashcards strictly from the provided PDF content. "
@@ -32,48 +33,9 @@ def _extract_json_array(raw_text: str) -> list[dict]:
     return [item for item in parsed if isinstance(item, dict)]
 
 
-def _fallback_cards(chunks: list[dict], num_cards: int) -> list[QuizCard]:
-    """Build clean preview flashcards directly from PDF chunks when LLM key is unset."""
-    cards: list[QuizCard] = []
-    seen_pages: set[int] = set()
-
-    for ch in chunks:
-        page_num = int(ch["page_number"])
-        if page_num in seen_pages and len(chunks) > num_cards:
-            continue
-        seen_pages.add(page_num)
-        sentences = [
-            s.strip()
-            for s in re.split(r"(?<=[.!?])\s+", ch["content"].replace("\n", " "))
-            if len(s.strip()) > 35
-        ]
-        if not sentences:
-            continue
-        lead = sentences[0]
-        body = " ".join(sentences[:2])[:320]
-        first_line = ch["content"].splitlines()[0][:60].strip(" :-")
-        topic = first_line if len(first_line) > 5 else f"Page {page_num} Summary"
-        cards.append(
-            QuizCard(
-                id=str(uuid.uuid4()),
-                question=f"What key concept is explained on Page {page_num} regarding \"{topic}\"?",
-                answer=body,
-                page_number=page_num,
-                topic=f"Page {page_num}",
-            )
-        )
-        if len(cards) >= num_cards:
-            break
-
-    return cards or [
-        QuizCard(
-            id=str(uuid.uuid4()),
-            question=f"What is the main topic covered in {chunks[0]['filename']}?",
-            answer=chunks[0]["content"][:260],
-            page_number=int(chunks[0]["page_number"]),
-            topic="Overview",
-        )
-    ]
+def _fallback_cards(chunks: list[dict], num_cards: int, filename: str = "document.pdf") -> list[QuizCard]:
+    """Generate clean active-recall flashcards using PaperLens trained ML + concept extraction."""
+    return synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards)
 
 
 async def generate_study_quiz(
@@ -90,8 +52,8 @@ async def generate_study_quiz(
     if not ai_client.is_configured:
         return QuizResponse(
             document_id=document_id,
-            cards=_fallback_cards(chunks, num_cards),
-            model_used="extractive_fallback",
+            cards=synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards),
+            model_used="paperlens-ml-v1",
         )
 
     # Sample evenly across document so long PDFs cover multiple sections
@@ -129,6 +91,6 @@ async def generate_study_quiz(
 
     return QuizResponse(
         document_id=document_id,
-        cards=_fallback_cards(chunks, num_cards),
-        model_used="extractive_fallback",
+        cards=synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards),
+        model_used="paperlens-ml-v1",
     )

@@ -1,0 +1,70 @@
+{
+  "model_name": "paperlens-rhetorical-softmax-v1",
+  "corpus_size": 140,
+  "train_size": 115,
+  "val_size": 25,
+  "validation": {
+    "samples": 25,
+    "accuracy": 0.92,
+    "macro_f1": 0.9167,
+    "per_class": {
+      "overview": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "finding": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "method": {
+        "precision": 1.0,
+        "recall": 0.6,
+        "f1": 0.75
+      },
+      "definition": {
+        "precision": 0.7143,
+        "recall": 1.0,
+        "f1": 0.8333
+      },
+      "noise": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    }
+  },
+  "full_fit": {
+    "samples": 140,
+    "accuracy": 0.8929,
+    "macro_f1": 0.8851,
+    "per_class": {
+      "overview": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "finding": {
+        "precision": 0.931,
+        "recall": 0.9643,
+        "f1": 0.9474
+      },
+      "method": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667
+      },
+      "definition": {
+        "precision": 0.6829,
+        "recall": 1.0,
+        "f1": 0.8116
+      },
+      "noise": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    }
+  }
+}

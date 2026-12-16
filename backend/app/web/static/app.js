@@ -49,8 +49,9 @@
       const tok = window.localStorage.getItem(AUTH_TOKEN_KEY);
       if (!tok) return null;
       const parts = tok.split(".");
-      if (parts.length !== 3) return null;
-      const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      if (parts.length !== 2 && parts.length !== 3) return null;
+      const payloadSeg = parts.length === 2 ? parts[0] : parts[1];
+      const padded = payloadSeg.replace(/-/g, "+").replace(/_/g, "/");
       const jsonStr = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
       const payload = JSON.parse(jsonStr);
       const exp = Number(payload && payload.exp ? payload.exp : 0);
@@ -145,6 +146,7 @@
     let html = escapedLine;
     html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
     html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    html = html.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:)!?]|$)/g, "$1<em>$2</em>");
     html = html.replace(
       /\[Page\s+(\d+)\]/gi,
       '<button type="button" class="cite-pill" data-jump-page="$1">Page $1</button>'
@@ -171,7 +173,10 @@
         continue;
       }
       const escaped = escHtml(trimmed);
-      if (escaped.startsWith("### ")) {
+      if (escaped.startsWith("#### ")) {
+        closeList();
+        out.push("<h4>" + renderInlineMarkdown(escaped.slice(5)) + "</h4>");
+      } else if (escaped.startsWith("### ")) {
         closeList();
         out.push("<h3>" + renderInlineMarkdown(escaped.slice(4)) + "</h3>");
       } else if (escaped.startsWith("## ")) {
@@ -197,6 +202,9 @@
           inList = "ol";
         }
         out.push("<li>" + renderInlineMarkdown(escaped.replace(/^\d+\.\s+/, "")) + "</li>");
+      } else if (inList && out.length && out[out.length - 1].startsWith("<li>")) {
+        out[out.length - 1] =
+          out[out.length - 1].slice(0, -5) + "<br>" + renderInlineMarkdown(escaped) + "</li>";
       } else {
         closeList();
         out.push("<p>" + renderInlineMarkdown(escaped) + "</p>");
@@ -753,6 +761,7 @@
     activeTab: "summarize",
     summaryMode: "executive",
     summaryLoading: false,
+    summaryError: "",
     lastSummaryMeta: null,
     chatMessages: [],
     chatScope: "document",
@@ -1006,17 +1015,26 @@
 
     $("summary-actions").classList.toggle("hidden", !activeText);
     const bodyEl = $("summary-body");
-    if (!activeText && !ws.summaryLoading) {
+    if (ws.summaryLoading) {
       bodyEl.innerHTML =
-        '<div style="max-width:420px;margin:48px auto;text-align:center;">' +
+        '<div style="max-width:420px;margin:24px auto;text-align:center;">' +
+        '<p style="font-size:13px;color:#c7d2fe;font-weight:500;">Analyzing PDF &amp; generating cited summary...</p></div>';
+    } else if (ws.summaryError) {
+      bodyEl.innerHTML =
+        '<div class="alert alert-err" style="max-width:560px;margin:16px auto;">' +
+        "<strong>Could not generate summary:</strong> " +
+        escHtml(ws.summaryError) +
+        "</div>";
+    } else if (activeText) {
+      bodyEl.innerHTML = renderMarkdown(activeText);
+      bodyEl.scrollTop = 0;
+    } else {
+      bodyEl.innerHTML =
+        '<div style="max-width:420px;margin:24px auto;text-align:center;">' +
         '<h3 style="font-size:14px;color:#fff;margin-bottom:6px;">Ready to summarize ' +
         escHtml(doc.filename) +
         "</h3>" +
         '<p style="font-size:12px;color:#94a3b8;">Choose a summary mode above and click <strong>Generate Summary</strong> to create a cited breakdown.</p></div>';
-    } else if (activeText) {
-      bodyEl.innerHTML = renderMarkdown(activeText);
-    } else {
-      bodyEl.innerHTML = '<p style="font-size:12px;color:#94a3b8;">Generating summary...</p>';
     }
   }
 
@@ -1309,6 +1327,7 @@
     ws.selectedDocId = docId;
     ws.viewMode = "studio";
     ws.activePage = page;
+    ws.summaryError = "";
     ws.lastSummaryMeta = null;
     ws.quizCards = [];
     ws.quizMastered = {};
@@ -1473,6 +1492,7 @@
     const modeBtn = ev.target.closest("[data-summary-mode]");
     if (modeBtn) {
       ws.summaryMode = modeBtn.getAttribute("data-summary-mode");
+      ws.summaryError = "";
       renderSummaryPanel();
     }
   });
@@ -1600,6 +1620,7 @@
         (doc.summaries && doc.summaries[ws.summaryMode])
     );
     ws.summaryLoading = true;
+    ws.summaryError = "";
     renderSummaryPanel();
     try {
       const res = await apiJson(
@@ -1613,13 +1634,15 @@
         60000
       );
       ws.lastSummaryMeta = res;
-      if (res.strategy !== "extractive_fallback") {
+      if (res && res.content) {
         doc.summaries = doc.summaries || {};
         doc.summaries[ws.summaryMode] = res.content;
+        writeJsonCache(WORKSPACE_CACHE_KEY, { user: ws.profile, documents: ws.documents });
       }
       showToast("Summary ready.");
     } catch (err) {
-      showToast(err.message || "Summary failed.");
+      ws.summaryError = (err && err.message) || "Summary failed. Please try again.";
+      showToast(ws.summaryError);
     } finally {
       ws.summaryLoading = false;
       renderSummaryPanel();
@@ -1632,8 +1655,12 @@
       (ws.lastSummaryMeta && ws.lastSummaryMeta.content) ||
       (doc && doc.summaries && doc.summaries[ws.summaryMode]);
     if (!txt) return;
-    await navigator.clipboard.writeText(txt);
-    showToast("Summary copied.");
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast("Summary copied.");
+    } catch (_) {
+      showToast("Copy blocked by browser permissions.");
+    }
   });
 
   $("btn-export-summary").addEventListener("click", () => {
@@ -1849,8 +1876,12 @@
   $("btn-copy-page").addEventListener("click", async () => {
     const pageObj = ws.pagesData.find((p) => Number(p.page_number) === Number(ws.activePage));
     if (!pageObj || !pageObj.text) return;
-    await navigator.clipboard.writeText(pageObj.text);
-    showToast("Copied Page " + ws.activePage + " text.");
+    try {
+      await navigator.clipboard.writeText(pageObj.text);
+      showToast("Copied Page " + ws.activePage + " text.");
+    } catch (_) {
+      showToast("Copy blocked by browser permissions.");
+    }
   });
   $("pdf-find-input").addEventListener("input", (e) => {
     ws.pdfSearchQuery = e.target.value;
@@ -1869,8 +1900,12 @@
     const mid = copyBtn.getAttribute("data-copy-msg");
     const msg = ws.chatMessages.find((m) => String(m.id) === String(mid));
     if (msg && msg.content) {
-      await navigator.clipboard.writeText(msg.content);
-      showToast("Answer copied.");
+      try {
+        await navigator.clipboard.writeText(msg.content);
+        showToast("Answer copied.");
+      } catch (_) {
+        showToast("Copy blocked by browser permissions.");
+      }
     }
   });
 

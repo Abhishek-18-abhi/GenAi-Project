@@ -16,11 +16,28 @@ _STOPWORDS = frozenset(
 )
 
 
+def _light_stem(token: str) -> str:
+    """Lightweight suffix normalization so plurals/inflections align cleanly."""
+    if len(token) <= 4:
+        return token
+    if token.endswith("ies") and len(token) > 5:
+        return token[:-3] + "y"
+    if token.endswith("ing") and len(token) > 6:
+        return token[:-3]
+    if token.endswith("ed") and len(token) > 5:
+        return token[:-2]
+    if token.endswith("es") and len(token) > 5 and not token.endswith("ses"):
+        return token[:-2]
+    if token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
 def tokenize(text: str) -> list[str]:
-    """Tokenize text into lowercase informative terms."""
+    """Tokenize text into normalized informative terms."""
     tokens = re.findall(r"[a-z0-9]+", text.lower())
-    filtered = [tok for tok in tokens if tok not in _STOPWORDS and len(tok) > 1]
-    return filtered or tokens
+    filtered = [_light_stem(tok) for tok in tokens if tok not in _STOPWORDS and len(tok) > 1]
+    return filtered or [_light_stem(tok) for tok in tokens]
 
 
 def l2_normalize(vector: list[float]) -> list[float]:
@@ -129,12 +146,12 @@ def hybrid_rank_chunks(
     scored: list[tuple[float, int]] = []
     for idx in range(len(candidates)):
         rrf_score = 0.0
-        if has_semantic:
-            rrf_score += 1.0 / (rrf_k + sem_rank[idx])
+        if has_semantic and semantic_scores[idx] > 0.0:
+            rrf_score += 0.85 / (rrf_k + sem_rank[idx])
         if has_keyword and bm25_scores[idx] > 0.0:
-            rrf_score += 1.0 / (rrf_k + bm25_rank[idx])
+            rrf_score += 1.15 / (rrf_k + bm25_rank[idx])
         elif has_keyword:
-            rrf_score += 0.25 / (rrf_k + bm25_rank[idx])
+            rrf_score += 0.2 / (rrf_k + bm25_rank[idx])
         scored.append((rrf_score, idx))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)

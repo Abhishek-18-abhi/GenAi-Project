@@ -47,7 +47,7 @@ class DocumentSummary(BaseModel):
     mode: SummaryMode
     content: str
     model_used: str
-    strategy: Literal["direct", "map_reduce", "extractive_fallback"]
+    strategy: Literal["direct", "map_reduce", "trained_nlp", "extractive_fallback"]
     cached: bool = False
     generated_at: str
 

@@ -5,25 +5,43 @@ from collections.abc import AsyncIterator
 import hashlib
 import logging
 import math
+import re
 from typing import Literal
 
 from google import genai
 from google.genai import types
 
 from app.config import Settings
-from app.services.retrieval import l2_normalize
+from app.services.retrieval import l2_normalize, tokenize
 
 logger = logging.getLogger(__name__)
 
 
+def _hash_feature(feature: str, vec: list[float], dim: int, weight: float) -> None:
+    digest = hashlib.sha256(feature.encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:4], "big") % dim
+    sign = 1.0 if digest[4] % 2 == 0 else -1.0
+    vec[bucket] += sign * weight
+
+
 def _deterministic_fallback_embedding(text: str, dim: int) -> list[float]:
-    """Produce a lightweight deterministic vector when Gemini API key is unset."""
+    """Produce a subword + stem + bigram semantic projection vector when Gemini API key is unset."""
     vec = [0.0] * dim
-    for token in text.lower().split():
-        digest = hashlib.sha256(token.encode("utf-8")).digest()
-        bucket = int.from_bytes(digest[:4], "big") % dim
-        sign = 1.0 if digest[4] % 2 == 0 else -1.0
-        vec[bucket] += sign * (1.0 + math.log1p(len(token)))
+    terms = tokenize(text)
+    for idx, token in enumerate(terms):
+        rarity_boost = 1.0 + 0.35 * math.log1p(len(token))
+        _hash_feature(f"w:{token}", vec, dim, 1.5 * rarity_boost)
+        if len(token) >= 5:
+            _hash_feature(f"s:{token[:5]}", vec, dim, 1.05)
+        if len(token) >= 4:
+            padded = f"<{token}>"
+            for i in range(len(padded) - 2):
+                _hash_feature(f"c:{padded[i : i + 3]}", vec, dim, 0.35)
+        if idx + 1 < len(terms):
+            _hash_feature(f"b:{token}_{terms[idx + 1]}", vec, dim, 1.15)
+    # Also retain numeric/equation fragments like "k=60" or "768"
+    for num in re.findall(r"[a-z]{1,4}=\d+|\d+(?:\.\d+)?", text.lower()):
+        _hash_feature(f"n:{num}", vec, dim, 1.6)
     return l2_normalize(vec)
 
 

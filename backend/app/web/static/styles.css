@@ -414,11 +414,18 @@ a { color: inherit; text-decoration: none; }
 
 /* Markdown & Citation Pills */
 .prose-documind h1, .prose-documind h2, .prose-documind h3 {
-  color: #f8fafc; font-weight: 600; margin: 14px 0 8px; font-size: 15px;
+  color: #f8fafc; font-weight: 600; margin: 14px 0 8px; font-size: 15.5px;
+}
+.prose-documind > h1:first-child, .prose-documind > h2:first-child, .prose-documind > h3:first-child {
+  margin-top: 2px;
+}
+.prose-documind h4 {
+  color: #c7d2fe; font-weight: 600; margin: 14px 0 6px; font-size: 13.5px; letter-spacing: 0.01em;
 }
 .prose-documind p { margin-bottom: 10px; line-height: 1.68; color: #cbd5e1; font-size: 13.5px; }
 .prose-documind ul, .prose-documind ol { margin-left: 20px; margin-bottom: 10px; color: #cbd5e1; font-size: 13.5px; }
 .prose-documind li { margin-bottom: 6px; line-height: 1.62; }
+.prose-documind li strong { color: #f8fafc; }
 .prose-documind blockquote {
   border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.08);
   padding: 8px 12px; border-radius: 8px; margin: 10px 0; color: #c7d2fe;

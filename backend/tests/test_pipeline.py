@@ -776,3 +776,80 @@ def test_python_served_web_ui_and_assets(tmp_path: Path) -> None:
         assert "GEMINI_API_KEY" not in txt
         assert "Setup Notice" not in txt
         assert "backend/.env" not in txt
+
+
+def test_trained_nlp_modes_persistence_qa_and_quiz(tmp_path: Path) -> None:
+    """Verify trained ML model weights, 4 distinct summary modes, persistence, QA intents, and quiz."""
+    from app.services.nlp_engine import predict_role_probs
+
+    overview_probs = predict_role_probs(
+        "This whitepaper presents a multi-tenant PDF summarization platform.", rel_pos=0.05, page_number=1
+    )
+    finding_probs = predict_role_probs(
+        "Results show hybrid retrieval achieved 100% Hit@3 accuracy with 1.3 ms latency.", rel_pos=0.85, page_number=4
+    )
+    noise_probs = predict_role_probs("Page 4 of 12", rel_pos=0.5, page_number=4)
+    assert overview_probs["overview"] > overview_probs["noise"]
+    assert finding_probs["finding"] > finding_probs["noise"]
+    assert noise_probs["noise"] > noise_probs["overview"]
+
+    client = _create_test_client(tmp_path)
+    headers = _register_and_login(client, "nlpqa@gmail.com", "+919876543222")
+
+    sample_resp = client.post("/api/documents/sample", headers=headers)
+    assert sample_resp.status_code == 201, sample_resp.text
+    doc_id = sample_resp.json()["id"]
+
+    mode_outputs: dict[str, str] = {}
+    for mode in ("executive", "bullets", "detailed", "study_notes"):
+        r = client.post(
+            f"/api/documents/{doc_id}/summarize",
+            json={"mode": mode},
+            headers=headers,
+        )
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["strategy"] == "trained_nlp"
+        assert data["model_used"] == "paperlens-ml-v1"
+        assert "[Page " in data["content"]
+        mode_outputs[mode] = data["content"]
+
+    # Every mode must be meaningfully distinct
+    assert len(set(mode_outputs.values())) == 4
+    assert "### Executive Summary" in mode_outputs["executive"]
+    assert "### Structured Key Takeaways" in mode_outputs["bullets"]
+    assert "### Detailed Section-by-Section Analysis" in mode_outputs["detailed"]
+    assert "#### Core Concepts & Terminology" in mode_outputs["study_notes"]
+    assert "#### Quick Self-Test Q&A" in mode_outputs["study_notes"]
+
+    # Summaries must persist across document list/refresh
+    docs = client.get("/api/documents", headers=headers).json()
+    assert len(docs) == 1
+    assert set(docs[0]["summaries"].keys()) == {"executive", "bullets", "detailed", "study_notes"}
+
+    # Question-aware Q&A intents
+    how_ans = client.post(
+        f"/api/documents/{doc_id}/ask",
+        json={"question": "Explain the methodology step by step", "scope": "document"},
+        headers=headers,
+    ).json()["answer"]
+    assert "1." in how_ans and "[Page " in how_ans
+
+    exam_ans = client.post(
+        f"/api/documents/{doc_id}/ask",
+        json={"question": "Create 5 likely exam / viva questions from this PDF", "scope": "document"},
+        headers=headers,
+    ).json()["answer"]
+    assert "1. **" in exam_ans and "*Answer:*" in exam_ans
+
+    lim_ans = client.post(
+        f"/api/documents/{doc_id}/ask",
+        json={"question": "What limitations, risks, or future work are mentioned?", "scope": "document"},
+        headers=headers,
+    ).json()["answer"]
+    assert "do not explicitly list" in lim_ans.lower() or "limit" in lim_ans.lower()
+
+    quiz = client.post(f"/api/documents/{doc_id}/quiz", headers=headers).json()
+    assert quiz["model_used"] == "paperlens-ml-v1"
+    assert len(quiz["cards"]) >= 4
+    assert all(c["question"].endswith("?") for c in quiz["cards"])
