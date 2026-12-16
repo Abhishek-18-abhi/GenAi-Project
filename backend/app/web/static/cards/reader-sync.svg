@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="640" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#19140e"/>
+      <stop offset="1" stop-color="#0b0c12"/>
+    </linearGradient>
+    <radialGradient id="glow5" cx="0.6" cy="0.3" r="0.6">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#bg5)"/>
+  <rect width="640" height="400" fill="url(#glow5)"/>
+  <!-- Split Reader Frame -->
+  <rect x="64" y="54" width="512" height="290" rx="16" fill="#141319" stroke="#f59e0b" stroke-opacity="0.4" stroke-width="1.4"/>
+  <!-- Top Toolbar -->
+  <rect x="64" y="54" width="512" height="44" rx="16" fill="#1b1922"/>
+  <rect x="84" y="66" width="84" height="20" rx="7" fill="#4f46e5"/>
+  <rect x="176" y="66" width="80" height="20" rx="7" fill="#272433" stroke="#ffffff" stroke-opacity="0.1"/>
+  <rect x="444" y="66" width="32" height="20" rx="6" fill="#272433"/>
+  <text x="460" y="79" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="9.5" font-weight="700">A-</text>
+  <rect x="482" y="66" width="32" height="20" rx="6" fill="#272433"/>
+  <text x="498" y="79" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="9.5" font-weight="700">A+</text>
+  <rect x="520" y="66" width="40" height="20" rx="6" fill="#272433"/>
+  <text x="540" y="79" text-anchor="middle" fill="#fcd34d" font-family="sans-serif" font-size="9" font-weight="700">2 / 8</text>
+  <!-- Search Inside Pages Bar -->
+  <rect x="84" y="110" width="472" height="30" rx="8" fill="#0d0d12" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <circle cx="102" cy="125" r="5" stroke="#fbbf24" stroke-width="1.6"/>
+  <rect x="116" y="121" width="144" height="8" rx="4" fill="#fde68a"/>
+  <rect x="488" y="117" width="56" height="16" rx="5" fill="#f59e0b" fill-opacity="0.22"/>
+  <text x="516" y="128" text-anchor="middle" fill="#fcd34d" font-family="sans-serif" font-size="8.5" font-weight="700">3 matches</text>
+  <!-- Page Card with glowing Amber Search Highlight -->
+  <rect x="84" y="154" width="472" height="170" rx="12" fill="#181720" stroke="#818cf8" stroke-opacity="0.45"/>
+  <rect x="104" y="170" width="48" height="14" rx="5" fill="#6366f1" fill-opacity="0.25"/>
+  <text x="128" y="180" text-anchor="middle" fill="#a5b4fc" font-family="sans-serif" font-size="8.5" font-weight="700">Page 2</text>
+  <g fill="#475569">
+    <rect x="104" y="198" width="420" height="8" rx="4"/>
+    <rect x="104" y="216" width="380" height="8" rx="4"/>
+    <rect x="104" y="234" width="430" height="8" rx="4"/>
+    <rect x="104" y="252" width="340" height="8" rx="4"/>
+    <rect x="104" y="270" width="398" height="8" rx="4"/>
+  </g>
+  <!-- Highlighted Text Match -->
+  <rect x="218" y="213" width="114" height="14" rx="4" fill="#f59e0b" fill-opacity="0.45" stroke="#fbbf24">
+    <animate attributeName="fill-opacity" values="0.3;0.65;0.3" dur="2s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="148" y="267" width="96" height="14" rx="4" fill="#f59e0b" fill-opacity="0.45" stroke="#fbbf24"/>
+</svg>

@@ -139,7 +139,7 @@ async def load_sample_pdf(
     """Generate and ingest a 3-page Gen AI sample PDF for instant workspace demos."""
     sample_bytes = build_sample_pdf_bytes()
     return await _ingest_pdf_bytes(
-        "DocuMind_RAG_Guide.pdf", sample_bytes, user, store, ai_client, settings
+        "PaperLens_RAG_Guide.pdf", sample_bytes, user, store, ai_client, settings
     )
 
 

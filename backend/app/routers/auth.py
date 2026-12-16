@@ -278,9 +278,9 @@ async def start_registration(
     email_sent = await send_email_notification(
         settings,
         valid_email,
-        "DocuMind AI — Verify Your Email Address",
+        "PaperLens — Verify Your Email Address",
         (
-            f"Welcome to DocuMind AI!\n\n"
+            f"Welcome to PaperLens!\n\n"
             f"Your Email Authorization Code is: {email_code}\n"
             f"This code expires in 10 minutes."
         ),
@@ -336,8 +336,8 @@ async def verify_registration(
     await send_email_notification(
         settings,
         email,
-        "DocuMind AI — Registration Confirmed",
-        "Your email and phone number have been verified. Your DocuMind AI account is now active.",
+        "PaperLens — Registration Confirmed",
+        "Your email and phone number have been verified. Your PaperLens account is now active.",
     )
     usage = await app_store.get_usage(user_id)
     return AuthTokenResponse(
@@ -403,7 +403,7 @@ async def forgot_password_start(
     email_sent = await send_email_notification(
         settings,
         email,
-        "DocuMind AI — Password Reset Authorization Code",
+        "PaperLens — Password Reset Authorization Code",
         (
             f"We received a password reset request for {email}.\n\n"
             f"Your Password Reset Code is: {reset_code}\n"
@@ -441,9 +441,9 @@ async def forgot_password_submit(
     email_sent = await send_email_notification(
         settings,
         email,
-        "DocuMind AI — Verify Your New Password",
+        "PaperLens — Verify Your New Password",
         (
-            f"A new password was created for your DocuMind AI account ({email}).\n\n"
+            f"A new password was created for your PaperLens account ({email}).\n\n"
             f"Enter this Email Verification Code to activate your new password: {verify_code}\n"
             f"Expires in 10 minutes."
         ),
@@ -476,7 +476,7 @@ async def forgot_password_verify(
     await send_email_notification(
         settings,
         email,
-        "DocuMind AI — Password Updated Successfully",
+        "PaperLens — Password Updated Successfully",
         "Your password change has been verified and activated. You can now sign in with your new password.",
     )
     return MessageResponse(message="New password verified and updated! You can now sign in.")

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <defs>
+    <linearGradient id="bg6" x1="0" y1="0" x2="640" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1c1122"/>
+      <stop offset="1" stop-color="#0b0c14"/>
+    </linearGradient>
+    <radialGradient id="glow6" cx="0.65" cy="0.35" r="0.6">
+      <stop offset="0" stop-color="#ec4899" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#bg6)"/>
+  <rect width="640" height="400" fill="url(#glow6)"/>
+  <!-- Three input module tiles on left -->
+  <rect x="64" y="70" width="170" height="72" rx="12" fill="#181526" stroke="#818cf8" stroke-opacity="0.45"/>
+  <rect x="82" y="88" width="66" height="8" rx="4" fill="#a5b4fc"/>
+  <rect x="82" y="106" width="132" height="6" rx="3" fill="#475569"/>
+  <rect x="82" y="118" width="104" height="6" rx="3" fill="#475569"/>
+
+  <rect x="64" y="164" width="170" height="72" rx="12" fill="#181526" stroke="#c084fc" stroke-opacity="0.45"/>
+  <rect x="82" y="182" width="76" height="8" rx="4" fill="#d8b4fe"/>
+  <rect x="82" y="200" width="124" height="6" rx="3" fill="#475569"/>
+  <rect x="82" y="212" width="112" height="6" rx="3" fill="#475569"/>
+
+  <rect x="64" y="258" width="170" height="72" rx="12" fill="#181526" stroke="#34d399" stroke-opacity="0.45"/>
+  <rect x="82" y="276" width="72" height="8" rx="4" fill="#6ee7b7"/>
+  <rect x="82" y="294" width="134" height="6" rx="3" fill="#475569"/>
+  <rect x="82" y="306" width="96" height="6" rx="3" fill="#475569"/>
+
+  <!-- Converging flow paths -->
+  <g stroke="#f472b6" stroke-width="2" stroke-dasharray="6 5" stroke-opacity="0.7">
+    <path d="M234 106 C290 106, 286 198, 344 198">
+      <animate attributeName="stroke-dashoffset" values="22;0" dur="1.8s" repeatCount="indefinite"/>
+    </path>
+    <path d="M234 200 H344">
+      <animate attributeName="stroke-dashoffset" values="22;0" dur="1.8s" repeatCount="indefinite"/>
+    </path>
+    <path d="M234 294 C290 294, 286 202, 344 202">
+      <animate attributeName="stroke-dashoffset" values="22;0" dur="1.8s" repeatCount="indefinite"/>
+    </path>
+  </g>
+
+  <!-- Unified Markdown Study Pack Bundle on Right -->
+  <rect x="348" y="66" width="228" height="268" rx="18" fill="#1b1426" stroke="#f472b6" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="372" y="88" width="96" height="22" rx="7" fill="#ec4899" fill-opacity="0.22" stroke="#f472b6" stroke-opacity="0.5"/>
+  <text x="420" y="102" text-anchor="middle" fill="#fbcfe8" font-family="monospace" font-size="9.5" font-weight="700">STUDY_PACK.MD</text>
+  <g fill="#cbd5e1">
+    <rect x="372" y="132" width="164" height="8" rx="4" fill="#f1f5f9"/>
+    <rect x="372" y="150" width="176" height="6" rx="3" fill="#64748b"/>
+    <rect x="372" y="164" width="152" height="6" rx="3" fill="#64748b"/>
+    <rect x="372" y="188" width="136" height="8" rx="4" fill="#a5b4fc"/>
+    <rect x="372" y="206" width="172" height="6" rx="3" fill="#64748b"/>
+    <rect x="372" y="220" width="144" height="6" rx="3" fill="#64748b"/>
+    <rect x="372" y="244" width="118" height="8" rx="4" fill="#6ee7b7"/>
+  </g>
+  <!-- Download Button CTA inside preview -->
+  <rect x="372" y="278" width="180" height="34" rx="10" fill="#ec4899"/>
+  <path d="M462 288v12m-5-5 5 5 5-5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

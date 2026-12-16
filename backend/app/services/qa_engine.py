@@ -8,7 +8,7 @@ from app.services.llm_client import GeminiAIClient
 from app.services.store import BaseStore
 
 _QA_SYSTEM_INSTRUCTION = (
-    "You are DocuMind AI, a strictly grounded document assistant.\n"
+    "You are PaperLens, a strictly grounded document intelligence assistant.\n"
     "Rules:\n"
     "1. Answer ONLY using facts from the retrieved PDF context blocks.\n"
     "2. Cite every factual claim inline using [Page X] (or [Filename, Page X] if multiple documents).\n"

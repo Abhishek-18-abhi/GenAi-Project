@@ -20,7 +20,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "DocuMind AI"
+    app_name: str = "PaperLens"
     app_version: str = "1.0.0"
 
     # Gemini API configuration (current Google GenAI SDK models)

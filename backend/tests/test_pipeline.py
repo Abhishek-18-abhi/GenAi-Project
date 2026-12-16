@@ -705,11 +705,12 @@ def test_python_served_web_ui_and_assets(tmp_path: Path) -> None:
     home = client.get("/")
     assert home.status_code == 200
     assert "text/html" in home.headers["content-type"]
-    assert "DocuMind AI" in home.text
+    assert "PaperLens" in home.text
     assert "landing-view" in home.text
     assert "workspace-view" in home.text
     assert "landing-cat-pills" in home.text
     assert "wf-preview-modal" in home.text
+    assert "/static/cards/exec-brief.svg" in home.text
     assert "library-grid" in home.text
     assert "Delete Account" in home.text
     # User-facing UI must never expose backend API key inputs or setup notices
@@ -742,6 +743,10 @@ def test_python_served_web_ui_and_assets(tmp_path: Path) -> None:
     assert "/api/auth/neon/login" in js.text
     assert "X-Gemini-Api-Key" not in js.text
     assert "GEMINI_API_KEY" not in js.text
+
+    card_svg = client.get("/static/cards/exec-brief.svg")
+    assert card_svg.status_code == 200
+    assert "<svg" in card_svg.text
 
     mode = client.get("/api/auth/mode")
     assert mode.status_code == 200

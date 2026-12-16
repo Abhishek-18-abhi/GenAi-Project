@@ -1,4 +1,4 @@
-"""Pure Python HTML page builders for DocuMind AI SaaS web interface (Figma Community aesthetic)."""
+"""Pure Python HTML page builders for PaperLens SaaS web interface (Figma Community aesthetic)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import html
 import json
 
 # Crisp inline SVG icons (zero external icon runtime required)
-ICON_SPARKLES = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>'
+ICON_BRAND = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 19 8"/><circle cx="11.5" cy="14" r="3.2" stroke="#38bdf8"/><path d="m14 16.5 2 2" stroke="#38bdf8"/></svg>'
+ICON_SPARKLES = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>'
 ICON_LOCK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
 ICON_MAIL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>'
 ICON_PHONE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>'
@@ -101,14 +102,14 @@ def _layout(title: str, body_html: str, boot_config: dict) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)}</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%23ec4899'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M16 6l2.4 7.2L26 16l-7.6 2.8L16 26l-2.4-7.2L6 16l7.6-2.8z' fill='%23fff'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e1b4b'/%3E%3Cstop offset='0.55' stop-color='%234338ca'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M18 6H11a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11l-5-5Z' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='15.5' cy='17.5' r='3.5' fill='none' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='m18.2 20.2 2.2 2.2' stroke='%2338bdf8' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   {body_html}
   <div id="toast" class="toast hidden" role="status"></div>
   <script>window.DOCUMIND_BOOT = {cfg_json};</script>
-  <script src="/static/app.js?v=4" defer></script>
+  <script src="/static/app.js?v=5" defer></script>
 </body>
 </html>"""
 
@@ -152,10 +153,10 @@ def render_login_page(
       <a href="/" class="back-link">&larr; Back to Home</a>
       <div class="auth-card">
         <div class="brand-row" style="margin-bottom: 18px;">
-          <div class="brand-icon">{ICON_SPARKLES}</div>
+          <div class="brand-icon">{ICON_BRAND}</div>
           <div>
             <span class="brand-title">{html.escape(app_name)}</span>
-            <span id="auth-subtitle" class="brand-sub">Sign in to access your AI PDF workspace</span>
+            <span id="auth-subtitle" class="brand-sub">Sign in to access Document Intelligence</span>
           </div>
         </div>
 
@@ -328,25 +329,22 @@ def _render_showcase_cards() -> str:
         cards.append(
             f"""
           <article class="tpl-card" data-wf-card="{html.escape(item['id'])}" data-wf-cat="{html.escape(item['category'])}">
-            <div class="tpl-thumb {html.escape(item['theme'])}">
-              <span class="tpl-tag">{html.escape(item['tag'])}</span>
-              <div>
-                <p style="font-size:11px; color:#cbd5e1; margin-bottom:6px;">{html.escape(item['highlights'][0])}</p>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  <span class="status-chip">{html.escape(item['badge'])}</span>
-                  <span class="status-chip">{html.escape(item['stat'])}</span>
-                </div>
+            <div class="tpl-thumb">
+              <img src="/static/cards/{html.escape(item['id'])}.svg" alt="{html.escape(item['title'])}" class="tpl-img" loading="lazy" />
+              <div class="tpl-tag-overlay">
+                <span class="tpl-tag">{html.escape(item['tag'])}</span>
+                <span class="tpl-tag" style="color:#a5b4fc;">{html.escape(item['badge'])}</span>
               </div>
             </div>
             <div class="tpl-meta">
               <h3 class="tpl-title">{html.escape(item['title'])}</h3>
               <p class="tpl-desc">{html.escape(item['desc'])}</p>
               <div class="tpl-footer">
-                <span style="display:inline-flex; align-items:center; gap:5px;">
-                  <span class="avatar-dot" style="width:18px; height:18px; font-size:9px;">D</span>
-                  DocuMind Studio
+                <span style="display:inline-flex; align-items:center; gap:6px;">
+                  <span class="avatar-dot" style="width:20px; height:20px; font-size:10px;">P</span>
+                  PaperLens Studio
                 </span>
-                <span style="color:#a5b4fc; font-weight:600;">Preview &rarr;</span>
+                <span style="color:#a5b4fc; font-weight:600;">{html.escape(item['stat'])} &rarr;</span>
               </div>
             </div>
           </article>"""
@@ -371,10 +369,10 @@ def render_app_shell(
     <header class="market-header">
       <div class="market-header-inner">
         <div class="brand-row">
-          <div class="brand-icon">{ICON_SPARKLES}</div>
+          <div class="brand-icon">{ICON_BRAND}</div>
           <div>
             <span class="brand-title">{html.escape(app_name)}</span>
-            <span class="brand-sub">AI PDF Workspace</span>
+            <span class="brand-sub">Document Intelligence</span>
           </div>
         </div>
 
@@ -427,7 +425,7 @@ def render_app_shell(
         <div class="studio-mockup">
           <div class="mockup-bar">
             <div class="dots"><span></span><span></span><span></span></div>
-            <span>DocuMind Studio Canvas</span>
+            <span>{html.escape(app_name)} Studio</span>
             <span style="color:#10b981;">Live Citations</span>
           </div>
           <div class="mockup-body">
@@ -492,19 +490,20 @@ def render_app_shell(
 
   <!-- Workflow Template Preview Modal (Figma Community Drawer Style) -->
   <div id="wf-preview-modal" class="modal-backdrop hidden">
-    <div class="modal-card" style="max-width:540px; padding:24px;">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px;">
-        <div>
-          <span id="wf-modal-tag" class="tpl-tag" style="display:inline-block; margin-bottom:8px;"></span>
-          <h3 id="wf-modal-title" style="font-size:17px; font-weight:700; color:#fff;"></h3>
-        </div>
-        <button type="button" id="btn-close-wf-modal" class="btn btn-ghost btn-sm">Close</button>
+    <div class="modal-card" style="max-width:560px; overflow:hidden;">
+      <div style="position:relative; aspect-ratio:16/9; background:#0c101b; border-bottom:1px solid var(--border-subtle);">
+        <img id="wf-modal-img" src="" alt="" style="width:100%; height:100%; object-fit:cover; display:block;" />
+        <button type="button" id="btn-close-wf-modal" class="btn btn-ghost btn-sm" style="position:absolute; top:12px; right:12px;">Close</button>
       </div>
-      <p id="wf-modal-desc" style="font-size:13px; color:#cbd5e1; line-height:1.6; margin-bottom:14px;"></p>
-      <ul id="wf-modal-list" style="margin-left:18px; color:#94a3b8; font-size:12.5px; line-height:1.7; margin-bottom:18px;"></ul>
-      <div style="display:flex; gap:10px; justify-content:flex-end;">
-        <a href="/login" class="btn btn-ghost">Sign In</a>
-        <a href="/login?mode=register" class="btn btn-primary">Use Workflow Free &rarr;</a>
+      <div style="padding:22px 24px;">
+        <span id="wf-modal-tag" class="tpl-tag" style="display:inline-block; margin-bottom:8px;"></span>
+        <h3 id="wf-modal-title" style="font-size:18px; font-weight:700; color:#fff; margin-bottom:8px;"></h3>
+        <p id="wf-modal-desc" style="font-size:13.5px; color:#cbd5e1; line-height:1.6; margin-bottom:14px;"></p>
+        <ul id="wf-modal-list" style="margin-left:18px; color:#94a3b8; font-size:13px; line-height:1.7; margin-bottom:18px;"></ul>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <a href="/login" class="btn btn-ghost">Sign In</a>
+          <a href="/login?mode=register" class="btn btn-primary">Use Workflow Free &rarr;</a>
+        </div>
       </div>
     </div>
   </div>
@@ -516,10 +515,10 @@ def render_app_shell(
     <aside class="sidebar">
       <div class="sidebar-head">
         <div class="brand-row">
-          <div class="brand-icon">{ICON_SPARKLES}</div>
+          <div class="brand-icon">{ICON_BRAND}</div>
           <div>
             <span class="brand-title">{html.escape(app_name)}</span>
-            <span class="brand-sub">PDF AI Studio</span>
+            <span class="brand-sub">Document Intelligence</span>
           </div>
         </div>
         <button type="button" id="btn-library-view" class="btn btn-ghost btn-sm" title="All Documents Library Grid">

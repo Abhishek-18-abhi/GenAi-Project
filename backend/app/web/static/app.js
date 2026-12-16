@@ -251,7 +251,7 @@
 
     const subtitles = {
       login: "Sign in to access your AI PDF workspace",
-      register_form: "Create your verified DocuMind AI account",
+      register_form: "Create your verified PaperLens account",
       register_otp: state.neonAuth
         ? "Verify your phone number via SMS OTP"
         : "Verify both email & phone OTP codes",
@@ -716,6 +716,10 @@
         $("wf-modal-tag").textContent = item.tag || "";
         $("wf-modal-title").textContent = item.title || "";
         $("wf-modal-desc").textContent = item.desc || "";
+        if ($("wf-modal-img")) {
+          $("wf-modal-img").src = "/static/cards/" + item.id + ".svg";
+          $("wf-modal-img").alt = item.title || "";
+        }
         $("wf-modal-list").innerHTML = (item.highlights || [])
           .map((h) => "<li>" + escHtml(h) + "</li>")
           .join("");
@@ -1087,7 +1091,7 @@
     const cards = ws.quizCards;
     const masteredCount = Object.values(ws.quizMastered).filter(Boolean).length;
     $("quiz-status-sub").textContent = cards.length
-      ? masteredCount + " of " + cards.length + " mastered • " + (ws.quizModel || "DocuMind")
+      ? masteredCount + " of " + cards.length + " mastered • PaperLens"
       : "Auto-generated active recall cards with page citations";
     $("btn-gen-quiz").disabled = ws.quizLoading;
     $("btn-gen-quiz").textContent = ws.quizLoading
@@ -1875,7 +1879,7 @@
     const doc = selectedDoc();
     if (!doc) return;
     const parts = [
-      "# " + doc.filename + " — DocuMind AI Study Pack",
+      "# " + doc.filename + " — PaperLens Study Pack",
       "",
       "- **Pages:** " + doc.page_count,
       "- **Chunks:** " + doc.chunk_count,

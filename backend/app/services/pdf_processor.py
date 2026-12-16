@@ -90,96 +90,6 @@ def _split_text_recursive(text: str, chunk_size: int, overlap: int) -> list[str]
     return chunks
 
 
-def build_sample_pdf_bytes() -> bytes:
-    """Generate a valid 3-page sample Gen AI PDF for instant onboarding demos."""
-    pages_lines = [
-        [
-            "DocuMind AI Technical Whitepaper - Page 1: Hybrid Retrieval",
-            "Retrieval-Augmented Generation (RAG) reduces LLM hallucinations by grounding answers",
-            "in verified source passages retrieved at query time rather than relying on memory alone.",
-            "DocuMind AI combines dense semantic embeddings (768-dim gemini-embedding-001) with",
-            "Okapi BM25 lexical matching using Reciprocal Rank Fusion (RRF, k=60) so exact acronyms,",
-            "formulas, and conceptual questions are retrieved with high precision.",
-        ],
-        [
-            "DocuMind AI Technical Whitepaper - Page 2: Adaptive Summarization",
-            "Long technical PDFs often exceed prompt limits or suffer from lost-in-the-middle recall.",
-            "For documents up to 28,000 characters, DocuMind uses Direct Structured Synthesis.",
-            "For larger documents, it switches to Map-Reduce: grouping pages into 11,000-character",
-            "batches, summarizing each batch with gemini-3.5-flash-lite, and synthesizing a cohesive",
-            "final summary with gemini-4-hydrogen while preserving [Page X] citations.",
-        ],
-        [
-            "DocuMind AI Technical Whitepaper - Page 3: SaaS Multi-Tenancy & Evaluation",
-            "Every chunk in PostgreSQL (pgvector) or local SQLite is tagged with user_id, doc_id,",
-            "and page_number so vector queries strictly isolate each user workspace.",
-            "Automated evaluation benchmarks in eval/evaluate_rag.py track Hit@1, Hit@3, Mean",
-            "Reciprocal Rank (MRR), and ROUGE-1 / ROUGE-L F1 scores across test corpora.",
-        ],
-    ]
-
-    objects: list[bytes] = []
-
-    def _add_obj(body: bytes) -> int:
-        objects.append(body)
-        return len(objects)
-
-    catalog_id = _add_obj(b"")
-    pages_id = _add_obj(b"")
-    font_id = _add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-
-    page_ids: list[int] = []
-    for lines in pages_lines:
-        commands = ["BT", "/F1 11 Tf", "50 750 Td", "18 TL"]
-        for idx, line in enumerate(lines):
-            safe = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            if idx == 0:
-                commands.append(f"({safe}) Tj")
-            else:
-                commands.append(f"T* ({safe}) Tj")
-        commands.append("ET")
-        stream = "\n".join(commands).encode("latin-1")
-        content_obj = (
-            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
-            + stream
-            + b"\nendstream"
-        )
-        content_id = _add_obj(content_obj)
-        page_obj = (
-            f"<< /Type /Page /Parent {pages_id} 0 R "
-            f"/MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 {font_id} 0 R >> >> "
-            f"/Contents {content_id} 0 R >>"
-        ).encode("ascii")
-        page_ids.append(_add_obj(page_obj))
-
-    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
-    objects[catalog_id - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode("ascii")
-    objects[pages_id - 1] = (
-        f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
-    )
-
-    output = bytearray(b"%PDF-1.4\n")
-    offsets: list[int] = []
-    for idx, obj in enumerate(objects, start=1):
-        offsets.append(len(output))
-        output.extend(f"{idx} 0 obj\n".encode("ascii"))
-        output.extend(obj)
-        output.extend(b"\nendobj\n")
-
-    xref_pos = len(output)
-    output.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii"))
-    for off in offsets:
-        output.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    output.extend(
-        (
-            f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\n"
-            f"startxref\n{xref_pos}\n%%EOF\n"
-        ).encode("ascii")
-    )
-    return bytes(output)
-
-
 def chunk_pages(
     document_id: str,
     pages: list[PageText],
@@ -209,23 +119,23 @@ def build_sample_pdf_bytes() -> bytes:
     """Generate a valid 3-page sample Gen AI PDF for instant onboarding demos."""
     pages_lines = [
         [
-            "DocuMind AI Technical Whitepaper - Page 1: Hybrid Retrieval",
+            "PaperLens Technical Whitepaper - Page 1: Hybrid Retrieval",
             "Retrieval-Augmented Generation (RAG) reduces LLM hallucinations by grounding answers",
             "in verified source passages retrieved at query time rather than relying on memory alone.",
-            "DocuMind AI combines dense semantic embeddings (768-dim gemini-embedding-001) with",
+            "PaperLens combines dense semantic embeddings (768-dim gemini-embedding-001) with",
             "Okapi BM25 lexical matching using Reciprocal Rank Fusion (RRF, k=60) so exact acronyms,",
             "formulas, and conceptual questions are retrieved with high precision.",
         ],
         [
-            "DocuMind AI Technical Whitepaper - Page 2: Adaptive Summarization",
+            "PaperLens Technical Whitepaper - Page 2: Adaptive Summarization",
             "Long technical PDFs often exceed prompt limits or suffer from lost-in-the-middle recall.",
-            "For documents up to 28,000 characters, DocuMind uses Direct Structured Synthesis.",
+            "For documents up to 28,000 characters, PaperLens uses Direct Structured Synthesis.",
             "For larger documents, it switches to Map-Reduce: grouping pages into 11,000-character",
             "batches, summarizing each batch with gemini-3.5-flash-lite, and synthesizing a cohesive",
             "final summary with gemini-4-hydrogen while preserving [Page X] citations.",
         ],
         [
-            "DocuMind AI Technical Whitepaper - Page 3: SaaS Multi-Tenancy & Evaluation",
+            "PaperLens Technical Whitepaper - Page 3: SaaS Multi-Tenancy & Evaluation",
             "Every chunk in PostgreSQL (pgvector) or local SQLite is tagged with user_id, doc_id,",
             "and page_number so vector queries strictly isolate each user workspace.",
             "Automated evaluation benchmarks in eval/evaluate_rag.py track Hit@1, Hit@3, Mean",

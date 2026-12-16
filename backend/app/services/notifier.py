@@ -180,7 +180,7 @@ async def check_twilio_verify_sms(settings: Settings, phone: str, code: str) -> 
 
 async def send_phone_otp(settings: Settings, phone: str, code: str) -> bool:
     """Send SMS OTP to the user's phone via Twilio, Fast2SMS, or custom SMS webhook."""
-    msg = f"Your DocuMind AI verification code is: {code}. Valid for 10 minutes."
+    msg = f"Your PaperLens verification code is: {code}. Valid for 10 minutes."
 
     # 1. Twilio Programmable SMS (global E.164 delivery)
     if (
