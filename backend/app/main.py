@@ -1,4 +1,4 @@
-"""DocuMind AI FastAPI application entrypoint."""
+"""PaperLens FastAPI application entrypoint."""
 
 import logging
 from pathlib import Path

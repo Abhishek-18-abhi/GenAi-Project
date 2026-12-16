@@ -1,4 +1,4 @@
-"""Vercel serverless FastAPI entrypoint for DocuMind AI."""
+"""Vercel serverless FastAPI entrypoint for PaperLens."""
 
 import sys
 from pathlib import Path

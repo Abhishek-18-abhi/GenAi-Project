@@ -1,4 +1,4 @@
-"""Unit and API integration tests for DocuMind AI backend."""
+"""Unit and API integration tests for PaperLens backend."""
 
 import asyncio
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Verify DocuMind AI environment configuration (Gemini + Neon)."""
+"""Verify PaperLens environment configuration (Gemini + Neon)."""
 
 import asyncio
 from pathlib import Path
@@ -12,7 +12,7 @@ async def main() -> None:
     settings = get_settings()
     ai_client = GeminiAIClient(settings)
 
-    print("=== DocuMind AI Configuration Check ===")
+    print("=== PaperLens Configuration Check ===")
     print(
         f"Storage mode resolved: {'neon_postgres' if settings.is_neon_enabled else 'local_sqlite'}"
     )

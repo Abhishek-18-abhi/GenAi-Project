@@ -1,7 +1,7 @@
 {
   "mode": "trained_nlp_hybrid",
   "num_queries": 6,
-  "avg_retrieval_latency_ms": 3.18,
+  "avg_retrieval_latency_ms": 2.33,
   "retrieval": {
     "bm25_only": {
       "hit_at_1": 1.0,

@@ -1,4 +1,4 @@
--- DocuMind AI - Neon Lakebase Postgres + pgvector Schema
+-- PaperLens - Neon Lakebase Postgres + pgvector Schema
 -- Apply via direct (unpooled) connection or automatic backend startup migration.
 
 create extension if not exists vector;

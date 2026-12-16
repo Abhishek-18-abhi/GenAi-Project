@@ -10,11 +10,21 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_ROOT_DIR = Path(__file__).resolve().parents[2]
+
+
 class Settings(BaseSettings):
-    """Runtime settings for DocuMind AI backend."""
+    """Runtime settings for PaperLens backend."""
 
     model_config = SettingsConfigDict(
-        env_file=("../.env", ".env", "../.env.local", ".env.local"),
+        env_file=(
+            str(_ROOT_DIR / ".env"),
+            str(_ROOT_DIR / ".env.local"),
+            str(_BACKEND_DIR / ".env"),
+            ".env",
+            ".env.local",
+        ),
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
@@ -51,8 +61,16 @@ class Settings(BaseSettings):
     app_secret: str = ""
 
     # Local persistence paths (automatically routed to /tmp on Vercel read-only lambdas)
-    data_dir: Path = Path("/tmp/documind_data") if os.environ.get("VERCEL") else Path("data")
-    uploads_dir: Path = Path("/tmp/documind_uploads") if os.environ.get("VERCEL") else Path("uploads")
+    data_dir: Path = (
+        Path("/tmp/documind_data")
+        if os.environ.get("VERCEL")
+        else Path(__file__).resolve().parents[1] / "data"
+    )
+    uploads_dir: Path = (
+        Path("/tmp/documind_uploads")
+        if os.environ.get("VERCEL")
+        else Path(__file__).resolve().parents[1] / "uploads"
+    )
 
     # SaaS Free Plan Limits
     free_daily_upload_limit: int = 10

@@ -1,4 +1,4 @@
-"""Automated Retrieval & Summarization Evaluation Benchmark for DocuMind AI.
+"""Automated Retrieval & Summarization Evaluation Benchmark for PaperLens.
 
 Compares BM25-only vs Dense-only vs Hybrid RRF retrieval (Hit@1, Hit@3, MRR)
 and computes pure-Python ROUGE-1 / ROUGE-L scores for summarization quality.
@@ -238,7 +238,7 @@ async def run_benchmark(use_live_gemini: bool = False) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate DocuMind AI Retrieval & Summarization")
+    parser = argparse.ArgumentParser(description="Evaluate PaperLens Retrieval & Summarization")
     parser.add_argument("--live", action="store_true", help="Use live Gemini API if configured")
     args = parser.parse_args()
     report = asyncio.run(run_benchmark(use_live_gemini=args.live))
