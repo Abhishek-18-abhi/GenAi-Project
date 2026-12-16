@@ -1,0 +1,26 @@
+# Environment & Secrets
+.env
+.env.local
+.neon
+.vercel
+backend/.env
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local Data / Uploads
+backend/data/
+backend/uploads/
+*.db
+*.sqlite3
+
+# OS / IDE / Tooling
+.DS_Store
+Thumbs.db
+.vscode/
+node_modules/

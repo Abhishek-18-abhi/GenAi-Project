@@ -1,0 +1,26 @@
+{
+  "mode": "offline_deterministic",
+  "num_queries": 6,
+  "avg_retrieval_latency_ms": 6.5,
+  "retrieval": {
+    "bm25_only": {
+      "hit_at_1": 0.8333,
+      "hit_at_3": 1.0,
+      "mrr": 0.9167
+    },
+    "dense_only": {
+      "hit_at_1": 0.5,
+      "hit_at_3": 1.0,
+      "mrr": 0.7222
+    },
+    "hybrid_rrf": {
+      "hit_at_1": 0.6667,
+      "hit_at_3": 1.0,
+      "mrr": 0.8333
+    }
+  },
+  "summarization_rouge": {
+    "rouge_1_f1": 0.5357,
+    "rouge_l_f1": 0.3571
+  }
+}
