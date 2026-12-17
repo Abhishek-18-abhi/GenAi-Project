@@ -162,8 +162,8 @@ def _extract_embedded_page_images(file_bytes: bytes, max_pages: int) -> list[tup
 
     try:
         reader = PdfReader(io.BytesIO(file_bytes))
-        for idx, page in enumerate(reader.pages[:max_pages], start=1):
-            for img in getattr(page, "images", [])[:2]:
+        for idx, pdf_page in enumerate(reader.pages[:max_pages], start=1):
+            for img in getattr(pdf_page, "images", [])[:2]:
                 name = str(getattr(img, "name", "")).lower()
                 mime = "image/jpeg" if name.endswith((".jpg", ".jpeg")) else "image/png"
                 data = getattr(img, "data", b"")
