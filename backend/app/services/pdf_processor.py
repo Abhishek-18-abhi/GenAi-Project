@@ -125,9 +125,8 @@ def _ocr_scanned_pages_tesseract(file_bytes: bytes, max_pages: int) -> list[Page
         return []
 
     try:
-        for idx, page in enumerate(doc, start=1):
-            if idx > max_pages:
-                break
+        for idx in range(1, min(len(doc), max_pages) + 1):
+            page = doc[idx - 1]
             try:
                 pix = page.get_pixmap(dpi=180)
                 img = Image.open(io.BytesIO(pix.tobytes("png")))
@@ -151,9 +150,8 @@ def _extract_embedded_page_images(file_bytes: bytes, max_pages: int) -> list[tup
 
         doc = pymupdf.open(stream=file_bytes, filetype="pdf")
         try:
-            for idx, page in enumerate(doc, start=1):
-                if idx > max_pages:
-                    break
+            for idx in range(1, min(len(doc), max_pages) + 1):
+                page = doc[idx - 1]
                 pix = page.get_pixmap(dpi=160)
                 images.append((idx, pix.tobytes("png"), "image/png"))
         finally:

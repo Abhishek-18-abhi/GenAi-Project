@@ -49,7 +49,9 @@ def _build_citations(doc: dict[str, Any], passages: list[dict[str, Any]]) -> lis
             chunk_index=int(p.get("chunk_index", 0)),
             section_heading=str(p.get("section_heading") or ""),
             snippet=str(p.get("content") or "")[:240],
-            score=float(round(lexical_cross_score(p.get("content", ""), p.get("content", "")), 4)),
+            hybrid_score=float(
+                round(lexical_cross_score(p.get("content", ""), p.get("content", "")), 4)
+            ),
         )
         for p in passages[:4]
     ]

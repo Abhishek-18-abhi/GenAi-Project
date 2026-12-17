@@ -21,11 +21,10 @@ class _SharedDocumentsReadMixin(_DialectMixin):
     def _row_to_document(row: Any) -> DocumentInfo:
         row_dict = dict(row) if not isinstance(row, dict) else row
         created = row_dict.get("created_at")
-        created_iso = (
-            created.isoformat()
-            if hasattr(created, "isoformat")
-            else str(created or _utc_now_iso())
-        )
+        if created is not None and hasattr(created, "isoformat"):
+            created_iso = str(created.isoformat())
+        else:
+            created_iso = str(created or _utc_now_iso())
         raw_summaries = (
             row_dict.get("summaries")
             if "summaries" in row_dict

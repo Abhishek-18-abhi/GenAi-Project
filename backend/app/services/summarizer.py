@@ -1,8 +1,9 @@
 """Adaptive PDF summarization using Direct and parallel Map-Reduce strategies."""
 
 import asyncio
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 import logging
+from typing import Literal
 
 from app.models import DocumentSummary, SummaryMode
 from app.services.llm_client import GeminiAIClient
@@ -113,6 +114,7 @@ async def generate_document_summary(
     mode_prompt = _MODE_INSTRUCTIONS[mode]
     degraded = False
     degraded_reason = ""
+    strategy: Literal["direct", "map_reduce", "trained_nlp", "extractive_fallback"] = "direct"
 
     try:
         if total_chars <= _DIRECT_CHAR_THRESHOLD:

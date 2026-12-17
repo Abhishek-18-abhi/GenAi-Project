@@ -356,8 +356,9 @@ class GeminiAIClient:
                 for event in stream:
                     if getattr(event, "event_type", None) == "step.delta":
                         delta = getattr(event, "delta", None)
-                        if getattr(delta, "type", None) == "text" and getattr(delta, "text", None):
-                            loop.call_soon_threadsafe(q.put_nowait, delta.text)
+                        delta_text = getattr(delta, "text", None)
+                        if getattr(delta, "type", None) == "text" and isinstance(delta_text, str) and delta_text:
+                            loop.call_soon_threadsafe(q.put_nowait, delta_text)
             except Exception as exc:
                 loop.call_soon_threadsafe(q.put_nowait, exc)
             finally:

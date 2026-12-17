@@ -125,6 +125,8 @@ class _DialectMixin:
     _users_table: str = "local_users"
     _bool_true: str = "1"
     _bool_false: str = "0"
+    _summaries_col: str = "summaries_json"
+    _chat_sources_col: str = "sources_json"
     settings: Settings
 
     def _t(self, table_name: str) -> str:

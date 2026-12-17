@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 import json
 import logging
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import httpx
 
@@ -31,6 +31,7 @@ class BaseLLMProvider(Protocol):
     @property
     def is_configured(self) -> bool: ...
 
+    @property
     def circuit_state(self) -> dict[str, Any]: ...
 
     async def validate_models(self, force: bool = False) -> dict[str, Any]: ...
@@ -54,13 +55,13 @@ class BaseLLMProvider(Protocol):
     async def embed_texts(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> list[list[float]]: ...
 
     async def embed_texts_with_status(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> tuple[list[list[float]], bool, str]: ...
 
     async def ocr_page_image(self, image_bytes: bytes, mime_type: str = "image/png") -> str: ...
@@ -91,6 +92,7 @@ class ClaudeLLMProvider:
     def is_configured(self) -> bool:
         return bool(self.settings.anthropic_api_key.strip())
 
+    @property
     def circuit_state(self) -> dict[str, Any]:
         return self._breaker.snapshot()
 
@@ -101,7 +103,7 @@ class ClaudeLLMProvider:
             "ok": self.is_configured,
             "status": "configured" if self.is_configured else "missing_anthropic_api_key",
             "llm_model": {"id": self.settings.anthropic_model, "ok": self.is_configured},
-            "circuit": self.circuit_state(),
+            "circuit": self.circuit_state,
         }
 
     async def generate_text(
@@ -168,7 +170,7 @@ class ClaudeLLMProvider:
     async def embed_texts_with_status(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> tuple[list[list[float]], bool, str]:
         if not texts:
             return [], False, ""
@@ -183,7 +185,7 @@ class ClaudeLLMProvider:
     async def embed_texts(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> list[list[float]]:
         vectors, _, _ = await self.embed_texts_with_status(texts, task_type=task_type)
         return vectors
@@ -214,6 +216,7 @@ class OllamaLLMProvider:
     def is_configured(self) -> bool:
         return bool(self.base_url and self.settings.ollama_model.strip())
 
+    @property
     def circuit_state(self) -> dict[str, Any]:
         return self._breaker.snapshot()
 
@@ -224,7 +227,7 @@ class OllamaLLMProvider:
                 "configured": False,
                 "ok": False,
                 "status": "not_configured",
-                "circuit": self.circuit_state(),
+                "circuit": self.circuit_state,
             }
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -239,7 +242,7 @@ class OllamaLLMProvider:
                 "status": "ok" if has_model else "model_missing",
                 "llm_model": {"id": self.settings.ollama_model, "ok": has_model},
                 "available_models": models[:20],
-                "circuit": self.circuit_state(),
+                "circuit": self.circuit_state,
             }
         except Exception as exc:
             logger.warning("Ollama health check failed: %s", exc)
@@ -249,7 +252,7 @@ class OllamaLLMProvider:
                 "ok": False,
                 "status": "unreachable",
                 "error": f"{type(exc).__name__}",
-                "circuit": self.circuit_state(),
+                "circuit": self.circuit_state,
             }
 
     async def generate_text(
@@ -325,7 +328,7 @@ class OllamaLLMProvider:
     async def embed_texts_with_status(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> tuple[list[list[float]], bool, str]:
         if not texts:
             return [], False, ""
@@ -357,7 +360,7 @@ class OllamaLLMProvider:
     async def embed_texts(
         self,
         texts: list[str],
-        task_type: str = "RETRIEVAL_DOCUMENT",
+        task_type: Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] = "RETRIEVAL_DOCUMENT",
     ) -> list[list[float]]:
         vectors, _, _ = await self.embed_texts_with_status(texts, task_type=task_type)
         return vectors

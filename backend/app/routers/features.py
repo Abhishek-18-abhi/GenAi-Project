@@ -45,7 +45,7 @@ async def _load_chunks_or_reextract(store: BaseStore, user_id: str, document_id:
         return []
     _, pdf_bytes = file_data
     pages = await asyncio.to_thread(extract_pdf_pages, pdf_bytes)
-    text_chunks = await asyncio.to_thread(chunk_pages, pages)
+    text_chunks = await asyncio.to_thread(chunk_pages, document_id, pages)
     return [
         {
             "page_number": c.page_number,
