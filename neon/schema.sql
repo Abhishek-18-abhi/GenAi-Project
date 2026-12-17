@@ -90,6 +90,88 @@ create table if not exists public.verification_challenges (
     created_at timestamptz not null default now()
 );
 
+-- 5b. Distributed Rate Limiting & Login Lockout State (stateless serverless safe)
+create table if not exists public.rate_limits (
+    bucket_key text primary key,
+    window_start bigint not null,
+    count integer not null default 0
+);
+
+create table if not exists public.login_attempts (
+    email_key text primary key,
+    failed_count integer not null default 0,
+    locked_until bigint not null default 0,
+    updated_at bigint not null default 0
+);
+
+-- 5c. File-hash Embedding Cache & Background Ingestion Jobs
+create table if not exists public.embedding_cache (
+    file_hash text not null,
+    model_name text not null,
+    chunk_size integer not null,
+    chunk_overlap integer not null,
+    chunks_json jsonb not null,
+    created_at timestamptz not null default now(),
+    primary key (file_hash, model_name, chunk_size, chunk_overlap)
+);
+
+create table if not exists public.ingest_jobs (
+    job_id text primary key,
+    user_id text not null,
+    filename text not null,
+    status text not null,
+    progress_pct integer not null default 0,
+    message text not null default '',
+    cache_hit boolean not null default false,
+    document_json jsonb,
+    error text not null default '',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_ingest_jobs_user
+    on public.ingest_jobs (user_id, created_at desc);
+
+-- 5d. Phase 4: Answer Feedback, Document Collections & Read-Only Share Links
+create table if not exists public.answer_feedback (
+    id text primary key,
+    user_id text not null,
+    document_id uuid not null references public.documents(id) on delete cascade,
+    message_id text not null,
+    rating text not null,
+    comment text not null default '',
+    question text not null default '',
+    answer_excerpt text not null default '',
+    created_at timestamptz not null default now(),
+    unique (user_id, message_id)
+);
+
+create table if not exists public.collections (
+    id text primary key,
+    user_id text not null,
+    name text not null,
+    color text not null default '#6366f1',
+    created_at timestamptz not null default now()
+);
+
+create table if not exists public.document_collections (
+    document_id uuid primary key references public.documents(id) on delete cascade,
+    user_id text not null,
+    collection_id text not null references public.collections(id) on delete cascade
+);
+
+create table if not exists public.share_links (
+    token text primary key,
+    user_id text not null,
+    document_id uuid not null references public.documents(id) on delete cascade,
+    include_summary boolean not null default true,
+    include_chat boolean not null default true,
+    summary_mode text not null default 'executive',
+    expires_at bigint not null,
+    revoked boolean not null default false,
+    created_at timestamptz not null default now()
+);
+
 -- 6. Hybrid Search Function (Dense Cosine + Full-Text ts_rank via Reciprocal Rank Fusion)
 create or replace function public.match_chunks_hybrid (
     query_text text,

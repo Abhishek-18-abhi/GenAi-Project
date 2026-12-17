@@ -1,6 +1,8 @@
 .git
 .venv
 backend/.venv
+data
+uploads
 backend/data
 backend/uploads
 backend/tests
@@ -8,10 +10,13 @@ backend/eval
 backend/.pytest_cache
 node_modules
 ml_finetuning
+docs
+.pre-commit-config.yaml
 .env
 .env.local
 backend/.env
 .neon
+*.auth_secret
 **/__pycache__
 *.pyc
 *.db

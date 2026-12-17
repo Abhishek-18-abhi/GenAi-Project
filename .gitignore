@@ -27,3 +27,13 @@ node_modules/
 
 .vercel
 .env*
+!.env.example
+.coverage
+.coverage.*
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+backend/data/.auth_secret
+/data/
+/uploads/
+!backend/eval/data/

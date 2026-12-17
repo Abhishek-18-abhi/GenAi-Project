@@ -1,10 +1,19 @@
-"""Adaptive PDF summarization using Direct and Map-Reduce strategies."""
+"""Adaptive PDF summarization using Direct and parallel Map-Reduce strategies."""
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, UTC
+import logging
 
 from app.models import DocumentSummary, SummaryMode
 from app.services.llm_client import GeminiAIClient
+from app.services.multilingual import (
+    detect_language,
+    language_prompt_instruction,
+    localized_fallback_header,
+)
 from app.services.nlp_engine import synthesize_summary
+
+logger = logging.getLogger(__name__)
 
 _DIRECT_CHAR_THRESHOLD = 28_000
 _BATCH_CHAR_LIMIT = 11_000
@@ -59,10 +68,21 @@ async def generate_document_summary(
     ai_client: GeminiAIClient,
     mode: SummaryMode = "executive",
     force_refresh: bool = False,
+    language: str = "auto",
 ) -> DocumentSummary:
     """Summarize a document using Direct synthesis or Map-Reduce for large PDFs."""
-    now_iso = datetime.now(timezone.utc).isoformat()
-    if not force_refresh and mode in existing_summaries and existing_summaries[mode]:
+    now_iso = datetime.now(UTC).isoformat()
+    lang = detect_language(filename, explicit=language)
+    is_gemini = getattr(ai_client, "provider_name", "gemini") == "gemini"
+    primary_model = ai_client.settings.gemini_model if is_gemini else None
+    fast_model = ai_client.settings.gemini_fast_model if is_gemini else None
+    sys_instruction = (
+        f"{_SUMMARIZER_SYSTEM}\n{language_prompt_instruction(lang)}"
+        if lang != "en"
+        else _SUMMARIZER_SYSTEM
+    )
+
+    if not force_refresh and lang == "en" and mode in existing_summaries and existing_summaries[mode]:
         return DocumentSummary(
             document_id=document_id,
             mode=mode,
@@ -75,6 +95,8 @@ async def generate_document_summary(
 
     if not ai_client.is_configured:
         content = synthesize_summary(chunks=chunks, mode=mode, filename=filename)
+        if lang != "en":
+            content = f"### {localized_fallback_header(lang, 'summary')}\n\n{content}"
         return DocumentSummary(
             document_id=document_id,
             mode=mode,
@@ -82,11 +104,15 @@ async def generate_document_summary(
             model_used="paperlens-ml-v1",
             strategy="trained_nlp",
             cached=False,
+            degraded=True,
+            degraded_reason="Answered by local fallback model (AI service unconfigured).",
             generated_at=now_iso,
         )
 
     total_chars = sum(len(ch["content"]) for ch in chunks)
     mode_prompt = _MODE_INSTRUCTIONS[mode]
+    degraded = False
+    degraded_reason = ""
 
     try:
         if total_chars <= _DIRECT_CHAR_THRESHOLD:
@@ -98,13 +124,13 @@ async def generate_document_summary(
             )
             content, model_used = await ai_client.generate_text(
                 prompt=prompt,
-                system_instruction=_SUMMARIZER_SYSTEM,
-                model=ai_client.settings.gemini_model,
+                system_instruction=sys_instruction,
+                model=primary_model,
                 temperature=0.2,
             )
             strategy = "direct"
         else:
-            # Map phase: condense manageable page batches using the fast model
+            # Map phase: partition into batches and execute concurrently with bounded semaphore
             batches: list[list[dict]] = []
             current_batch: list[dict] = []
             current_len = 0
@@ -119,8 +145,10 @@ async def generate_document_summary(
             if current_batch:
                 batches.append(current_batch)
 
-            partial_summaries: list[str] = []
-            for idx, batch in enumerate(batches, start=1):
+            concurrency = max(1, int(getattr(ai_client.settings, "map_reduce_concurrency", 4)))
+            semaphore = asyncio.Semaphore(concurrency)
+
+            async def _map_batch(idx: int, batch: list[dict]) -> str:
                 p_start = batch[0]["page_number"]
                 p_end = batch[-1]["page_number"]
                 batch_text = _format_chunks_with_pages(batch)
@@ -129,13 +157,20 @@ async def generate_document_summary(
                     f"Extract the core points, definitions, data, and conclusions with [Page X] citations.\n\n"
                     f"{batch_text}"
                 )
-                partial, _ = await ai_client.generate_text(
-                    prompt=map_prompt,
-                    system_instruction=_SUMMARIZER_SYSTEM,
-                    model=ai_client.settings.gemini_fast_model,
-                    temperature=0.15,
+                async with semaphore:
+                    partial, _ = await ai_client.generate_text(
+                        prompt=map_prompt,
+                        system_instruction=sys_instruction,
+                        model=fast_model,
+                        temperature=0.15,
+                    )
+                return f"### Section {idx} (Pages {p_start}-{p_end})\n{partial}"
+
+            partial_summaries = list(
+                await asyncio.gather(
+                    *(_map_batch(idx, batch) for idx, batch in enumerate(batches, start=1))
                 )
-                partial_summaries.append(f"### Section {idx} (Pages {p_start}-{p_end})\n{partial}")
+            )
 
             # Reduce phase: synthesize final cohesive summary
             combined_notes = "\n\n".join(partial_summaries)
@@ -147,15 +182,24 @@ async def generate_document_summary(
             )
             content, model_used = await ai_client.generate_text(
                 prompt=reduce_prompt,
-                system_instruction=_SUMMARIZER_SYSTEM,
-                model=ai_client.settings.gemini_model,
+                system_instruction=sys_instruction,
+                model=primary_model,
                 temperature=0.2,
             )
             strategy = "map_reduce"
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Gemini summarization failed for document %s (%s); falling back to local model: %s",
+            document_id,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
         content = synthesize_summary(chunks=chunks, mode=mode, filename=filename)
         model_used = "paperlens-ml-v1"
         strategy = "trained_nlp"
+        degraded = True
+        degraded_reason = f"Answered by local fallback model ({type(exc).__name__})."
 
     return DocumentSummary(
         document_id=document_id,
@@ -164,5 +208,7 @@ async def generate_document_summary(
         model_used=model_used,
         strategy=strategy,
         cached=False,
+        degraded=degraded,
+        degraded_reason=degraded_reason,
         generated_at=now_iso,
     )

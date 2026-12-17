@@ -14,7 +14,6 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Iterable
 import uuid
 
 from app.models import QuizCard, SourceCitation, SummaryMode
@@ -127,7 +126,7 @@ def strip_repeated_headers_footers(pages_chunks: list[dict]) -> dict[int, list[s
 
     if len(page_raw) >= 3:
         line_page_counts: Counter[str] = Counter()
-        for pg, lines in page_raw.items():
+        for _pg, lines in page_raw.items():
             seen_on_pg = {
                 _normalize_line_sig(ln)
                 for ln in lines
@@ -314,7 +313,7 @@ def predict_role_probs(sentence: str, rel_pos: float = 0.5, page_number: int = 1
             for w_row, b in zip(weights, biases)
         ]
         max_l = max(logits)
-        exps = [math.exp(l - max_l) for l in logits]
+        exps = [math.exp(val - max_l) for val in logits]
         denom = sum(exps) or 1.0
         return {cls: round(e / denom, 4) for cls, e in zip(classes, exps)}
 

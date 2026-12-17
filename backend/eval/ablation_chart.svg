@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="408" viewBox="0 0 860 408">
+<rect width="100%" height="100%" fill="#0f172a" rx="12"/>
+<text x="24" y="34" fill="#f8fafc" font-family="Segoe UI, Arial" font-size="16" font-weight="700">PaperLens RAG Ablation Study (56 Real Public PDF Questions)</text>
+<text x="580" y="34" fill="#38bdf8" font-family="Segoe UI, Arial" font-size="12">MRR</text>
+<text x="650" y="34" fill="#34d399" font-family="Segoe UI, Arial" font-size="12">Hit@3</text>
+<text x="720" y="34" fill="#a78bfa" font-family="Segoe UI, Arial" font-size="12">Hit@5</text>
+<text x="24" y="81" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">BM25 Only (900/160, k=5)</text>
+<rect x="300" y="68" width="193" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="79" width="219" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="80" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.804</text>
+<text x="650" y="80" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.911</text>
+<text x="720" y="80" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="125" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Dense Only (900/160, k=5)</text>
+<rect x="300" y="112" width="166" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="123" width="197" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="124" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.690</text>
+<text x="650" y="124" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.821</text>
+<text x="720" y="124" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="169" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Hybrid RRF (900/160, k=5)</text>
+<rect x="300" y="156" width="185" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="167" width="219" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="168" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.773</text>
+<text x="650" y="168" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.911</text>
+<text x="720" y="168" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="213" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Hybrid RRF + CrossRerank + MMR</text>
+<rect x="300" y="200" width="191" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="211" width="210" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="212" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.798</text>
+<text x="650" y="212" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.875</text>
+<text x="720" y="212" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="257" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Chunk=500, Overlap=100 (Hybrid)</text>
+<rect x="300" y="244" width="185" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="255" width="214" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="256" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.771</text>
+<text x="650" y="256" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.893</text>
+<text x="720" y="256" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="301" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Chunk=1500, Overlap=250 (Hybrid)</text>
+<rect x="300" y="288" width="183" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="299" width="223" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="300" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.763</text>
+<text x="650" y="300" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.929</text>
+<text x="720" y="300" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.946</text>
+<text x="24" y="345" fill="#cbd5e1" font-family="Segoe UI, Arial" font-size="12">Chunk=900, Overlap=0 (Hybrid)</text>
+<rect x="300" y="332" width="191" height="8" rx="3" fill="#38bdf8"/>
+<rect x="300" y="343" width="223" height="8" rx="3" fill="#34d399"/>
+<text x="580" y="344" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.795</text>
+<text x="650" y="344" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.929</text>
+<text x="720" y="344" fill="#f8fafc" font-family="Consolas, monospace" font-size="12">0.964</text>
+</svg>

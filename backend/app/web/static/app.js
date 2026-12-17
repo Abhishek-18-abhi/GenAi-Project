@@ -1,8 +1,19 @@
 (function () {
   "use strict";
 
-  const BOOT = window.DOCUMIND_BOOT || {};
-  const AUTH_TOKEN_KEY = "documind_auth_token";
+  function readBootConfig() {
+    if (window.DOCUMIND_BOOT) return window.DOCUMIND_BOOT;
+    const node = document.getElementById("documind-boot");
+    if (!node || !node.textContent) return {};
+    try {
+      return JSON.parse(node.textContent);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  const BOOT = readBootConfig();
+  const LEGACY_TOKEN_KEY = "documind_auth_token";
   const WORKSPACE_CACHE_KEY = "documind_workspace_cache_v1";
   const PAGES_CACHE_PREFIX = "documind_pages_v1:";
   const CHAT_CACHE_PREFIX = "documind_chat_v1:";
@@ -44,29 +55,29 @@
     return (n / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function readFreshToken() {
-    try {
-      const tok = window.localStorage.getItem(AUTH_TOKEN_KEY);
-      if (!tok) return null;
-      const parts = tok.split(".");
-      if (parts.length !== 2 && parts.length !== 3) return null;
-      const payloadSeg = parts.length === 2 ? parts[0] : parts[1];
-      const padded = payloadSeg.replace(/-/g, "+").replace(/_/g, "/");
-      const jsonStr = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
-      const payload = JSON.parse(jsonStr);
-      const exp = Number(payload && payload.exp ? payload.exp : 0);
-      if (exp > Math.floor(Date.now() / 1000) + 60) {
-        return tok;
+  function getCookie(name) {
+    const prefix = name + "=";
+    const parts = (document.cookie || "").split(";");
+    for (let i = 0; i < parts.length; i += 1) {
+      const item = parts[i].trim();
+      if (item.startsWith(prefix)) {
+        try {
+          return decodeURIComponent(item.slice(prefix.length));
+        } catch (_) {
+          return item.slice(prefix.length);
+        }
       }
-    } catch (_) {
-      return null;
     }
-    return null;
+    return "";
+  }
+
+  function hasSessionCookie() {
+    return getCookie("paperlens_has_session") === "1";
   }
 
   function clearAllLocalData() {
     try {
-      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      window.localStorage.removeItem(LEGACY_TOKEN_KEY);
       const keys = [];
       for (let i = 0; i < window.localStorage.length; i += 1) {
         const k = window.localStorage.key(i);
@@ -80,6 +91,11 @@
       keys.forEach((k) => window.localStorage.removeItem(k));
     } catch (_) {}
   }
+
+  // Purge any pre-existing token stored in localStorage from older client versions
+  try {
+    window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+  } catch (_) {}
 
   function readJsonCache(key, fallback) {
     try {
@@ -99,8 +115,21 @@
   async function fetchWithTimeout(url, init = {}, timeoutMs = 30000) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const method = String(init.method || "GET").toUpperCase();
+    const headers = Object.assign({}, init.headers || {});
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const csrf = getCookie("paperlens_csrf");
+      if (csrf && !headers["X-CSRF-Token"]) {
+        headers["X-CSRF-Token"] = csrf;
+      }
+    }
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetch(url, {
+        ...init,
+        headers,
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
     } finally {
       window.clearTimeout(timer);
     }
@@ -229,8 +258,7 @@
   // PAGE 1: LOGIN / REGISTRATION / SMS OTP / FORGOT PASSWORD
   // ==========================================================
   if (BOOT.page === "login") {
-    const token = readFreshToken();
-    if (token) {
+    if (hasSessionCookie()) {
       window.location.replace("/");
       return;
     }
@@ -380,12 +408,11 @@
         const email = $("login-email").value.trim();
         const password = $("login-password").value;
         const url = state.neonAuth ? "/api/auth/neon/login" : "/api/auth/login";
-        const data = await apiJson(url, {
+        await apiJson(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password }),
         });
-        window.localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
         window.location.replace("/");
       } catch (err) {
         setAlert("auth-error", err.message || "Sign in failed.");
@@ -516,7 +543,7 @@
           setView("neon_email_verify");
         } else {
           const emailCode = $("reg-email-code").value.trim();
-          const res = await apiJson("/api/auth/register/verify", {
+          await apiJson("/api/auth/register/verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -525,7 +552,6 @@
               phone_code: phoneCode,
             }),
           });
-          window.localStorage.setItem(AUTH_TOKEN_KEY, res.access_token);
           window.location.replace("/");
         }
       } catch (err) {
@@ -555,7 +581,6 @@
           }),
         });
         if (res.access_token) {
-          window.localStorage.setItem(AUTH_TOKEN_KEY, res.access_token);
           window.location.replace("/");
           return;
         }
@@ -702,8 +727,7 @@
   // ==========================================================
   // PAGE 2: LANDING MARKETPLACE OR AUTHENTICATED WORKSPACE
   // ==========================================================
-  const token = readFreshToken();
-  if (!token) {
+  if (!hasSessionCookie()) {
     if (BOOT.page === "workspace") {
       window.location.replace("/login");
     } else {
@@ -793,7 +817,6 @@
   $("workspace-view").classList.remove("hidden");
 
   const ws = {
-    token,
     profile: null,
     documents: [],
     selectedDocId: null,
@@ -810,6 +833,8 @@
     chatStreaming: false,
     quizCards: [],
     quizModel: "",
+    quizDegraded: false,
+    quizDegradedReason: "",
     quizIdx: 0,
     quizFlipped: false,
     quizMastered: {},
@@ -822,10 +847,19 @@
     readerFontSize: 12,
     pdfBlobCache: new Map(),
     uploading: false,
+    collections: [],
+    selectedCollectionId: "all",
+    insights: null,
+    insightsLoading: false,
+    feedbackByMsg: {},
+    lastShareToken: "",
+    speakingMsgId: null,
+    aiLang: "auto",
   };
 
   function authHeaders(extra = {}) {
-    return { Authorization: "Bearer " + ws.token, ...extra };
+    const csrf = getCookie("paperlens_csrf");
+    return csrf ? { "X-CSRF-Token": csrf, ...extra } : { ...extra };
   }
 
   function selectedDoc() {
@@ -844,18 +878,62 @@
     $("sync-banner").classList.add("hidden");
   }
 
+  function renderFolders() {
+    const strip = $("folder-strip");
+    if (strip) {
+      const pills = [
+        '<button type="button" class="folder-pill' +
+          (ws.selectedCollectionId === "all" ? " active" : "") +
+          '" data-folder-id="all">All</button>',
+      ].concat(
+        (ws.collections || []).map(
+          (c) =>
+            '<button type="button" class="folder-pill' +
+            (ws.selectedCollectionId === c.id ? " active" : "") +
+            '" data-folder-id="' +
+            escHtml(c.id) +
+            '">' +
+            escHtml(c.name) +
+            " (" +
+            escHtml(c.document_count || 0) +
+            ")</button>"
+        )
+      );
+      strip.innerHTML = pills.join("");
+    }
+    const sel = $("doc-folder-select");
+    if (sel) {
+      const curDoc = selectedDoc();
+      const opts = ['<option value="">No Folder</option>'].concat(
+        (ws.collections || []).map(
+          (c) => '<option value="' + escHtml(c.id) + '">' + escHtml(c.name) + "</option>"
+        )
+      );
+      sel.innerHTML = opts.join("");
+      sel.value = curDoc && curDoc.collection_id ? String(curDoc.collection_id) : "";
+    }
+  }
+
   function renderSidebar() {
-    const docs = ws.documents;
+    renderFolders();
+    const allDocs = ws.documents || [];
+    const docs =
+      ws.selectedCollectionId && ws.selectedCollectionId !== "all"
+        ? allDocs.filter((d) => String(d.collection_id || "") === String(ws.selectedCollectionId))
+        : allDocs;
     $("doc-count-label").textContent = "Your PDFs (" + docs.length + ")";
     const listEl = $("doc-list");
     if (!docs.length) {
       listEl.innerHTML =
-        '<div style="padding:20px 10px; text-align:center; font-size:12px; color:#64748b;">No PDFs uploaded yet. Upload a document to summarize and ask questions.</div>';
+        '<div style="padding:20px 10px; text-align:center; font-size:12px; color:#64748b;">No PDFs in this view yet.</div>';
     } else {
       listEl.innerHTML = docs
         .map((d) => {
           const active = d.id === ws.selectedDocId ? " active" : "";
           const pg = d.page_count === 1 ? "page" : "pages";
+          const colTag = d.collection_name
+            ? ' &bull; <span style="color:#a5b4fc;">' + escHtml(d.collection_name) + "</span>"
+            : "";
           return (
             '<div class="doc-item' +
             active +
@@ -872,6 +950,7 @@
             pg +
             " &bull; " +
             escHtml(formatBytes(d.file_size_bytes)) +
+            colTag +
             "</p></div>" +
             '<button type="button" class="doc-del" data-delete-doc="' +
             escHtml(d.id) +
@@ -973,6 +1052,8 @@
       $("btn-back-library").classList.add("hidden");
       $("btn-toggle-pdf").classList.add("hidden");
       $("btn-export-pack").classList.add("hidden");
+      if ($("btn-export-pdf")) $("btn-export-pdf").classList.add("hidden");
+      if ($("btn-open-share")) $("btn-open-share").classList.add("hidden");
       $("topbar-meta").textContent = "Workspace • Overview";
       return;
     }
@@ -984,6 +1065,8 @@
       $("btn-back-library").classList.add("hidden");
       $("btn-toggle-pdf").classList.add("hidden");
       $("btn-export-pack").classList.add("hidden");
+      if ($("btn-export-pdf")) $("btn-export-pdf").classList.add("hidden");
+      if ($("btn-open-share")) $("btn-open-share").classList.add("hidden");
       $("topbar-meta").innerHTML =
         '<strong style="color:#fff;">Document Library</strong> &bull; ' +
         escHtml(ws.documents.length) +
@@ -998,6 +1081,9 @@
     $("btn-back-library").classList.remove("hidden");
     $("btn-toggle-pdf").classList.remove("hidden");
     $("btn-export-pack").classList.remove("hidden");
+    if ($("btn-export-pdf")) $("btn-export-pdf").classList.remove("hidden");
+    if ($("btn-open-share")) $("btn-open-share").classList.remove("hidden");
+    if ($("doc-folder-select")) $("doc-folder-select").value = doc.collection_id || "";
     $("btn-toggle-pdf").textContent = ws.showPdfPane ? "Hide PDF" : "Show PDF";
     $("pdf-pane").classList.toggle("hidden", !ws.showPdfPane);
     $("topbar-meta").innerHTML =
@@ -1068,7 +1154,17 @@
         escHtml(ws.summaryError) +
         "</div>";
     } else if (activeText) {
-      bodyEl.innerHTML = renderMarkdown(activeText);
+      const showFallback =
+        ws.lastSummaryMeta &&
+        ws.lastSummaryMeta.document_id === doc.id &&
+        ws.lastSummaryMeta.mode === ws.summaryMode &&
+        Boolean(ws.lastSummaryMeta.degraded);
+      const badgeHtml = showFallback
+        ? '<div class="fallback-badge" title="' +
+          escHtml(ws.lastSummaryMeta.degraded_reason || "Local fallback model used") +
+          '">Answered by local fallback model</div>'
+        : "";
+      bodyEl.innerHTML = badgeHtml + renderMarkdown(activeText);
       bodyEl.scrollTop = 0;
     } else {
       bodyEl.innerHTML =
@@ -1111,14 +1207,22 @@
               .map(
                 (s) =>
                   '<div class="source-card">' +
-                  '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
+                  '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;">' +
+                  '<div style="display:flex;align-items:center;gap:6px;">' +
                   '<button type="button" class="cite-pill" data-jump-page="' +
                   escHtml(s.page_number) +
+                  '" data-cite-query="' +
+                  escHtml((s.snippet || "").slice(0, 80)) +
                   '">' +
                   escHtml(s.filename) +
                   " &bull; Page " +
                   escHtml(s.page_number) +
                   "</button>" +
+                  '<button type="button" class="fb-btn" data-highlight-page="' +
+                  escHtml(s.page_number) +
+                  '" data-highlight-q="' +
+                  escHtml((s.snippet || "").slice(0, 90)) +
+                  '">Highlight</button></div>' +
                   '<span style="color:#94a3b8;">Semantic ' +
                   Math.round(Number(s.semantic_score || 0) * 100) +
                   "% &bull; RRF " +
@@ -1134,12 +1238,37 @@
         const contentHtml = msg.content
           ? renderMarkdown(msg.content)
           : '<p style="font-size:12px;color:#94a3b8;">Thinking...</p>';
-        const actionRow = msg.content
-          ? '<div class="msg-actions"><button type="button" class="msg-action-btn" data-copy-msg="' +
-            escHtml(msg.id) +
-            '">Copy Answer</button></div>'
+        const isFallback = Boolean(msg.degraded) || msg.model_used === "paperlens-ml-v1";
+        const fallbackBadge = isFallback
+          ? '<div class="fallback-badge" title="' +
+            escHtml(msg.degraded_reason || "Local fallback model used") +
+            '">Answered by local fallback model</div>'
           : "";
-        return '<div class="msg-ai">' + contentHtml + sourcesHtml + actionRow + "</div>";
+        const fb = ws.feedbackByMsg[String(msg.id)] || "";
+        const speaking = String(ws.speakingMsgId) === String(msg.id);
+        const actionRow = msg.content
+          ? '<div class="feedback-row">' +
+            '<button type="button" class="msg-action-btn" data-copy-msg="' +
+            escHtml(msg.id) +
+            '">Copy Answer</button>' +
+            '<button type="button" class="fb-btn" data-speak-msg="' +
+            escHtml(msg.id) +
+            '">' +
+            (speaking ? "Stop Audio" : "Listen") +
+            "</button>" +
+            '<button type="button" class="fb-btn' +
+            (fb === "up" ? " active-up" : "") +
+            '" data-fb-msg="' +
+            escHtml(msg.id) +
+            '" data-fb-rating="up" title="Helpful answer">&#128077; Good</button>' +
+            '<button type="button" class="fb-btn' +
+            (fb === "down" ? " active-down" : "") +
+            '" data-fb-msg="' +
+            escHtml(msg.id) +
+            '" data-fb-rating="down" title="Needs improvement">&#128078; Fix</button>' +
+            "</div>"
+          : "";
+        return '<div class="msg-ai">' + fallbackBadge + contentHtml + sourcesHtml + actionRow + "</div>";
       })
       .join("");
     listEl.scrollTop = listEl.scrollHeight;
@@ -1173,8 +1302,14 @@
 
     const card = cards[ws.quizIdx];
     const pct = Math.round((masteredCount / cards.length) * 100);
+    const quizBadge = ws.quizDegraded
+      ? '<div class="fallback-badge" title="' +
+        escHtml(ws.quizDegradedReason || "Local fallback model used") +
+        '">Answered by local fallback model</div>'
+      : "";
     bodyEl.innerHTML =
       '<div style="max-width:560px;margin:10px auto;">' +
+      quizBadge +
       '<div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-bottom:6px;">' +
       "<span>Card " +
       (ws.quizIdx + 1) +
@@ -1372,13 +1507,19 @@
     ws.summaryError = "";
     ws.lastSummaryMeta = null;
     ws.quizCards = [];
+    ws.quizDegraded = false;
+    ws.quizDegradedReason = "";
     ws.quizMastered = {};
     ws.quizFlipped = false;
     ws.quizIdx = 0;
+    ws.insights = null;
+    ws.insightsLoading = false;
+    if ($("pdf-highlight-box")) $("pdf-highlight-box").classList.add("hidden");
     renderSidebar();
     renderTopAndVisibility();
     renderSummaryPanel();
     renderQuizPanel();
+    renderInsightsPanel();
     loadPagesForSelected(docId);
     loadChatForSelected(docId);
     loadPdfBlobIfNeeded(docId);
@@ -1417,9 +1558,87 @@
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-tab") === tab);
     });
-    ["summarize", "chat", "quiz"].forEach((t) => {
-      $("panel-" + t).classList.toggle("hidden", t !== tab);
+    ["summarize", "chat", "quiz", "insights"].forEach((t) => {
+      if ($("panel-" + t)) $("panel-" + t).classList.toggle("hidden", t !== tab);
     });
+  }
+
+  function renderOutlineHtml(node, depth = 0) {
+    if (!node) return "";
+    const children = (node.children || []).map((ch) => renderOutlineHtml(ch, depth + 1)).join("");
+    return (
+      '<li class="outline-node">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+      '<span style="font-size:' +
+      (depth === 0 ? "13.5" : "12.5") +
+      "px;font-weight:" +
+      (depth <= 1 ? "600" : "400") +
+      ';color:#e2e8f0;">' +
+      escHtml(node.title || "") +
+      "</span>" +
+      '<button type="button" class="cite-pill" data-jump-page="' +
+      escHtml(node.page_number || 1) +
+      '">Page ' +
+      escHtml(node.page_number || 1) +
+      "</button></div>" +
+      (children ? '<ul class="outline-tree">' + children + "</ul>" : "") +
+      "</li>"
+    );
+  }
+
+  function renderInsightsPanel() {
+    const body = $("insights-body");
+    if (!body) return;
+    const doc = selectedDoc();
+    if (!doc) {
+      body.innerHTML = "";
+      return;
+    }
+    if (ws.insightsLoading) {
+      body.innerHTML =
+        '<div style="padding:36px 0;text-align:center;color:#94a3b8;font-size:13px;">Extracting glossary terms and section mind-map...</div>';
+      return;
+    }
+    if (!ws.insights) {
+      body.innerHTML =
+        '<div style="padding:40px 20px;text-align:center;border:1px dashed var(--border-strong);border-radius:14px;">' +
+        '<p style="font-size:14px;font-weight:600;color:#e2e8f0;margin-bottom:6px;">Glossary &amp; Outline Mind-Map</p>' +
+        '<p style="font-size:12.5px;color:#94a3b8;">Click Extract Insights above to map sections and extract key terminology.</p></div>';
+      return;
+    }
+    const badge = ws.insights.degraded
+      ? '<div class="fallback-badge" title="' + escHtml(ws.insights.degraded_reason || "") + '">Answered by local fallback model</div>'
+      : "";
+    const terms = (ws.insights.glossary || [])
+      .map(
+        (g) =>
+          '<div class="glossary-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;">' +
+          '<strong style="font-size:12.5px;color:#fff;">' +
+          escHtml(g.term) +
+          "</strong>" +
+          '<button type="button" class="cite-pill" data-jump-page="' +
+          escHtml(g.page_number) +
+          '">p.' +
+          escHtml(g.page_number) +
+          "</button></div>" +
+          '<p style="font-size:12px;color:#cbd5e1;line-height:1.5;">' +
+          escHtml(g.definition) +
+          "</p></div>"
+      )
+      .join("");
+    body.innerHTML =
+      badge +
+      '<h4 style="font-size:13px;font-weight:700;color:#a5b4fc;margin:4px 0 10px;">Document Mind-Map &amp; Section Outline</h4>' +
+      '<ul class="outline-tree">' +
+      renderOutlineHtml(ws.insights.outline) +
+      "</ul>" +
+      '<h4 style="font-size:13px;font-weight:700;color:#c4b5fd;margin:18px 0 10px;">Extracted Key Terms &amp; Glossary (' +
+      escHtml((ws.insights.glossary || []).length) +
+      ")</h4>" +
+      '<div class="glossary-grid">' +
+      terms +
+      "</div>";
   }
 
   async function refreshBootstrap() {
@@ -1433,6 +1652,7 @@
       ws.profile = boot.user;
       ws.documents = boot.documents || [];
       writeJsonCache(WORKSPACE_CACHE_KEY, boot);
+      loadCollections();
       if (!ws.selectedDocId && ws.documents.length) {
         selectDocument(ws.documents[0].id, 1);
       } else {
@@ -1556,7 +1776,21 @@
   document.addEventListener("click", (ev) => {
     const jumpBtn = ev.target.closest("[data-jump-page]");
     if (jumpBtn) {
-      jumpToPage(Number(jumpBtn.getAttribute("data-jump-page") || 1));
+      const targetPg = Number(jumpBtn.getAttribute("data-jump-page") || 1);
+      const citeQ = jumpBtn.getAttribute("data-cite-query") || "";
+      if (citeQ) {
+        highlightPageCitation(targetPg, citeQ);
+      } else {
+        jumpToPage(targetPg);
+      }
+      return;
+    }
+    const hlBtn = ev.target.closest("[data-highlight-page]");
+    if (hlBtn) {
+      highlightPageCitation(
+        Number(hlBtn.getAttribute("data-highlight-page") || 1),
+        hlBtn.getAttribute("data-highlight-q") || ""
+      );
       return;
     }
     const modeBtn = ev.target.closest("[data-summary-mode]");
@@ -1567,8 +1801,8 @@
     }
   });
 
-  // Upload PDF(s) with persistent status/error feedback
-  function setUploadStatus(mode, text) {
+  // Upload PDF(s) with persistent status/error feedback and background progress for large PDFs
+  function setUploadStatus(mode, text, progressPct = null) {
     const box = $("upload-status");
     if (!box) return;
     if (!mode || !text) {
@@ -1577,15 +1811,43 @@
       return;
     }
     box.className = "upload-status " + (mode === "err" ? "err" : "busy");
+    const barHtml =
+      typeof progressPct === "number"
+        ? '<div class="upload-progress-track"><div class="upload-progress-fill" style="width:' +
+          Math.max(0, Math.min(100, progressPct)) +
+          '%"></div></div>'
+        : "";
     box.innerHTML =
-      "<span>" +
+      '<div style="flex:1;min-width:0;"><span>' +
       escHtml(text) +
       "</span>" +
+      barHtml +
+      "</div>" +
       (mode === "err"
         ? '<button type="button" id="btn-dismiss-upload-err" style="font-weight:700;padding:0 4px;">&times;</button>'
         : "");
     const dismiss = $("btn-dismiss-upload-err");
     if (dismiss) dismiss.addEventListener("click", () => setUploadStatus(null, null));
+  }
+
+  async function waitForIngestJob(jobId, filename) {
+    for (let i = 0; i < 300; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      const job = await apiJson(
+        "/api/documents/jobs/" + encodeURIComponent(jobId),
+        { headers: authHeaders() },
+        0,
+        30000
+      );
+      setUploadStatus("busy", job.message || "Indexing " + filename + "...", job.progress_pct);
+      if (job.status === "completed" && job.document) {
+        return { doc: job.document, cacheHit: Boolean(job.cache_hit) };
+      }
+      if (job.status === "failed") {
+        throw new Error(job.error || "Background ingestion failed.");
+      }
+    }
+    throw new Error("Upload processing timed out waiting for completion.");
   }
 
   async function uploadPdfFiles(fileList) {
@@ -1608,21 +1870,44 @@
           continue;
         }
 
-        setUploadStatus("busy", "Uploading & indexing " + file.name + "...");
+        const useAsyncJob = file.size >= 512 * 1024;
+        setUploadStatus("busy", "Uploading & indexing " + file.name + "...", useAsyncJob ? 5 : null);
         const form = new FormData();
         form.append("file", file);
         try {
-          const doc = await apiJson(
-            "/api/documents/upload",
-            { method: "POST", headers: authHeaders(), body: form },
-            0,
-            120000
-          );
+          let doc = null;
+          let cacheHit = false;
+          if (useAsyncJob) {
+            const job = await apiJson(
+              "/api/documents/upload/async",
+              { method: "POST", headers: authHeaders(), body: form },
+              0,
+              120000
+            );
+            setUploadStatus("busy", job.message || "Processing...", job.progress_pct || 5);
+            const done = await waitForIngestJob(job.job_id, file.name);
+            doc = done.doc;
+            cacheHit = done.cacheHit;
+          } else {
+            doc = await apiJson(
+              "/api/documents/upload",
+              { method: "POST", headers: authHeaders(), body: form },
+              0,
+              120000
+            );
+          }
           ws.documents.unshift(doc);
           selectDocument(doc.id, 1);
           uploadedCount += 1;
           setUploadStatus(null, null);
-          showToast("Indexed " + doc.filename + " (" + doc.page_count + "p)");
+          showToast(
+            "Indexed " +
+              doc.filename +
+              " (" +
+              doc.page_count +
+              "p)" +
+              (cacheHit ? " • cached" : "")
+          );
         } catch (err) {
           if (err && err.status === 401) {
             clearAllLocalData();
@@ -1698,7 +1983,7 @@
         {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ mode: ws.summaryMode, force_refresh: hasExisting }),
+          body: JSON.stringify({ mode: ws.summaryMode, force_refresh: hasExisting, language: ws.aiLang }),
         },
         0,
         60000
@@ -1802,7 +2087,7 @@
         {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ question: q, scope: ws.chatScope, top_k: 5 }),
+          body: JSON.stringify({ question: q, scope: ws.chatScope, top_k: 5, language: ws.aiLang }),
         },
         60000
       );
@@ -1832,10 +2117,18 @@
               const payload = JSON.parse(raw);
               if (currentEvent === "sources") {
                 aiMsg.sources = payload.sources || [];
+                if (payload.degraded) {
+                  aiMsg.degraded = true;
+                  aiMsg.degraded_reason = payload.degraded_reason || "";
+                }
               } else if (currentEvent === "token") {
                 aiMsg.content += payload.text || "";
-              } else if (currentEvent === "done" && payload.answer) {
-                aiMsg.content = payload.answer;
+              } else if (currentEvent === "done") {
+                if (payload.message_id) aiMsg.id = payload.message_id;
+                if (payload.answer) aiMsg.content = payload.answer;
+                if (payload.model_used) aiMsg.model_used = payload.model_used;
+                if (typeof payload.degraded === "boolean") aiMsg.degraded = payload.degraded;
+                if (payload.degraded_reason) aiMsg.degraded_reason = payload.degraded_reason;
               } else if (currentEvent === "error") {
                 aiMsg.content = "Error: " + (payload.message || "Streaming error");
               }
@@ -1870,6 +2163,8 @@
       );
       ws.quizCards = res.cards || [];
       ws.quizModel = res.model_used || "";
+      ws.quizDegraded = Boolean(res.degraded);
+      ws.quizDegradedReason = res.degraded_reason || "";
       ws.quizIdx = 0;
       ws.quizFlipped = false;
       ws.quizMastered = {};
@@ -1968,18 +2263,67 @@
     renderPdfTextPane();
   });
 
-  // Copy Answer in Chat
+  // Copy Answer, Answer Feedback (Thumbs Up/Down), & Read-Aloud TTS in Chat
   $("chat-messages").addEventListener("click", async (ev) => {
     const copyBtn = ev.target.closest("[data-copy-msg]");
-    if (!copyBtn) return;
-    const mid = copyBtn.getAttribute("data-copy-msg");
-    const msg = ws.chatMessages.find((m) => String(m.id) === String(mid));
-    if (msg && msg.content) {
+    if (copyBtn) {
+      const mid = copyBtn.getAttribute("data-copy-msg");
+      const msg = ws.chatMessages.find((m) => String(m.id) === String(mid));
+      if (msg && msg.content) {
+        try {
+          await navigator.clipboard.writeText(msg.content);
+          showToast("Answer copied.");
+        } catch (_) {
+          showToast("Copy blocked by browser permissions.");
+        }
+      }
+      return;
+    }
+
+    const speakBtn = ev.target.closest("[data-speak-msg]");
+    if (speakBtn) {
+      const mid = speakBtn.getAttribute("data-speak-msg");
+      const msg = ws.chatMessages.find((m) => String(m.id) === String(mid));
+      if (!msg || !msg.content || typeof window.speechSynthesis === "undefined") {
+        showToast("Speech synthesis not supported in this browser.");
+        return;
+      }
+      window.speechSynthesis.cancel();
+      if (String(ws.speakingMsgId) === String(mid)) {
+        ws.speakingMsgId = null;
+        renderChatPanel();
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(msg.content.replace(/\[Page\s+\d+\]/gi, ""));
+      utter.lang = ws.aiLang === "hi" ? "hi-IN" : ws.aiLang === "mr" ? "mr-IN" : "en-US";
+      utter.onend = () => {
+        ws.speakingMsgId = null;
+        renderChatPanel();
+      };
+      ws.speakingMsgId = mid;
+      window.speechSynthesis.speak(utter);
+      renderChatPanel();
+      return;
+    }
+
+    const fbBtn = ev.target.closest("[data-fb-msg]");
+    if (fbBtn) {
+      const doc = selectedDoc();
+      const mid = fbBtn.getAttribute("data-fb-msg");
+      const rating = fbBtn.getAttribute("data-fb-rating");
+      if (!doc || !mid || !rating) return;
+      const comment = rating === "down" ? (window.prompt("Optional note on what to improve:") || "") : "";
       try {
-        await navigator.clipboard.writeText(msg.content);
-        showToast("Answer copied.");
-      } catch (_) {
-        showToast("Copy blocked by browser permissions.");
+        await apiJson("/api/documents/" + encodeURIComponent(doc.id) + "/feedback", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ message_id: String(mid), rating, comment }),
+        });
+        ws.feedbackByMsg[String(mid)] = rating;
+        renderChatPanel();
+        showToast("Feedback saved (" + rating + ").");
+      } catch (err) {
+        showToast(err.message || "Could not save feedback.");
       }
     }
   });
@@ -2124,7 +2468,10 @@
   });
 
   // Sign Out & Permanent Delete Account
-  $("btn-signout").addEventListener("click", () => {
+  $("btn-signout").addEventListener("click", async () => {
+    try {
+      await apiJson("/api/auth/logout", { method: "POST", headers: authHeaders() });
+    } catch (_) {}
     clearAllLocalData();
     window.location.replace("/");
   });
@@ -2153,4 +2500,372 @@
       btn.textContent = "Delete Forever";
     }
   });
+
+  // =========================================================================
+  // Phase 4 Handlers: Highlights, Export PDF, Multilingual, Voice, Folders, Compare, Share, Eval, Insights
+  // =========================================================================
+  async function loadCollections() {
+    try {
+      const res = await apiJson("/api/collections", { headers: authHeaders() }, 0, 15000);
+      ws.collections = res.collections || [];
+      renderFolders();
+    } catch (_) {}
+  }
+
+  async function highlightPageCitation(page, query) {
+    jumpToPage(page);
+    if (query) {
+      ws.pdfSearchQuery = query.split(/\s+/).slice(0, 5).join(" ");
+      if ($("pdf-find-input")) $("pdf-find-input").value = ws.pdfSearchQuery;
+      renderPdfTextPane();
+    }
+    const doc = selectedDoc();
+    if (!doc || !query) return;
+    try {
+      const res = await apiJson(
+        "/api/documents/" +
+          encodeURIComponent(doc.id) +
+          "/highlight?page=" +
+          encodeURIComponent(page) +
+          "&q=" +
+          encodeURIComponent(query) +
+          "&render=true",
+        { headers: authHeaders() },
+        0,
+        20000
+      );
+      if ($("pdf-highlight-box")) {
+        $("pdf-highlight-box").classList.remove("hidden");
+        $("pdf-highlight-title").textContent =
+          "Page " +
+          res.page_number +
+          " (" +
+          (res.boxes ? res.boxes.length : 0) +
+          " match box(es))";
+        if (res.image_data_url && $("pdf-highlight-img")) {
+          $("pdf-highlight-img").src = res.image_data_url;
+          $("pdf-highlight-img").classList.remove("hidden");
+        } else if ($("pdf-highlight-img")) {
+          $("pdf-highlight-img").classList.add("hidden");
+        }
+      }
+    } catch (_) {}
+  }
+
+  if ($("btn-close-highlight")) {
+    $("btn-close-highlight").addEventListener("click", () => {
+      if ($("pdf-highlight-box")) $("pdf-highlight-box").classList.add("hidden");
+    });
+  }
+
+  async function downloadServerExport(format) {
+    const doc = selectedDoc();
+    if (!doc) return;
+    try {
+      const res = await fetchWithTimeout(
+        "/api/documents/" + encodeURIComponent(doc.id) + "/export?format=" + encodeURIComponent(format),
+        { headers: authHeaders() },
+        30000
+      );
+      if (!res.ok) throw new Error("Export failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = doc.filename.replace(/\.pdf$/i, "") + "_study_export." + format;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showToast(err.message || "Could not download export.");
+    }
+  }
+  if ($("btn-export-pdf")) $("btn-export-pdf").addEventListener("click", () => downloadServerExport("pdf"));
+  if ($("btn-export-summary-pdf")) {
+    $("btn-export-summary-pdf").addEventListener("click", () => downloadServerExport("pdf"));
+  }
+
+  if ($("ai-lang-select")) {
+    $("ai-lang-select").addEventListener("change", (e) => {
+      ws.aiLang = e.target.value || "auto";
+    });
+  }
+
+  // Voice Input (Browser Web Speech API STT)
+  if ($("btn-voice-input")) {
+    $("btn-voice-input").addEventListener("click", () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        showToast("Voice dictation is not supported in this browser.");
+        return;
+      }
+      const recog = new SR();
+      recog.lang = ws.aiLang === "hi" ? "hi-IN" : ws.aiLang === "mr" ? "mr-IN" : "en-US";
+      recog.interimResults = false;
+      $("btn-voice-input").textContent = "Listening...";
+      recog.onresult = (event) => {
+        const transcript = event.results[0] && event.results[0][0] ? event.results[0][0].transcript : "";
+        if (transcript && $("chat-input")) $("chat-input").value = transcript;
+      };
+      recog.onerror = () => showToast("Voice capture interrupted.");
+      recog.onend = () => {
+        $("btn-voice-input").textContent = "Mic";
+      };
+      recog.start();
+    });
+  }
+
+  // Folders / Collections
+  if ($("btn-new-folder")) {
+    $("btn-new-folder").addEventListener("click", () => {
+      if ($("new-folder-row")) $("new-folder-row").classList.toggle("hidden");
+    });
+  }
+  if ($("btn-save-folder")) {
+    $("btn-save-folder").addEventListener("click", async () => {
+      const name = ($("new-folder-input") ? $("new-folder-input").value : "").trim();
+      if (!name) return;
+      try {
+        await apiJson("/api/collections", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ name }),
+        });
+        $("new-folder-input").value = "";
+        $("new-folder-row").classList.add("hidden");
+        await loadCollections();
+      } catch (err) {
+        showToast(err.message || "Could not create folder.");
+      }
+    });
+  }
+  if ($("folder-strip")) {
+    $("folder-strip").addEventListener("click", (ev) => {
+      const pill = ev.target.closest("[data-folder-id]");
+      if (!pill) return;
+      ws.selectedCollectionId = pill.getAttribute("data-folder-id") || "all";
+      renderSidebar();
+    });
+  }
+  if ($("doc-folder-select")) {
+    $("doc-folder-select").addEventListener("change", async (e) => {
+      const doc = selectedDoc();
+      if (!doc) return;
+      const cid = e.target.value || null;
+      try {
+        const res = await apiJson("/api/documents/" + encodeURIComponent(doc.id) + "/collection", {
+          method: "PATCH",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ collection_id: cid }),
+        });
+        doc.collection_id = res.collection_id;
+        doc.collection_name = res.collection_name || "";
+        await loadCollections();
+        renderSidebar();
+      } catch (err) {
+        showToast(err.message || "Could not update folder.");
+      }
+    });
+  }
+
+  // Document Insights & Mind-Map
+  if ($("btn-gen-insights")) {
+    $("btn-gen-insights").addEventListener("click", async () => {
+      const doc = selectedDoc();
+      if (!doc) return;
+      ws.insightsLoading = true;
+      renderInsightsPanel();
+      try {
+        ws.insights = await apiJson(
+          "/api/documents/" + encodeURIComponent(doc.id) + "/insights",
+          { method: "POST", headers: authHeaders() },
+          0,
+          45000
+        );
+      } catch (err) {
+        showToast(err.message || "Could not extract insights.");
+      } finally {
+        ws.insightsLoading = false;
+        renderInsightsPanel();
+      }
+    });
+  }
+
+  // Compare Two Documents Modal
+  if ($("btn-open-compare")) {
+    $("btn-open-compare").addEventListener("click", () => {
+      if ((ws.documents || []).length < 2) {
+        showToast("Upload at least 2 PDFs to compare them.");
+        return;
+      }
+      const opts = ws.documents
+        .map((d) => '<option value="' + escHtml(d.id) + '">' + escHtml(d.filename) + "</option>")
+        .join("");
+      $("compare-doc-a").innerHTML = opts;
+      $("compare-doc-b").innerHTML = opts;
+      $("compare-doc-b").selectedIndex = 1;
+      $("compare-result").innerHTML = "";
+      $("compare-modal").classList.remove("hidden");
+    });
+  }
+  if ($("btn-close-compare")) {
+    $("btn-close-compare").addEventListener("click", () => $("compare-modal").classList.add("hidden"));
+  }
+  if ($("btn-run-compare")) {
+    $("btn-run-compare").addEventListener("click", async () => {
+      const docA = $("compare-doc-a").value;
+      const docB = $("compare-doc-b").value;
+      if (!docA || !docB || docA === docB) {
+        showToast("Choose two different documents.");
+        return;
+      }
+      $("btn-run-compare").disabled = true;
+      $("compare-result").innerHTML = '<p style="color:#94a3b8;">Comparing both documents...</p>';
+      try {
+        const res = await apiJson(
+          "/api/documents/compare",
+          {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              document_id_a: docA,
+              document_id_b: docB,
+              focus_query: ($("compare-focus-input").value || "").trim(),
+              language: ws.aiLang,
+            }),
+          },
+          0,
+          45000
+        );
+        const badge = res.degraded
+          ? '<div class="fallback-badge" title="' + escHtml(res.degraded_reason || "") + '">Answered by local fallback model</div>'
+          : "";
+        $("compare-result").innerHTML = badge + renderMarkdown(res.comparison_markdown || "");
+        refreshBootstrap();
+      } catch (err) {
+        $("compare-result").innerHTML = '<p style="color:#fda4af;">' + escHtml(err.message || "Comparison failed.") + "</p>";
+      } finally {
+        $("btn-run-compare").disabled = false;
+      }
+    });
+  }
+
+  // Read-Only Share Link Modal
+  if ($("btn-open-share")) {
+    $("btn-open-share").addEventListener("click", () => {
+      if ($("share-link-output")) $("share-link-output").classList.add("hidden");
+      if ($("share-modal")) $("share-modal").classList.remove("hidden");
+    });
+  }
+  if ($("btn-close-share")) {
+    $("btn-close-share").addEventListener("click", () => $("share-modal").classList.add("hidden"));
+  }
+  if ($("btn-create-share")) {
+    $("btn-create-share").addEventListener("click", async () => {
+      const doc = selectedDoc();
+      if (!doc) return;
+      try {
+        const res = await apiJson("/api/documents/" + encodeURIComponent(doc.id) + "/share", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            include_summary: Boolean($("share-inc-summary").checked),
+            include_chat: Boolean($("share-inc-chat").checked),
+            summary_mode: ws.summaryMode,
+          }),
+        });
+        ws.lastShareToken = res.token;
+        const fullUrl = window.location.origin + res.share_url;
+        $("share-url-text").textContent = fullUrl;
+        $("share-link-output").classList.remove("hidden");
+      } catch (err) {
+        showToast(err.message || "Could not create share link.");
+      }
+    });
+  }
+  if ($("btn-copy-share")) {
+    $("btn-copy-share").addEventListener("click", async () => {
+      const txt = ($("share-url-text").textContent || "").trim();
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt).catch(() => {});
+      showToast("Share link copied.");
+    });
+  }
+  if ($("btn-revoke-share")) {
+    $("btn-revoke-share").addEventListener("click", async () => {
+      const doc = selectedDoc();
+      if (!doc || !ws.lastShareToken) return;
+      try {
+        await apiJson(
+          "/api/documents/" + encodeURIComponent(doc.id) + "/share/" + encodeURIComponent(ws.lastShareToken),
+          { method: "DELETE", headers: authHeaders() }
+        );
+        $("share-link-output").classList.add("hidden");
+        showToast("Share link revoked.");
+      } catch (err) {
+        showToast(err.message || "Could not revoke link.");
+      }
+    });
+  }
+
+  // Eval Review Modal
+  if ($("btn-open-eval")) {
+    $("btn-open-eval").addEventListener("click", async () => {
+      $("eval-modal").classList.remove("hidden");
+      $("eval-modal-body").innerHTML = '<p style="color:#94a3b8;">Loading evaluation &amp; feedback metrics...</p>';
+      try {
+        const [fb, evData] = await Promise.all([
+          apiJson("/api/eval/feedback", { headers: authHeaders() }, 0, 15000),
+          apiJson("/api/eval", { headers: authHeaders() }, 0, 15000).catch(() => ({})),
+        ]);
+        const ratePct = Math.round(Number(fb.approval_rate || 0) * 100);
+        const rowsHtml = (fb.items || []).length
+          ? (fb.items || [])
+              .map(
+                (it) =>
+                  '<div style="padding:10px;border-radius:8px;border:1px solid var(--border-subtle);margin-bottom:8px;background:rgba(255,255,255,0.03);">' +
+                  '<div style="display:flex;justify-content:space-between;margin-bottom:4px;">' +
+                  '<strong style="color:#fff;">' +
+                  escHtml(it.filename || "PDF") +
+                  "</strong>" +
+                  '<span style="color:' +
+                  (it.rating === "up" ? "#6ee7b7" : "#fda4af") +
+                  ';font-weight:700;">' +
+                  escHtml(it.rating.toUpperCase()) +
+                  "</span></div>" +
+                  '<p style="color:#cbd5e1;margin-bottom:4px;"><strong>Q:</strong> ' +
+                  escHtml(it.question || "-") +
+                  "</p>" +
+                  '<p style="color:#94a3b8;"><strong>A:</strong> ' +
+                  escHtml(it.answer_excerpt || "-") +
+                  "</p>" +
+                  (it.comment ? '<p style="color:#fde68a;margin-top:4px;">Note: ' + escHtml(it.comment) + "</p>" : "") +
+                  "</div>"
+              )
+              .join("")
+          : '<p style="color:#94a3b8;">No answer ratings recorded yet. Use Good / Fix buttons under AI answers.</p>';
+        const ragSummary =
+          evData && evData.retrieval
+            ? '<p style="font-size:11.5px;color:#94a3b8;margin-bottom:12px;">Offline RAG Benchmark: Hit@3=' +
+              escHtml(evData.retrieval.hit_at_3) +
+              ", MRR=" +
+              escHtml(evData.retrieval.mrr) +
+              "</p>"
+            : "";
+        $("eval-modal-body").innerHTML =
+          '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px;">' +
+          '<div class="glossary-card"><strong>' + escHtml(fb.total) + '</strong><p style="font-size:11px;color:#94a3b8;">Rated</p></div>' +
+          '<div class="glossary-card"><strong style="color:#6ee7b7;">' + escHtml(fb.thumbs_up) + '</strong><p style="font-size:11px;color:#94a3b8;">Thumbs Up</p></div>' +
+          '<div class="glossary-card"><strong style="color:#fda4af;">' + escHtml(fb.thumbs_down) + '</strong><p style="font-size:11px;color:#94a3b8;">Thumbs Down</p></div>' +
+          '<div class="glossary-card"><strong>' + escHtml(ratePct) + '%</strong><p style="font-size:11px;color:#94a3b8;">Approval</p></div>' +
+          "</div>" +
+          ragSummary +
+          rowsHtml;
+      } catch (err) {
+        $("eval-modal-body").innerHTML = '<p style="color:#fda4af;">' + escHtml(err.message || "Could not load eval review.") + "</p>";
+      }
+    });
+  }
+  if ($("btn-close-eval")) {
+    $("btn-close-eval").addEventListener("click", () => $("eval-modal").classList.add("hidden"));
+  }
 })();

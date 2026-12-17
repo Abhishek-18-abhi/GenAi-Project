@@ -1,12 +1,15 @@
 """Interactive Study Flashcards & Self-Test Quiz generator grounded in PDF chunks."""
 
 import json
+import logging
 import re
 import uuid
 
 from app.models import QuizCard, QuizResponse
 from app.services.llm_client import GeminiAIClient
 from app.services.nlp_engine import synthesize_flashcards
+
+logger = logging.getLogger(__name__)
 
 _QUIZ_SYSTEM = (
     "You generate accurate study flashcards strictly from the provided PDF content. "
@@ -54,6 +57,8 @@ async def generate_study_quiz(
             document_id=document_id,
             cards=synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards),
             model_used="paperlens-ml-v1",
+            degraded=True,
+            degraded_reason="Answered by local fallback model (AI service unconfigured).",
         )
 
     # Sample evenly across document so long PDFs cover multiple sections
@@ -66,6 +71,7 @@ async def generate_study_quiz(
         f"Return ONLY a JSON array.\n\n{context}"
     )
 
+    degraded_reason = "Answered by local fallback model (empty model output)."
     try:
         raw, model_used = await ai_client.generate_text(
             prompt=prompt,
@@ -85,12 +91,28 @@ async def generate_study_quiz(
             if item.get("question") and item.get("answer")
         ]
         if cards:
-            return QuizResponse(document_id=document_id, cards=cards, model_used=model_used)
-    except Exception:
-        pass
+            return QuizResponse(
+                document_id=document_id,
+                cards=cards,
+                model_used=model_used,
+                degraded=False,
+                degraded_reason="",
+            )
+        logger.warning("Gemini returned no valid flashcards for document %s; using fallback.", document_id)
+    except Exception as exc:
+        logger.warning(
+            "Gemini flashcard generation failed for document %s (%s): %s",
+            document_id,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        degraded_reason = f"Answered by local fallback model ({type(exc).__name__})."
 
     return QuizResponse(
         document_id=document_id,
         cards=synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards),
         model_used="paperlens-ml-v1",
+        degraded=True,
+        degraded_reason=degraded_reason,
     )

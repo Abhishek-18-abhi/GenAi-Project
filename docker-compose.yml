@@ -1,0 +1,66 @@
+# PaperLens Local Docker Compose Stack
+# Default mode requires zero external accounts (SQLite + local filesystem + offline NLP / optional Ollama).
+# Optional profiles:
+#   docker compose --profile postgres up --build
+#   docker compose --profile ollama up --build
+
+services:
+  paperlens:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: development
+      APP_SECRET: ${APP_SECRET:-local-docker-dev-secret-change-me-32bytes}
+      STORAGE_MODE: ${STORAGE_MODE:-local}
+      DEV_OTP_PREVIEW: ${DEV_OTP_PREVIEW:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      DATA_DIR: /app/data
+      UPLOADS_DIR: /app/uploads
+    volumes:
+      - paperlens_data:/app/data
+      - paperlens_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: paperlens
+      POSTGRES_PASSWORD: paperlens_local_pw
+      POSTGRES_DB: paperlens
+    ports:
+      - "5432:5432"
+    volumes:
+      - paperlens_pg:/var/lib/postgresql/data
+      - ./neon/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperlens -d paperlens"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - paperlens_ollama:/root/.ollama
+
+volumes:
+  paperlens_data:
+  paperlens_uploads:
+  paperlens_pg:
+  paperlens_ollama:

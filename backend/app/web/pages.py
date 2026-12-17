@@ -105,13 +105,13 @@ def _layout(title: str, body_html: str, boot_config: dict) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)}</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e1b4b'/%3E%3Cstop offset='0.55' stop-color='%234338ca'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M18 6H11a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11l-5-5Z' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='15.5' cy='17.5' r='3.5' fill='none' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='m18.2 20.2 2.2 2.2' stroke='%2338bdf8' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   {body_html}
   <div id="toast" class="toast hidden" role="status"></div>
-  <script>window.DOCUMIND_BOOT = {cfg_json};</script>
-  <script src="/static/app.js?v=9" defer></script>
+  <script id="documind-boot" type="application/json">{cfg_json}</script>
+  <script src="/static/app.js?v=12" defer></script>
 </body>
 </html>"""
 
@@ -542,9 +542,15 @@ def render_app_shell(
       </div>
       <div id="upload-status" class="upload-status hidden"></div>
 
-      <div class="sidebar-sec-title">
+      <div class="sidebar-sec-title" style="display:flex; justify-content:space-between; align-items:center;">
         <span id="doc-count-label">Your PDFs (0)</span>
+        <button type="button" id="btn-new-folder" class="btn btn-ghost btn-sm" style="padding:2px 8px; font-size:10.5px;">+ Folder</button>
       </div>
+      <div id="new-folder-row" class="hidden" style="display:flex; gap:4px; margin:0 12px 6px;">
+        <input id="new-folder-input" type="text" placeholder="Folder name..." class="input" style="padding:5px 8px; font-size:11.5px; flex:1;" />
+        <button type="button" id="btn-save-folder" class="btn btn-primary btn-sm">Add</button>
+      </div>
+      <div id="folder-strip" class="folder-strip"></div>
       <div id="doc-list" class="doc-list"></div>
 
       <div class="sidebar-foot">
@@ -604,7 +610,11 @@ def render_app_shell(
 
         <div class="topbar-actions">
           <button type="button" id="btn-topbar-upload" class="btn btn-primary btn-sm">{ICON_UPLOAD} Upload</button>
-          <button type="button" id="btn-export-pack" class="btn btn-ghost btn-sm hidden">Export Study Pack</button>
+          <button type="button" id="btn-open-compare" class="btn btn-ghost btn-sm">Compare PDFs</button>
+          <button type="button" id="btn-open-eval" class="btn btn-ghost btn-sm">Eval Review</button>
+          <button type="button" id="btn-open-share" class="btn btn-ghost btn-sm hidden">Share</button>
+          <button type="button" id="btn-export-pdf" class="btn btn-ghost btn-sm hidden">Export .pdf</button>
+          <button type="button" id="btn-export-pack" class="btn btn-ghost btn-sm hidden">Export .md</button>
           <button type="button" id="btn-toggle-pdf" class="btn btn-ghost btn-sm hidden">Hide PDF</button>
           <span id="signed-in-pill" style="display:none;"></span>
         </div>
@@ -652,10 +662,24 @@ def render_app_shell(
       <!-- Active Document Studio -->
       <div id="workspace-active" class="split-body hidden">
         <div class="primary-pane">
-          <div class="tabs-bar">
-            <button type="button" class="tab-btn active" data-tab="summarize">{ICON_BOOK} Summarize</button>
-            <button type="button" class="tab-btn" data-tab="chat">{ICON_CHAT} Ask AI</button>
-            <button type="button" class="tab-btn" data-tab="quiz">{ICON_GRAD} Study Quiz</button>
+          <div class="tabs-bar" style="justify-content:space-between; flex-wrap:wrap;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="tab-btn active" data-tab="summarize">{ICON_BOOK} Summarize</button>
+              <button type="button" class="tab-btn" data-tab="chat">{ICON_CHAT} Ask AI</button>
+              <button type="button" class="tab-btn" data-tab="quiz">{ICON_GRAD} Study Quiz</button>
+              <button type="button" class="tab-btn" data-tab="insights">{ICON_SPARKLES} Insights &amp; Map</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <select id="doc-folder-select" class="lang-select" title="Assign document to folder">
+                <option value="">No Folder</option>
+              </select>
+              <select id="ai-lang-select" class="lang-select" title="AI response language">
+                <option value="auto">Lang: Auto</option>
+                <option value="en">English</option>
+                <option value="hi">हिन्दी (Hindi)</option>
+                <option value="mr">मराठी (Marathi)</option>
+              </select>
+            </div>
           </div>
 
           <!-- Summarize Panel -->
@@ -667,6 +691,7 @@ def render_app_shell(
                 <div id="summary-actions" class="hidden" style="display:flex; gap:8px;">
                   <button type="button" id="btn-copy-summary" class="btn btn-ghost btn-sm">Copy</button>
                   <button type="button" id="btn-export-summary" class="btn btn-ghost btn-sm">Export .md</button>
+                  <button type="button" id="btn-export-summary-pdf" class="btn btn-ghost btn-sm">Export .pdf</button>
                 </div>
               </div>
             </div>
@@ -691,7 +716,8 @@ def render_app_shell(
                 <button type="button" class="chip" data-prompt="What limitations, risks, or future work are mentioned?">Limitations?</button>
               </div>
               <form id="chat-form" class="chat-form">
-                <input id="chat-input" name="chat_question" type="text" placeholder="Ask a question grounded in your PDF..." class="input" style="flex:1;" />
+                <button type="button" id="btn-voice-input" class="btn btn-ghost btn-sm" title="Voice input (Speech-to-Text)">Mic</button>
+                <input id="chat-input" name="chat_question" type="text" placeholder="Ask a question in English, हिन्दी, or मराठी..." class="input" style="flex:1;" />
                 <button type="submit" id="btn-send-chat" class="btn btn-primary">Ask AI</button>
               </form>
             </div>
@@ -707,6 +733,18 @@ def render_app_shell(
               <button type="button" id="btn-gen-quiz" class="btn btn-primary">{ICON_SPARKLES} Generate Flashcards</button>
             </div>
             <div id="quiz-body" class="scroll-pane"></div>
+          </section>
+
+          <!-- Insights: Glossary & Document Outline Mind-Map -->
+          <section id="panel-insights" class="tab-content hidden">
+            <div style="padding:12px 18px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+              <div>
+                <p style="font-size:12px; font-weight:600; color:#fff;">Glossary &amp; Document Outline Mind-Map</p>
+                <p style="font-size:11px; color:#94a3b8;">Auto-extracted key terms, definitions, and navigable section hierarchy</p>
+              </div>
+              <button type="button" id="btn-gen-insights" class="btn btn-primary">{ICON_SPARKLES} Extract Insights</button>
+            </div>
+            <div id="insights-body" class="scroll-pane"></div>
           </section>
         </div>
 
@@ -732,6 +770,13 @@ def render_app_shell(
                    style="flex:1; background:transparent; border:none; outline:none; font-size:12px;" />
             <span id="pdf-find-count" style="font-size:11px; color:#94a3b8;"></span>
           </div>
+          <div id="pdf-highlight-box" class="highlight-preview-card hidden" style="margin:10px 12px 0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span id="pdf-highlight-title" style="font-size:11.5px; font-weight:600; color:#fde047;">PyMuPDF Citation Highlight</span>
+              <button type="button" id="btn-close-highlight" class="btn btn-ghost btn-sm" style="padding:2px 8px;">Dismiss</button>
+            </div>
+            <img id="pdf-highlight-img" src="" alt="Highlighted PDF citation page" class="hidden" />
+          </div>
           <div id="pdf-text-container" class="scroll-pane"></div>
           <div id="pdf-frame-container" class="hidden" style="flex:1; display:flex; flex-direction:column;">
             <iframe id="pdf-iframe" title="PDF Viewer" style="width:100%; height:100%; border:none; flex:1; background:#0b101d;"></iframe>
@@ -753,6 +798,75 @@ def render_app_shell(
       </form>
       <div id="palette-results" style="max-height:60vh; overflow-y:auto; padding:12px;"></div>
     </div>
+  </div>
+
+  <!-- Compare Two Documents Modal -->
+  <div id="compare-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:720px; max-height:86vh; display:flex; flex-direction:column;">
+      <div style="padding:14px 18px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <h3 style="font-size:15px; font-weight:700; color:#fff;">Compare Two PDF Documents</h3>
+          <p style="font-size:11.5px; color:#94a3b8;">Identify similarities, differences, and contradictions with citations from both files</p>
+        </div>
+        <button type="button" id="btn-close-compare" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div style="padding:16px 18px; overflow-y:auto; flex:1;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+          <div>
+            <label style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document A</label>
+            <select id="compare-doc-a" class="input" style="padding:8px 10px;"></select>
+          </div>
+          <div>
+            <label style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document B</label>
+            <select id="compare-doc-b" class="input" style="padding:8px 10px;"></select>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:14px;">
+          <input id="compare-focus-input" type="text" placeholder="Optional comparison topic (e.g. methodology, metrics, limitations)..." class="input" style="flex:1;" />
+          <button type="button" id="btn-run-compare" class="btn btn-primary">Run Comparison</button>
+        </div>
+        <div id="compare-result" style="font-size:13px; color:#cbd5e1; line-height:1.6;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Read-Only Share Link Modal -->
+  <div id="share-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:520px;">
+      <div style="padding:14px 18px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:15px; font-weight:700; color:#fff;">Share Read-Only Snapshot</h3>
+        <button type="button" id="btn-close-share" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div style="padding:16px 18px;">
+        <p style="font-size:12.5px; color:#94a3b8; margin-bottom:12px;">Create a read-only link for this document&apos;s summary and Q&amp;A transcript (no edit access).</p>
+        <div style="display:flex; gap:14px; margin-bottom:12px; font-size:12.5px; color:#cbd5e1;">
+          <label><input type="checkbox" id="share-inc-summary" checked /> Include Summary</label>
+          <label><input type="checkbox" id="share-inc-chat" checked /> Include Q&amp;A Transcript</label>
+        </div>
+        <button type="button" id="btn-create-share" class="btn btn-primary">Generate Share Link</button>
+        <div id="share-link-output" class="hidden" style="margin-top:12px; padding:10px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.35);">
+          <p id="share-url-text" style="font-size:12px; color:#a7f3d0; word-break:break-all; margin-bottom:8px;"></p>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btn-copy-share" class="btn btn-ghost btn-sm">Copy URL</button>
+            <button type="button" id="btn-revoke-share" class="btn btn-danger-soft btn-sm">Revoke</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin / Workspace Eval Review Modal -->
+  <div id="eval-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:740px; max-height:86vh; display:flex; flex-direction:column;">
+      <div style="padding:14px 18px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <h3 style="font-size:15px; font-weight:700; color:#fff;">Evaluation &amp; Feedback Review</h3>
+          <p style="font-size:11.5px; color:#94a3b8;">User answer ratings (thumbs up/down) and offline RAG benchmark snapshot</p>
+        </div>
+        <button type="button" id="btn-close-eval" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div id="eval-modal-body" style="padding:16px 18px; overflow-y:auto; flex:1; font-size:12.5px; color:#cbd5e1;"></div>
+    </div>
   </div>"""
 
     return _layout(
@@ -764,4 +878,66 @@ def render_app_shell(
             "twilio_sms_enabled": twilio_sms_enabled,
             "workflows": SHOWCASE_WORKFLOWS,
         },
+    )
+
+
+def render_shared_page(*, app_name: str, shared: object) -> str:
+    """Render a read-only public HTML view of a shared document summary and/or chat transcript."""
+    filename = html.escape(str(getattr(shared, "filename", "Shared Document")))
+    page_count = int(getattr(shared, "page_count", 0))
+    summary_mode = html.escape(str(getattr(shared, "summary_mode", "executive")))
+    summary = str(getattr(shared, "summary", "") or "")
+    messages = list(getattr(shared, "messages", []) or [])
+
+    summary_block = (
+        f'<section style="margin-bottom:24px; padding:18px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle);">'
+        f'<h2 style="font-size:14px; font-weight:700; color:#a5b4fc; margin-bottom:10px;">Summary ({summary_mode.title()})</h2>'
+        f'<div style="font-size:13.5px; color:#e2e8f0; line-height:1.65; white-space:pre-wrap;">{html.escape(summary)}</div>'
+        f"</section>"
+        if summary
+        else ""
+    )
+
+    msg_cards: list[str] = []
+    for m in messages:
+        role = str(getattr(m, "role", "user"))
+        content = html.escape(str(getattr(m, "content", "")))
+        badge = "Question" if role == "user" else "AI Answer"
+        border = "rgba(99,102,241,0.35)" if role == "user" else "rgba(255,255,255,0.1)"
+        msg_cards.append(
+            f'<div style="padding:12px 14px; border-radius:10px; border:1px solid {border}; background:rgba(15,23,42,0.7); margin-bottom:10px;">'
+            f'<p style="font-size:11px; font-weight:700; color:#94a3b8; margin-bottom:4px;">{badge}</p>'
+            f'<div style="font-size:13px; color:#e2e8f0; line-height:1.6; white-space:pre-wrap;">{content}</div>'
+            f"</div>"
+        )
+    chat_block = (
+        '<section style="padding:18px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle);">'
+        '<h2 style="font-size:14px; font-weight:700; color:#c4b5fd; margin-bottom:12px;">Q&amp;A Transcript</h2>'
+        + "".join(msg_cards)
+        + "</section>"
+        if msg_cards
+        else ""
+    )
+
+    body = f"""
+  <div class="bg-studio bg-dot-grid" style="min-height:100vh; padding:28px 18px;">
+    <div style="max-width:860px; margin:0 auto;">
+      <header style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:20px;">
+        <div class="brand-row">
+          <div class="brand-icon">{ICON_BRAND}</div>
+          <div>
+            <span class="brand-title">{html.escape(app_name)} &bull; Shared Snapshot</span>
+            <span class="brand-sub">Read-Only View &bull; {filename} ({page_count} pages)</span>
+          </div>
+        </div>
+        <a href="/" class="btn btn-ghost btn-sm">Open {html.escape(app_name)}</a>
+      </header>
+      {summary_block}
+      {chat_block}
+    </div>
+  </div>"""
+    return _layout(
+        title=f"{filename} — Shared | {app_name}",
+        body_html=body,
+        boot_config={"page": "shared"},
     )

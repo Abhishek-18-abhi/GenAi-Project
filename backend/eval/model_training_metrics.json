@@ -1,70 +1,456 @@
 {
-  "model_name": "paperlens-rhetorical-softmax-v1",
-  "corpus_size": 140,
-  "train_size": 115,
-  "val_size": 25,
+  "model_name": "paperlens-rhetorical-softmax-v2",
+  "dataset": "backend/eval/data/rhetorical_sentences.jsonl",
+  "corpus_size": 1250,
+  "class_distribution": {
+    "overview": 250,
+    "method": 250,
+    "finding": 250,
+    "definition": 250,
+    "noise": 250
+  },
+  "splits": {
+    "train": 871,
+    "validation": 190,
+    "held_out_test": 189
+  },
+  "cross_validation_5fold": {
+    "accuracy_mean": 0.596,
+    "accuracy_std": 0.0557,
+    "macro_f1_mean": 0.5686,
+    "macro_f1_std": 0.0327,
+    "fold_accuracies": [
+      0.5492,
+      0.6736,
+      0.5344,
+      0.6503,
+      0.5724
+    ],
+    "fold_macro_f1s": [
+      0.52,
+      0.5626,
+      0.5537,
+      0.6156,
+      0.5911
+    ]
+  },
   "validation": {
-    "samples": 25,
-    "accuracy": 0.92,
-    "macro_f1": 0.9167,
+    "samples": 190,
+    "accuracy": 0.5105,
+    "macro_f1": 0.4899,
     "per_class": {
       "overview": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0
+        "precision": 0.5714,
+        "recall": 0.1053,
+        "f1": 0.1778,
+        "support": 38
       },
       "finding": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0
+        "precision": 0.7,
+        "recall": 0.5122,
+        "f1": 0.5915,
+        "support": 41
       },
       "method": {
-        "precision": 1.0,
-        "recall": 0.6,
-        "f1": 0.75
+        "precision": 0.3725,
+        "recall": 0.5,
+        "f1": 0.427,
+        "support": 38
       },
       "definition": {
-        "precision": 0.7143,
-        "recall": 1.0,
-        "f1": 0.8333
+        "precision": 0.4217,
+        "recall": 0.8974,
+        "f1": 0.5738,
+        "support": 39
       },
       "noise": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0
+        "precision": 0.9474,
+        "recall": 0.5294,
+        "f1": 0.6792,
+        "support": 34
       }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "overview",
+        "finding",
+        "method",
+        "definition",
+        "noise"
+      ],
+      "matrix": [
+        [
+          4,
+          0,
+          5,
+          29,
+          0
+        ],
+        [
+          0,
+          21,
+          13,
+          7,
+          0
+        ],
+        [
+          2,
+          7,
+          19,
+          10,
+          0
+        ],
+        [
+          1,
+          1,
+          1,
+          35,
+          1
+        ],
+        [
+          0,
+          1,
+          13,
+          2,
+          18
+        ]
+      ]
     }
   },
-  "full_fit": {
-    "samples": 140,
-    "accuracy": 0.8929,
-    "macro_f1": 0.8851,
+  "held_out_test_train_only": {
+    "samples": 189,
+    "accuracy": 0.5873,
+    "macro_f1": 0.5409,
     "per_class": {
       "overview": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0
+        "precision": 0.5,
+        "recall": 0.0526,
+        "f1": 0.0952,
+        "support": 38
       },
       "finding": {
-        "precision": 0.931,
-        "recall": 0.9643,
-        "f1": 0.9474
+        "precision": 0.6667,
+        "recall": 0.5946,
+        "f1": 0.6286,
+        "support": 37
       },
       "method": {
-        "precision": 1.0,
-        "recall": 0.5,
-        "f1": 0.6667
+        "precision": 0.5152,
+        "recall": 0.4595,
+        "f1": 0.4857,
+        "support": 37
       },
       "definition": {
-        "precision": 0.6829,
-        "recall": 1.0,
-        "f1": 0.8116
+        "precision": 0.4026,
+        "recall": 0.8378,
+        "f1": 0.5439,
+        "support": 37
       },
       "noise": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0
+        "precision": 0.9286,
+        "recall": 0.975,
+        "f1": 0.9512,
+        "support": 40
       }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "overview",
+        "finding",
+        "method",
+        "definition",
+        "noise"
+      ],
+      "matrix": [
+        [
+          2,
+          0,
+          1,
+          35,
+          0
+        ],
+        [
+          0,
+          22,
+          12,
+          3,
+          0
+        ],
+        [
+          2,
+          8,
+          17,
+          8,
+          2
+        ],
+        [
+          0,
+          3,
+          2,
+          31,
+          1
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          39
+        ]
+      ]
+    }
+  },
+  "held_out_test": {
+    "samples": 189,
+    "accuracy": 0.5767,
+    "macro_f1": 0.538,
+    "per_class": {
+      "overview": {
+        "precision": 0.5224,
+        "recall": 0.9211,
+        "f1": 0.6667,
+        "support": 38
+      },
+      "finding": {
+        "precision": 0.5833,
+        "recall": 0.1892,
+        "f1": 0.2857,
+        "support": 37
+      },
+      "method": {
+        "precision": 0.5676,
+        "recall": 0.5676,
+        "f1": 0.5676,
+        "support": 37
+      },
+      "definition": {
+        "precision": 0.25,
+        "recall": 0.2162,
+        "f1": 0.2319,
+        "support": 37
+      },
+      "noise": {
+        "precision": 0.9268,
+        "recall": 0.95,
+        "f1": 0.9383,
+        "support": 40
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "overview",
+        "finding",
+        "method",
+        "definition",
+        "noise"
+      ],
+      "matrix": [
+        [
+          35,
+          1,
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          7,
+          14,
+          16,
+          0
+        ],
+        [
+          9,
+          0,
+          21,
+          5,
+          2
+        ],
+        [
+          23,
+          3,
+          2,
+          8,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          1,
+          38
+        ]
+      ]
+    }
+  },
+  "baselines_on_held_out_test": {
+    "majority_class": {
+      "samples": 189,
+      "accuracy": 0.1958,
+      "macro_f1": 0.0655,
+      "per_class": {
+        "overview": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 38
+        },
+        "finding": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 37
+        },
+        "method": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 37
+        },
+        "definition": {
+          "precision": 0.1958,
+          "recall": 1.0,
+          "f1": 0.3274,
+          "support": 37
+        },
+        "noise": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 40
+        }
+      },
+      "confusion_matrix": {
+        "labels": [
+          "overview",
+          "finding",
+          "method",
+          "definition",
+          "noise"
+        ],
+        "matrix": [
+          [
+            0,
+            0,
+            0,
+            38,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            37,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            37,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            37,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            40,
+            0
+          ]
+        ]
+      },
+      "predicted_class": "definition"
+    },
+    "tfidf_logistic_regression": {
+      "samples": 189,
+      "accuracy": 0.709,
+      "macro_f1": 0.706,
+      "per_class": {
+        "overview": {
+          "precision": 0.6316,
+          "recall": 0.6316,
+          "f1": 0.6316,
+          "support": 38
+        },
+        "finding": {
+          "precision": 0.7857,
+          "recall": 0.5946,
+          "f1": 0.6769,
+          "support": 37
+        },
+        "method": {
+          "precision": 0.6944,
+          "recall": 0.6757,
+          "f1": 0.6849,
+          "support": 37
+        },
+        "definition": {
+          "precision": 0.5556,
+          "recall": 0.6757,
+          "f1": 0.6098,
+          "support": 37
+        },
+        "noise": {
+          "precision": 0.9048,
+          "recall": 0.95,
+          "f1": 0.9268,
+          "support": 40
+        }
+      },
+      "confusion_matrix": {
+        "labels": [
+          "overview",
+          "finding",
+          "method",
+          "definition",
+          "noise"
+        ],
+        "matrix": [
+          [
+            24,
+            1,
+            2,
+            11,
+            0
+          ],
+          [
+            3,
+            22,
+            8,
+            4,
+            0
+          ],
+          [
+            2,
+            3,
+            25,
+            4,
+            3
+          ],
+          [
+            8,
+            2,
+            1,
+            25,
+            1
+          ],
+          [
+            1,
+            0,
+            0,
+            1,
+            38
+          ]
+        ]
+      },
+      "vocab_size": 1197
     }
   }
 }

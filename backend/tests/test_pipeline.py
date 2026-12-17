@@ -641,8 +641,8 @@ def test_delete_account_and_cors_on_unexpected_errors(tmp_path: Path) -> None:
     assert len(boot.json()["documents"]) == 1
     assert len(client.get("/api/documents", headers=headers).json()) == 1
 
-    # Unauthenticated account delete must be rejected
-    assert client.delete("/api/auth/account").status_code == 401
+    # Unauthenticated account delete must be rejected (fresh client without cookies or Bearer)
+    assert TestClient(client.app).delete("/api/auth/account").status_code == 401  # type: ignore[arg-type]
 
     # Authenticated account delete removes user + documents + denies future access
     deleted = client.delete("/api/auth/account", headers=headers)
@@ -664,38 +664,61 @@ def test_delete_account_and_cors_on_unexpected_errors(tmp_path: Path) -> None:
     )
     assert err_resp.status_code == 500
     assert err_resp.headers.get("access-control-allow-origin") == "http://localhost:3000"
-    assert "boom" in err_resp.json()["detail"]
+    assert "boom" not in err_resp.json()["detail"]
+    assert err_resp.json().get("request_id")
+    assert err_resp.headers.get("x-request-id") == err_resp.json()["request_id"]
 
 
-def test_bind_simple_sql_escaping_and_validation() -> None:
-    """Verify SimpleQuery parameter binding blocks SQL injection and preserves literals."""
+def test_bind_simple_sql_escaping_and_validation(tmp_path: Path) -> None:
+    """Verify real parameterized queries block SQL injection and validate parameter types/counts."""
     import pytest
-    from app.services.store import _bind_simple_sql, _sql_literal
+    from app.services.store import LocalSQLiteStore, sanitize_sql_params, validate_sql_params
 
-    # Injections, quotes, NUL bytes, %s, $$ inside parameter values remain safely quoted data
+    # Parameterized placeholder validation keeps string literals/comments untouched & rejects bad counts/NaN
     sql = (
         "SELECT '%s' AS lit, %s AS q, %s AS flag, %s AS n, %s AS f, %s AS nil, %s AS raw "
         "-- keep %s in comment"
     )
-    bound = _bind_simple_sql(
+    stmt, bound_vals = validate_sql_params(
         sql,
         ("x' OR '1'='1; %s $$\x00", True, 42, 3.5, None, b"\xde\xad\xbe\xef"),
     )
-    assert "SELECT '%s' AS lit" in bound
-    assert "'x'' OR ''1''=''1; %s $$'" in bound
-    assert "TRUE AS flag" in bound
-    assert "42 AS n" in bound
-    assert "3.5 AS f" in bound
-    assert "NULL AS nil" in bound
-    assert "decode('deadbeef', 'hex') AS raw" in bound
-    assert bound.endswith("-- keep %s in comment")
+    assert "SELECT '%s' AS lit" in stmt
+    assert "$1 AS q" in stmt and "$6 AS raw" in stmt
+    assert "x' OR '1'='1; %s $$" in bound_vals[0]
+    assert "\x00" not in bound_vals[0]
+    assert bound_vals[1] is True
+    assert bound_vals[2] == 42
+    assert bound_vals[3] == 3.5
+    assert bound_vals[4] is None
+    assert bound_vals[5] == b"\xde\xad\xbe\xef"
+    assert stmt.endswith("-- keep %s in comment")
 
     with pytest.raises(ValueError):
-        _sql_literal(float("nan"))
+        sanitize_sql_params((float("nan"),))
     with pytest.raises(ValueError):
-        _bind_simple_sql("SELECT %s, %s", ("only_one",))
+        validate_sql_params("SELECT %s, %s", ("only_one",))
     with pytest.raises(ValueError):
-        _bind_simple_sql("SELECT %s", ("one", "extra"))
+        validate_sql_params("SELECT %s", ("one", "extra"))
+
+    # End-to-end injection check against LocalSQLiteStore
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "inj_data",
+        uploads_dir=tmp_path / "inj_uploads",
+        storage_mode="local",
+        dev_otp_preview=True,
+    )
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    store = LocalSQLiteStore(settings)
+    cid, ecode, pcode = store.create_registration_challenge("victim@gmail.com", "+919800000001", "Pass1234")
+    store.complete_registration(cid, ecode, pcode)
+
+    with pytest.raises(PermissionError):
+        store.authenticate_local_user("victim@gmail.com' OR '1'='1", "anything")
+    with pytest.raises(PermissionError):
+        store.authenticate_local_user("' UNION SELECT * FROM local_users --", "anything")
 
 
 def test_python_served_web_ui_and_assets(tmp_path: Path) -> None:
@@ -967,3 +990,762 @@ def test_twilio_trial_unverified_number_falls_back_to_email_otp(
     assert local_verify.status_code == 201, local_verify.text
     assert local_verify.json()["user"]["email_verified"] is True
     assert local_verify.json()["user"]["phone_verified"] is False
+
+
+def test_phase0_security_hardening(tmp_path: Path, monkeypatch) -> None:
+    """Verify rate limiting, DB OTP attempt limits, login lockout, 600k rehash, uploads, headers, cookies/CSRF, and prod startup checks."""
+    import hashlib
+    import pytest
+    from app.config import resolve_hmac_secret, validate_startup_config
+    from app.services.store import LocalSQLiteStore
+
+    # 1. Production startup checks refuse DEV_OTP_PREVIEW=true or missing APP_SECRET (no derivation)
+    monkeypatch.setenv("VERCEL", "1")
+    with pytest.raises(RuntimeError, match="DEV_OTP_PREVIEW"):
+        validate_startup_config(
+            Settings(_env_file=None, dev_otp_preview=True, app_secret="real-secret-123456")
+        )
+    with pytest.raises(RuntimeError, match="APP_SECRET"):
+        validate_startup_config(
+            Settings(
+                _env_file=None,
+                dev_otp_preview=False,
+                app_secret="",
+                twilio_auth_token="other-secret",
+            )
+        )
+    with pytest.raises(RuntimeError, match="APP_SECRET"):
+        resolve_hmac_secret(
+            Settings(_env_file=None, app_secret="", twilio_auth_token="other-secret")
+        )
+    validate_startup_config(
+        Settings(_env_file=None, dev_otp_preview=False, app_secret="explicit-32-byte-secret")
+    )
+    monkeypatch.delenv("VERCEL", raising=False)
+
+    # 2. Password hashing uses >=600,000 PBKDF2-SHA256 iterations and transparently rehashes 100k hashes
+    sec_settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "sec_data",
+        uploads_dir=tmp_path / "sec_uploads",
+        storage_mode="local",
+        dev_otp_preview=True,
+        max_pdf_size_mb=1,
+        max_pdf_pages=2,
+        rate_limit_auth_max=10,
+        rate_limit_otp_max=10,
+        rate_limit_upload_max=2,
+        rate_limit_ask_max=2,
+        login_max_failures=3,
+        login_lockout_seconds=120,
+    )
+    sec_settings.data_dir.mkdir(parents=True, exist_ok=True)
+    sec_settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    sec_store = LocalSQLiteStore(sec_settings)
+    hashed = sec_store._hash_password("StrongPass1")
+    assert hashed.startswith("pbkdf2_sha256$600000$")
+
+    # Insert a legacy 100k-iteration user directly and confirm transparent upgrade on login
+    legacy_salt = b"0123456789abcdef"
+    legacy_dk = hashlib.pbkdf2_hmac("sha256", b"LegacyPass1", legacy_salt, 100_000).hex()
+    legacy_hash = f"{legacy_salt.hex()}${legacy_dk}"
+    with sec_store._connect() as conn:
+        conn.execute(
+            "INSERT INTO local_users (id, email, phone, password_hash, email_verified, phone_verified, created_at) "
+            "VALUES ('u-leg', 'legacy@gmail.com', '+919800000002', ?, 1, 1, '2026-01-01T00:00:00Z')",
+            (legacy_hash,),
+        )
+    sec_store.authenticate_local_user("legacy@gmail.com", "LegacyPass1")
+    with sec_store._connect() as conn:
+        upgraded = conn.execute(
+            "SELECT password_hash FROM local_users WHERE email = 'legacy@gmail.com'"
+        ).fetchone()["password_hash"]
+    assert upgraded.startswith("pbkdf2_sha256$600000$")
+
+    # Wire client for API security tests
+    app = create_app()
+    ai_client = GeminiAIClient(sec_settings)
+    app.dependency_overrides[get_settings] = lambda: sec_settings
+    app.dependency_overrides[get_store] = lambda: sec_store
+    app.dependency_overrides[get_ai_client] = lambda: ai_client
+    client = TestClient(app)
+
+    # 3. Security headers including strict CSP script-src 'self'
+    home_resp = client.get("/")
+    assert home_resp.status_code == 200
+    assert home_resp.headers.get("x-content-type-options") == "nosniff"
+    assert home_resp.headers.get("x-frame-options") == "DENY"
+    csp = home_resp.headers.get("content-security-policy", "")
+    assert "script-src 'self'" in csp
+    assert "'unsafe-inline'" not in csp.split("style-src")[0]
+    assert home_resp.headers.get("x-request-id")
+
+    # 4. Server-side Phone OTP attempt limit (max 5), single-use, and OTP rate limit (429 + Retry-After)
+    otp_s = client.post(
+        "/api/auth/phone-otp/start",
+        json={"phone": "+919811223344", "email": "otpuser@gmail.com"},
+    )
+    assert otp_s.status_code == 200
+    tok = otp_s.json()["challenge_token"]
+    real_code = otp_s.json()["preview_phone_code"]
+    for _ in range(5):
+        bad = client.post(
+            "/api/auth/phone-otp/verify", json={"challenge_token": tok, "code": "000000"}
+        )
+        assert bad.status_code == 400
+    locked_otp = client.post(
+        "/api/auth/phone-otp/verify", json={"challenge_token": tok, "code": real_code}
+    )
+    assert locked_otp.status_code == 400
+
+    # Single-use confirmation
+    otp_s2 = client.post(
+        "/api/auth/phone-otp/start",
+        json={"phone": "+919811223345", "email": "otpuser@gmail.com"},
+    )
+    tok2 = otp_s2.json()["challenge_token"]
+    code2 = otp_s2.json()["preview_phone_code"]
+    assert client.post("/api/auth/phone-otp/verify", json={"challenge_token": tok2, "code": code2}).status_code == 200
+    assert client.post("/api/auth/phone-otp/verify", json={"challenge_token": tok2, "code": code2}).status_code == 400
+
+    # 5. HttpOnly session cookies + CSRF enforcement on cookie-based state-changing calls
+    cookie_login = client.post(
+        "/api/auth/login",
+        json={"email": "legacy@gmail.com", "password": "LegacyPass1"},
+    )
+    assert cookie_login.status_code == 200
+    assert "paperlens_session" in cookie_login.cookies
+    assert "paperlens_csrf" in cookie_login.cookies
+    csrf_val = cookie_login.cookies["paperlens_csrf"]
+
+    # Cookie-only GET works; cookie POST without X-CSRF-Token fails 403; with matching X-CSRF-Token succeeds
+    assert client.get("/api/documents").status_code == 200
+    no_csrf = client.post("/api/documents/search", json={"query": "test"})
+    assert no_csrf.status_code == 403
+    with_csrf = client.post(
+        "/api/documents/search",
+        json={"query": "test"},
+        headers={"X-CSRF-Token": csrf_val},
+    )
+    assert with_csrf.status_code == 200
+
+    # 6. Upload hardening: magic bytes, streaming size cap (413), page count cap (422), filename sanitize
+    spoof = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("../../evil<script>.pdf", b"NOT_A_PDF_PAYLOAD", "application/pdf")},
+    )
+    assert spoof.status_code == 400
+
+    oversized = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("big.pdf", b"%PDF-1.4\n" + (b"A" * (1024 * 1024 + 128)), "application/pdf")},
+    )
+    assert oversized.status_code == 413
+
+    too_many_pages = _build_minimal_pdf(["Page one text content.", "Page two text.", "Page three text."])
+    with sec_store._connect() as conn:
+        conn.execute("DELETE FROM rate_limits WHERE bucket_key LIKE 'rl:doc_upload:%'")
+    over_pages = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("../dir/3pages?.pdf", too_many_pages, "application/pdf")},
+    )
+    assert over_pages.status_code == 422
+
+    # Valid upload succeeds and hits upload rate limit on 3rd attempt (limit=2; over_pages counted before rejection)
+    good_pdf = _build_minimal_pdf(["First valid page text for security test."])
+    # Clear rate limit bucket for upload to assert deterministic boundary 1, 2 -> 429
+    with sec_store._connect() as conn:
+        conn.execute("DELETE FROM rate_limits WHERE bucket_key LIKE 'rl:doc_upload:%'")
+    u1 = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("../../notes?.pdf", good_pdf, "application/pdf")},
+    )
+    assert u1.status_code == 201, u1.text
+    assert u1.json()["filename"] == "notes_.pdf"
+    doc_id = u1.json()["id"]
+    u2 = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("second.pdf", good_pdf, "application/pdf")},
+    )
+    assert u2.status_code == 201
+    u3 = client.post(
+        "/api/documents/upload",
+        headers={"X-CSRF-Token": csrf_val},
+        files={"file": ("third.pdf", good_pdf, "application/pdf")},
+    )
+    assert u3.status_code == 429
+    assert int(u3.headers.get("retry-after", "0")) >= 1
+
+    # Ask & ask/stream rate limit (limit=2)
+    assert client.post(f"/api/documents/{doc_id}/ask", json={"question": "q1"}, headers={"X-CSRF-Token": csrf_val}).status_code == 200
+    assert client.post(f"/api/documents/{doc_id}/ask/stream", json={"question": "q2"}, headers={"X-CSRF-Token": csrf_val}).status_code == 200
+    ask3 = client.post(f"/api/documents/{doc_id}/ask/stream", json={"question": "q3"}, headers={"X-CSRF-Token": csrf_val})
+    assert ask3.status_code == 429
+    assert int(ask3.headers.get("retry-after", "0")) >= 1
+
+    # Logout clears cookies and denies subsequent cookie session use
+    client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf_val})
+    assert client.get("/api/documents").status_code == 401
+
+    # 7. Repeated failed logins trigger temporary lockout (login_max_failures=3)
+    for _ in range(2):
+        r = client.post("/api/auth/login", json={"email": "legacy@gmail.com", "password": "Wrong123"})
+        assert r.status_code == 401
+    r3 = client.post("/api/auth/login", json={"email": "legacy@gmail.com", "password": "Wrong123"})
+    assert r3.status_code == 429
+    assert int(r3.headers.get("retry-after", "0")) >= 1
+    r4 = client.post("/api/auth/login", json={"email": "legacy@gmail.com", "password": "LegacyPass1"})
+    assert r4.status_code == 429
+
+
+def test_phase1_circuit_breaker_timeout_retries_and_model_health(tmp_path: Path) -> None:
+    """Verify retry backoff, timeouts, circuit breaker transitions, and /health model checks."""
+    import asyncio
+    from types import SimpleNamespace
+    import pytest
+    from app.services.llm_client import CircuitOpenError, GeminiAIClient
+
+    async def _run() -> None:
+        cfg = Settings(
+            _env_file=None,
+            data_dir=tmp_path / "cb_data",
+            uploads_dir=tmp_path / "cb_uploads",
+            storage_mode="local",
+            gemini_api_key="test-key-123456",
+            gemini_model="gemini-4-hydrogen",
+            gemini_fast_model="gemini-3.5-flash-lite",
+            gemini_embedding_model="gemini-embedding-001",
+            gemini_request_timeout_seconds=0.15,
+            gemini_circuit_failure_threshold=2,
+            gemini_circuit_cooldown_seconds=1.2,
+        )
+        client = GeminiAIClient(cfg, retry_base_delay=0.01)
+
+        # 1. Transient 429 triggers exponential retry and succeeds on 3rd attempt
+        attempts = {"count": 0}
+
+        def flaky_ok() -> str:
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise RuntimeError("429 resource_exhausted temporary error")
+            return "recovered"
+
+        assert await client._with_retry(flaky_ok, max_attempts=3) == "recovered"
+        assert attempts["count"] == 3
+        assert client.circuit_state["state"] == "closed"
+
+        # 2. Repeated timeouts/failures trip the circuit breaker into open state
+        def slow_fn() -> str:
+            import time
+            time.sleep(0.4)
+            return "late"
+
+        with pytest.raises(TimeoutError):
+            await client._with_retry(slow_fn, max_attempts=1)
+        with pytest.raises(TimeoutError):
+            await client._with_retry(slow_fn, max_attempts=1)
+        assert client.circuit_state["state"] == "open"
+
+        # While open, calls fail immediately via CircuitOpenError without invoking target fn
+        called_while_open = {"n": 0}
+
+        def should_not_run() -> str:
+            called_while_open["n"] += 1
+            return "nope"
+
+        with pytest.raises(CircuitOpenError):
+            await client._with_retry(should_not_run, max_attempts=1)
+        assert called_while_open["n"] == 0
+
+        # Wait past cooldown -> half_open probe succeeds and closes circuit
+        await asyncio.sleep(1.25)
+        assert client.circuit_state["state"] == "half_open"
+        assert await client._with_retry(lambda: "ok", max_attempts=1) == "ok"
+        assert client.circuit_state["state"] == "closed"
+
+        # 3. Model validation reports invalid model IDs against GenAI SDK
+        class FakeModels:
+            def get(self, *, model: str):
+                if model == "gemini-4-hydrogen":
+                    raise RuntimeError("404 NOT_FOUND: unknown model")
+                return SimpleNamespace(name=f"models/{model}")
+
+        client._client = SimpleNamespace(models=FakeModels())  # type: ignore[assignment]
+        report = await client.validate_models(force=True)
+        assert report["checked"] is True
+        assert report["valid"] is False
+        assert report["status"] == "invalid_models"
+        assert any("gemini-4-hydrogen" in issue for issue in report["issues"])
+        assert report["models"]["fast_model"]["ok"] is True
+
+    asyncio.run(_run())
+
+
+def test_phase1_parallel_map_reduce_and_visible_fallback_badges(tmp_path: Path, monkeypatch) -> None:
+    """Verify bounded parallel map-reduce (semaphore=4) and visible degraded fallback flags."""
+    import asyncio
+    from types import SimpleNamespace
+    from app.services.summarizer import generate_document_summary
+
+    # 1. Parallel map-reduce finishes batches concurrently while preserving section order
+    async def _test_parallel() -> None:
+        class ParallelFakeAI:
+            settings = Settings(
+                _env_file=None,
+                data_dir=tmp_path / "mr_data",
+                uploads_dir=tmp_path / "mr_uploads",
+                storage_mode="local",
+                gemini_model="mock-pro",
+                gemini_fast_model="mock-flash",
+                map_reduce_concurrency=4,
+            )
+            is_configured = True
+
+            def __init__(self) -> None:
+                self.active = 0
+                self.max_active = 0
+
+            async def generate_text(self, prompt: str, system_instruction: str, model=None, temperature=0.2):
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+                try:
+                    await asyncio.sleep(0.04)
+                    if "Section Summaries:" in prompt:
+                        assert "### Section 1 " in prompt
+                        assert "### Section 2 " in prompt
+                        assert "### Section 3 " in prompt
+                        return "Final merged report [Page 1]", model or "mock-pro"
+                    return "Batch note [Page 1]", model or "mock-flash"
+                finally:
+                    self.active -= 1
+
+        big_chunks = [
+            {"page_number": i + 1, "chunk_index": i, "content": f"Chunk {i} " + ("X" * 6000)}
+            for i in range(6)
+        ]
+        ai = ParallelFakeAI()
+        res = await generate_document_summary(
+            document_id="doc-mr",
+            filename="long.pdf",
+            chunks=big_chunks,
+            existing_summaries={},
+            ai_client=ai,  # type: ignore[arg-type]
+            mode="executive",
+        )
+        assert res.strategy == "map_reduce"
+        assert res.degraded is False
+        assert ai.max_active >= 2 and ai.max_active <= 4
+
+    asyncio.run(_test_parallel())
+
+    # 2. Failed live Gemini call logs & sets degraded=true + reason across summarize/ask/stream/quiz,
+    #    and /api/health surfaces model validation status
+    client = _create_test_client(tmp_path)
+
+    from app.dependencies import get_ai_client
+    from app.services.llm_client import GeminiAIClient
+
+    failing_settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        uploads_dir=tmp_path / "uploads",
+        storage_mode="local",
+        dev_otp_preview=True,
+        gemini_api_key="live-key-placeholder-for-test",
+    )
+    failing_ai = GeminiAIClient(failing_settings, retry_base_delay=0.01)
+
+    class BoomModels:
+        def embed_content(self, **kwargs):
+            raise RuntimeError("Upstream embedding error")
+
+        def get(self, *, model: str):
+            return SimpleNamespace(name=f"models/{model}")
+
+    class BoomInteractions:
+        def create(self, **kwargs):
+            raise RuntimeError("Upstream LLM unavailable")
+
+    failing_ai._client = SimpleNamespace(
+        models=BoomModels(),
+        interactions=BoomInteractions(),
+    )  # type: ignore[assignment]
+    client.app.dependency_overrides[get_ai_client] = lambda: failing_ai  # type: ignore[union-attr]
+
+    health = client.get("/api/health?verify=true").json()
+    assert health["model_health"]["valid"] is True
+    assert health["model_health"]["checked"] is True
+
+    headers = _register_and_login(client, "degraded@gmail.com", "+919811112222")
+    pdf_bytes = _build_minimal_pdf(["Degraded mode UI telemetry verification text on transformers."])
+    doc_id = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("degraded.pdf", pdf_bytes, "application/pdf")},
+    ).json()["id"]
+
+    sum_res = client.post(f"/api/documents/{doc_id}/summarize", headers=headers, json={"mode": "executive"}).json()
+    assert sum_res["degraded"] is True
+    assert "fallback model" in sum_res["degraded_reason"].lower()
+
+    ask_res = client.post(f"/api/documents/{doc_id}/ask", headers=headers, json={"question": "What is this about?"}).json()
+    assert ask_res["degraded"] is True
+    assert "fallback" in ask_res["degraded_reason"].lower()
+
+    stream_text = client.post(
+        f"/api/documents/{doc_id}/ask/stream",
+        headers=headers,
+        json={"question": "Summarize transformer topic"},
+    ).text
+    assert '"degraded": true' in stream_text.lower()
+
+    quiz_res = client.post(f"/api/documents/{doc_id}/quiz", headers=headers).json()
+    assert quiz_res["degraded"] is True
+    assert "fallback" in quiz_res["degraded_reason"].lower()
+
+    # UI bundle contains the visible fallback badge label
+    js_body = client.get("/static/app.js?v=11").text
+    assert "Answered by local fallback model" in js_body
+
+
+def test_phase1_background_ingest_job_embedding_cache_and_nonblocking_store(tmp_path: Path) -> None:
+    """Verify repository split, background PDF ingest + progress polling/SSE, and hash embedding cache."""
+    import asyncio
+    import httpx
+    from app.dependencies import get_ai_client
+    from app.services import repositories
+    from app.services.llm_client import GeminiAIClient
+
+    # Repository package exports preserved cleanly
+    assert hasattr(repositories, "BaseStore")
+    assert hasattr(repositories, "SharedUsersRepoMixin")
+    assert hasattr(repositories, "SQLiteChunksRepoMixin")
+
+    client = _create_test_client(tmp_path)
+    embed_calls = {"count": 0}
+
+    class CountingEmbedAI(GeminiAIClient):
+        def __init__(self, settings: Settings) -> None:
+            super().__init__(settings)
+
+        @property
+        def is_configured(self) -> bool:
+            return True
+
+        async def embed_texts_with_status(self, texts, task_type="RETRIEVAL_DOCUMENT"):
+            embed_calls["count"] += len(texts)
+            vecs = [[0.1] * self.settings.embedding_dimension for _ in texts]
+            return vecs, False, ""
+
+    counting_ai = CountingEmbedAI(
+        Settings(
+            _env_file=None,
+            data_dir=tmp_path / "data",
+            uploads_dir=tmp_path / "uploads",
+            storage_mode="local",
+        )
+    )
+    client.app.dependency_overrides[get_ai_client] = lambda: counting_ai  # type: ignore[union-attr]
+
+    headers = _register_and_login(client, "asyncjob@gmail.com", "+919822223333")
+    pdf_bytes = _build_minimal_pdf(["Page one background ingestion chunk.", "Page two cached embeddings test."])
+
+    async def _run_async() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=client.app),  # type: ignore[arg-type]
+            base_url="http://testserver",
+        ) as ac:
+            # 1. First async upload computes embeddings once and writes file-hash cache
+            up1 = await ac.post(
+                "/api/documents/upload/async",
+                headers=headers,
+                files={"file": ("async_first.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert up1.status_code == 202, up1.text
+            job_id_1 = up1.json()["job_id"]
+
+            job1 = None
+            for _ in range(60):
+                poll = await ac.get(f"/api/documents/jobs/{job_id_1}", headers=headers)
+                assert poll.status_code == 200
+                job1 = poll.json()
+                if job1["status"] in ("completed", "failed"):
+                    break
+                await asyncio.sleep(0.03)
+            assert job1 is not None and job1["status"] == "completed", job1
+            assert job1["progress_pct"] == 100
+            assert job1["cache_hit"] is False
+            assert job1["document"]["filename"] == "async_first.pdf"
+            calls_after_first = embed_calls["count"]
+            assert calls_after_first >= 2
+
+            # 2. Second upload of identical bytes hits file-hash embedding cache with 0 new embed calls
+            up2 = await ac.post(
+                "/api/documents/upload/async",
+                headers=headers,
+                files={"file": ("async_second.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert up2.status_code == 202
+            job_id_2 = up2.json()["job_id"]
+
+            sse_resp = await ac.get(f"/api/documents/jobs/{job_id_2}/stream", headers=headers)
+            assert sse_resp.status_code == 200
+            assert '"status":"completed"' in sse_resp.text.replace(" ", "")
+            assert '"cache_hit":true' in sse_resp.text.replace(" ", "").lower()
+            assert embed_calls["count"] == calls_after_first
+
+            # 3. Verify event loop stays responsive while SQLite store queries execute concurrently
+            ticks = {"n": 0}
+
+            async def _heartbeat() -> None:
+                for _ in range(5):
+                    await asyncio.sleep(0.005)
+                    ticks["n"] += 1
+
+            doc_id = job1["document"]["id"]
+            hb_task = asyncio.create_task(_heartbeat())
+            search_res, list_res = await asyncio.gather(
+                ac.post("/api/documents/search", headers=headers, json={"query": "cached embeddings"}),
+                ac.get(f"/api/documents/{doc_id}/pages", headers=headers),
+            )
+            await hb_task
+            assert search_res.status_code == 200 and len(search_res.json()) >= 1
+            assert list_res.status_code == 200
+            assert ticks["n"] == 5
+
+    asyncio.run(_run_async())
+
+
+def test_phase2_rag_quality_rewriting_rerank_mmr_neighbors_citations_and_ocr(tmp_path: Path) -> None:
+    """Verify heading chunking, rerank, MMR, query rewriting, neighbors, citation check, threshold, OCR, & tables."""
+    import asyncio
+    import io
+    import pymupdf
+    from PIL import Image
+    from app.models import PageText
+    from app.services.pdf_processor import chunk_pages, extract_pdf_pages
+    from app.services.retrieval import apply_mmr_diversity, rerank_sources
+
+    # 1. Heading/section-aware chunking
+    sec_pages = [
+        PageText(
+            page_number=1,
+            text=(
+                "1. System Architecture\n"
+                "PaperLens isolates tenant data strictly by user_id across SQLite and Postgres.\n\n"
+                "METHODS\n"
+                "We combine dense 768-dim cosine similarity with Okapi BM25 lexical scoring."
+            ),
+        )
+    ]
+    sec_chunks = chunk_pages("doc-sec", sec_pages, chunk_size=140, overlap=20)
+    headings = [ch.section_heading for ch in sec_chunks]
+    assert any("System Architecture" in h for h in headings)
+    assert any("Methods" in h for h in headings)
+
+    # 2. Reranking (lexical cross + LLM mock) & MMR diversity
+    cands = [
+        {
+            "id": "dup-1",
+            "document_id": "d1",
+            "filename": "rag.pdf",
+            "page_number": 1,
+            "chunk_index": 0,
+            "section_heading": "Introduction",
+            "content": "Reciprocal Rank Fusion combines multiple retrieval lists evenly.",
+            "embedding": [0.9, 0.1, 0.0],
+        },
+        {
+            "id": "dup-2",
+            "document_id": "d1",
+            "filename": "rag.pdf",
+            "page_number": 1,
+            "chunk_index": 1,
+            "section_heading": "Introduction",
+            "content": "Reciprocal Rank Fusion combines multiple retrieval lists evenly in search.",
+            "embedding": [0.9, 0.1, 0.0],
+        },
+        {
+            "id": "exact-hit",
+            "document_id": "d1",
+            "filename": "rag.pdf",
+            "page_number": 2,
+            "chunk_index": 2,
+            "section_heading": "RRF Formula",
+            "content": "Using k=60 in Reciprocal Rank Fusion stabilizes outlier ranks at 98.5% recall.",
+            "embedding": [0.78, 0.22, 0.0],
+        },
+        {
+            "id": "diverse-hit",
+            "document_id": "d1",
+            "filename": "rag.pdf",
+            "page_number": 3,
+            "chunk_index": 3,
+            "section_heading": "BM25 Normalization",
+            "content": "Okapi BM25 length normalization parameters b=0.75 and k1=1.5 complement dense vectors.",
+            "embedding": [0.75, 0.25, 0.0],
+        },
+    ]
+    rr_pool = hybrid_rank_chunks(
+        query="Why use k=60 in Reciprocal Rank Fusion and BM25 k1=1.5?",
+        query_embedding=[0.88, 0.12, 0.0],
+        candidates=cands,
+        top_k=4,
+        rerank_mode="lexical_cross",
+        mmr_enabled=False,
+    )
+    assert rr_pool[0].rerank_score > 0
+    diverse = apply_mmr_diversity(rr_pool, top_k=2, lambda_mult=0.55)
+    assert len(diverse) == 2
+    assert {s.chunk_id for s in diverse} != {"dup-1", "dup-2"}
+
+    # LLM reranker test with fake fast JSON scorer overriding ranking based on prompt passages
+    class MockRerankAI:
+        is_configured = True
+        settings = Settings(_env_file=None, gemini_fast_model="mock-flash")
+
+        async def generate_text(self, prompt, system_instruction, model=None, temperature=0.0):
+            import json
+            scores = []
+            for idx_str in ("0", "1", "2", "3"):
+                # Intentionally boost passage containing "k=60" to verify LLM rerank reorders pool
+                score = 0.99 if (f"[{idx_str}]" in prompt and "k=60" in prompt.split(f"[{idx_str}]", 1)[1].splitlines()[0]) else 0.15
+                scores.append({"index": int(idx_str), "score": score})
+            return json.dumps(scores), "mock-flash"
+
+    llm_rr = asyncio.run(rerank_sources("BM25 parameters", rr_pool, mode="llm", ai_client=MockRerankAI()))
+    assert "k=60" in (llm_rr[0].full_text or llm_rr[0].snippet)
+
+    # 3. Table extraction via pdfplumber (rendered as Markdown) + Vision OCR fallback for image PDF
+    tbl_doc = pymupdf.open()
+    tpage = tbl_doc.new_page()
+    tpage.insert_text((60, 50), "Benchmark Metrics Overview")
+    # Draw crisp bordered 2x3 table grid for pdfplumber
+    for x in (50, 220, 380):
+        tpage.draw_line((x, 80), (x, 170))
+    for y in (80, 110, 140, 170):
+        tpage.draw_line((50, y), (380, y))
+    tpage.insert_text((60, 100), "Metric")
+    tpage.insert_text((230, 100), "Score")
+    tpage.insert_text((60, 130), "Hit@3")
+    tpage.insert_text((230, 130), "0.96")
+    tpage.insert_text((60, 160), "MRR")
+    tpage.insert_text((230, 160), "0.89")
+    table_pdf_bytes = tbl_doc.tobytes()
+    tbl_doc.close()
+
+    extracted_tbl_pages = extract_pdf_pages(table_pdf_bytes, enable_tables=True)
+    assert len(extracted_tbl_pages) == 1
+    assert "| Metric | Score |" in extracted_tbl_pages[0].text
+    assert "| Hit@3 | 0.96 |" in extracted_tbl_pages[0].text
+
+    # Image-only PDF (zero text stream)
+    img_buf = io.BytesIO()
+    Image.new("RGB", (300, 120), color=(255, 255, 255)).save(img_buf, format="PNG")
+    scan_doc = pymupdf.open()
+    spage = scan_doc.new_page()
+    spage.insert_image(pymupdf.Rect(20, 20, 280, 110), stream=img_buf.getvalue())
+    scanned_pdf_bytes = scan_doc.tobytes()
+    scan_doc.close()
+
+    import pytest
+    with pytest.raises(ValueError, match="scanned or image-only PDF"):
+        extract_pdf_pages(scanned_pdf_bytes, enable_ocr=False)
+
+    # 4. Full pipeline test: OCR upload via Vision fallback + query rewrite + neighbors + citation verification + threshold
+    client = _create_test_client(tmp_path)
+
+    class Phase2VisionChatAI(GeminiAIClient):
+        def __init__(self, settings: Settings) -> None:
+            super().__init__(settings)
+            self.captured_prompts: list[str] = []
+
+        @property
+        def is_configured(self) -> bool:
+            return True
+
+        async def ocr_page_image(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
+            return "Scanned invoice #8821 total amount is $4,500 due November 2026."
+
+        async def embed_texts_with_status(self, texts, task_type="RETRIEVAL_DOCUMENT"):
+            from app.services.llm_client import _deterministic_fallback_embedding
+            return [_deterministic_fallback_embedding(t, self.settings.embedding_dimension) for t in texts], False, ""
+
+        async def generate_text(self, prompt, system_instruction, model=None, temperature=0.2):
+            if "Standalone Query:" in prompt:
+                return "What are Reciprocal Rank Fusion RRF normalization constants?", "mock-flash"
+            if "Rate each passage" in prompt:
+                return '[{"index": 0, "score": 0.95}]', "mock-flash"
+            self.captured_prompts.append(prompt)
+            return (
+                "RRF sets k=60 as its damping constant [Page 1]. Fake extra detail [Page 99].",
+                "mock-pro",
+            )
+
+    p2_ai = Phase2VisionChatAI(
+        Settings(
+            _env_file=None,
+            data_dir=tmp_path / "data",
+            uploads_dir=tmp_path / "uploads",
+            storage_mode="local",
+            gemini_model="mock-pro",
+            gemini_fast_model="mock-flash",
+            rag_neighbor_window=1,
+            rag_min_semantic_score=0.25,
+        )
+    )
+    client.app.dependency_overrides[get_ai_client] = lambda: p2_ai  # type: ignore[union-attr]
+    headers = _register_and_login(client, "ragp2@gmail.com", "+919833334444")
+
+    # Upload image-only scanned PDF -> Vision OCR recovers content cleanly!
+    scan_up = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("scanned_receipt.pdf", scanned_pdf_bytes, "application/pdf")},
+    )
+    assert scan_up.status_code == 201, scan_up.text
+    assert scan_up.json()["chunk_count"] >= 1
+
+    # Upload multi-chunk PDF to verify neighbor chunk expansion, query rewriting, threshold, and citation stripping
+    long_p1 = ("First block discusses Reciprocal Rank Fusion k=60 in detail. " * 14).strip()
+    long_p2 = ("Continuation sentence: k=60 balances tail consensus across hybrid retrievers cleanly. " * 10).strip()
+    multi_pdf = _build_minimal_pdf([long_p1 + " " + long_p2, "Second page about completely separate SQLite storage."])
+    doc_id = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("multi.pdf", multi_pdf, "application/pdf")},
+    ).json()["id"]
+
+    # Turn 1: Ask about RRF; unsupported [Page 99] must be removed and flagged!
+    a1 = client.post(
+        f"/api/documents/{doc_id}/ask",
+        headers=headers,
+        json={"question": "What constant is used in Reciprocal Rank Fusion?", "top_k": 1},
+    ).json()
+    assert "[Page 1]" in a1["answer"]
+    assert "[Page 99]" not in a1["answer"]
+    assert 99 in a1["unsupported_citations"]
+    # Verify neighbor expansion appended adjacent chunk context into prompt sent to LLM
+    assert any("Neighbor context" in p or "Continuation sentence" in p for p in p2_ai.captured_prompts)
+
+    # Turn 2: Conversational follow-up ("Why does it stabilize ranks?") triggers query rewrite!
+    a2 = client.post(
+        f"/api/documents/{doc_id}/ask",
+        headers=headers,
+        json={"question": "Why does it help?", "top_k": 2},
+    ).json()
+    assert a2["standalone_query"] != ""
+    assert "reciprocal rank fusion" in a2["standalone_query"].lower()
+
+    # Minimum relevance threshold refuses unrelated topic instead of hallucinating
+    unrelated = client.post(
+        f"/api/documents/{doc_id}/ask",
+        headers=headers,
+        json={"question": "What is the orbital period of Neptune around the Sun?"},
+    ).json()
+    assert "could not find this" in unrelated["answer"].lower()

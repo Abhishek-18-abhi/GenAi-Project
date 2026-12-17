@@ -1,0 +1,464 @@
+{
+  "benchmark_name": "PaperLens-RealPublic-56",
+  "version": "1.0",
+  "documents": [
+    "arxiv_1706_03762_attention.pdf",
+    "arxiv_2005_11401_rag.pdf",
+    "arxiv_2106_09685_lora.pdf",
+    "nist_ai_rmf_100_1.pdf"
+  ],
+  "questions": [
+    {
+      "id": "attn-01",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What new network architecture do Vaswani et al. propose based solely on attention mechanisms?",
+      "ground_truth_page": 1,
+      "reference_answer": "They propose the Transformer architecture based solely on attention mechanisms without recurrence or convolutions.",
+      "category": "overview"
+    },
+    {
+      "id": "attn-02",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "Why does the sequential nature of recurrent neural networks limit parallelization within training examples?",
+      "ground_truth_page": 2,
+      "reference_answer": "RNNs generate hidden states ht sequentially from ht-1 along symbol positions, precluding parallelization within training examples at longer sequence lengths.",
+      "category": "conceptual"
+    },
+    {
+      "id": "attn-03",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "How many identical layers N does the Transformer encoder stack contain, and how is each sub-layer wrapped?",
+      "ground_truth_page": 3,
+      "reference_answer": "The encoder stacks N = 6 identical layers, each using a residual connection around the sub-layer followed by layer normalization LayerNorm(x + Sublayer(x)).",
+      "category": "architecture"
+    },
+    {
+      "id": "attn-04",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "In Scaled Dot-Product Attention, by what factor are the query-key dot products divided before applying softmax?",
+      "ground_truth_page": 4,
+      "reference_answer": "Dot products of queries with keys are divided by the square root of dk (sqrt(dk)) before applying softmax.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-05",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "How many parallel attention heads h and what per-head dimensions dk and dv are used in the paper?",
+      "ground_truth_page": 5,
+      "reference_answer": "The Transformer employs h = 8 parallel attention heads with reduced dimensions dk = dv = dmodel/h = 64.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-06",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What is the per-layer computational complexity and sequential operations count of a Self-Attention layer in Table 1?",
+      "ground_truth_page": 6,
+      "reference_answer": "Self-Attention has O(n^2 * d) complexity per layer, O(1) sequential operations, and O(1) maximum path length.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-07",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "Why does the Transformer add positional encodings to the bottom of the encoder and decoder stacks?",
+      "ground_truth_page": 6,
+      "reference_answer": "Because the model contains no recurrence and no convolution, positional encodings inject relative or absolute token order information.",
+      "category": "conceptual"
+    },
+    {
+      "id": "attn-08",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What happens to maximum path length if self-attention is restricted to a neighborhood of size r?",
+      "ground_truth_page": 7,
+      "reference_answer": "Restricting self-attention to a neighborhood of size r increases the maximum path length to O(n/r).",
+      "category": "architecture"
+    },
+    {
+      "id": "attn-09",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What BLEU scores did the Transformer (big) model achieve on WMT 2014 English-to-German and English-to-French in Table 2?",
+      "ground_truth_page": 8,
+      "reference_answer": "Transformer (big) achieved 28.4 BLEU on EN-DE and 41.8 BLEU on EN-FR.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-10",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "How is residual dropout applied to sub-layer outputs and positional encoding sums?",
+      "ground_truth_page": 8,
+      "reference_answer": "Dropout is applied to the output of each sub-layer before adding it to the sub-layer input and normalizing, as well as to sums of embeddings and positional encodings.",
+      "category": "architecture"
+    },
+    {
+      "id": "attn-11",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What parameter count and newstest2013 BLEU score does the Transformer base configuration report in Table 3?",
+      "ground_truth_page": 9,
+      "reference_answer": "The base model has 65 million parameters (65 x 10^6), 100K training steps, 4.92 dev PPL, and 25.8 BLEU on newstest2013.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-12",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "What F1 scores on WSJ Section 23 constituency parsing did the 4-layer Transformer achieve in Table 4?",
+      "ground_truth_page": 10,
+      "reference_answer": "The 4-layer Transformer achieved 91.3 F1 in WSJ-only discriminative training and 92.7 F1 in the semi-supervised setting.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "attn-13",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "question": "Which attention heads in layer 5 of 6 appear involved in anaphora resolution for the word 'its'?",
+      "ground_truth_page": 14,
+      "reference_answer": "Attention heads 5 and 6 in layer 5 of 6 show sharp attention patterns for the word 'its' involved in anaphora resolution.",
+      "category": "conceptual"
+    },
+    {
+      "id": "attn-14",
+      "document": "arxiv_1706_03762_attention.pdf",
+      "history_question": "What is Scaled Dot-Product Attention in the Transformer?",
+      "question": "How is it generalized into Multi-Head Attention and how many parallel heads are used?",
+      "ground_truth_page": 5,
+      "reference_answer": "Multi-Head Attention projects queries, keys, and values into h = 8 parallel heads and concatenates their outputs with WO.",
+      "category": "followup"
+    },
+    {
+      "id": "rag-01",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What limitations of large pre-trained parametric language models does the RAG abstract identify?",
+      "ground_truth_page": 1,
+      "reference_answer": "Their ability to access and precisely manipulate knowledge is limited, and provenance and updating world knowledge remain open problems.",
+      "category": "overview"
+    },
+    {
+      "id": "rag-02",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What search method does RAG use over the document index to retrieve the top-K latent documents zi?",
+      "ground_truth_page": 2,
+      "reference_answer": "RAG combines a pre-trained retriever with Maximum Inner Product Search (MIPS) to find the top-K documents zi.",
+      "category": "architecture"
+    },
+    {
+      "id": "rag-03",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What is the key structural difference between RAG-Sequence and RAG-Token models?",
+      "ground_truth_page": 3,
+      "reference_answer": "RAG-Sequence uses the same retrieved document to predict every target token, whereas RAG-Token can use a different retrieved passage for each target token.",
+      "category": "definition"
+    },
+    {
+      "id": "rag-04",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "Why does RAG keep the document encoder BERTd and index fixed during fine-tuning?",
+      "ground_truth_page": 4,
+      "reference_answer": "Updating BERTd during training is costly because it requires periodically rebuilding the document index as in REALM; keeping it fixed while fine-tuning BERTq and BART still gives strong performance.",
+      "category": "conceptual"
+    },
+    {
+      "id": "rag-05",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "Which retriever encoder and generator architectures are fine-tuned together in RAG?",
+      "ground_truth_page": 4,
+      "reference_answer": "RAG keeps BERTd fixed and jointly fine-tunes the query encoder BERTq and the BART generator using Adam.",
+      "category": "architecture"
+    },
+    {
+      "id": "rag-06",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "Why did the authors evaluate RAG on Jeopardy Question Generation?",
+      "ground_truth_page": 5,
+      "reference_answer": "To evaluate RAG's generation ability in a demanding non-QA setting that guesses an entity from a fact about that entity.",
+      "category": "conceptual"
+    },
+    {
+      "id": "rag-07",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What Open-Domain QA Exact Match scores did RAG-Token and RAG-Sequence achieve on Natural Questions (NQ) in Table 1?",
+      "ground_truth_page": 6,
+      "reference_answer": "On Natural Questions, RAG-Token achieved 44.1 and RAG-Sequence achieved 44.5, outperforming T5-11B, REALM, and DPR.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "rag-08",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "How did RAG-Sequence perform on FEVER-3 and FEVER-2 classification compared with BART in Table 2?",
+      "ground_truth_page": 6,
+      "reference_answer": "RAG achieved 72.5 on FEVER-3 (vs BART 64.0) and 89.5 label accuracy on FEVER-2 (vs BART 81.1).",
+      "category": "exact_metric"
+    },
+    {
+      "id": "rag-09",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "How did RAG-Token assign document posterior weights across Hemingway novels in Figure 2?",
+      "ground_truth_page": 7,
+      "reference_answer": "Document 1 had high posterior when generating 'A Farewell to Arms', while Document 2 had high posterior when generating 'The Sun Also Rises'.",
+      "category": "conceptual"
+    },
+    {
+      "id": "rag-10",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "In Table 4 human assessments for Jeopardy Question Generation, how often was RAG judged more factual than BART?",
+      "ground_truth_page": 8,
+      "reference_answer": "Human evaluators judged RAG more factual than BART in 42.7% of cases versus 7.1% for BART.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "rag-11",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What happened in Table 6 ablations when dense retrieval was replaced with BM25 on NQ?",
+      "ground_truth_page": 8,
+      "reference_answer": "RAG-Token-BM25 dropped to 29.7 and RAG-Sequence-BM25 dropped to 31.8 on NQ compared with 43.5 and 44.0 with learned dense retrieval.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "rag-12",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "What societal benefits and bias risks does the RAG Broader Impact section note?",
+      "ground_truth_page": 10,
+      "reference_answer": "RAG reduces hallucinations and offers factual grounding and interpretability, though external sources like Wikipedia are not completely free of bias or errors.",
+      "category": "conceptual"
+    },
+    {
+      "id": "rag-13",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "question": "How many retrieved documents and which decoding mode were used at test time for RAG-Sequence Open-domain QA?",
+      "ground_truth_page": 17,
+      "reference_answer": "RAG-Sequence Open-domain QA tested 50 retrieved documents using Thorough Decoding.",
+      "category": "architecture"
+    },
+    {
+      "id": "rag-14",
+      "document": "arxiv_2005_11401_rag.pdf",
+      "history_question": "What two models are proposed in RAG to marginalize over retrieved passages?",
+      "question": "Which of them keeps the document encoder BERTd frozen during fine-tuning and why?",
+      "ground_truth_page": 4,
+      "reference_answer": "Both RAG-Sequence and RAG-Token keep BERTd and the document index fixed to avoid costly index re-computation.",
+      "category": "followup"
+    },
+    {
+      "id": "lora-01",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "How does Low-Rank Adaptation (LoRA) avoid retraining all weights of large models like GPT-3 175B?",
+      "ground_truth_page": 1,
+      "reference_answer": "LoRA freezes pre-trained model weights and injects trainable rank decomposition matrices into Transformer layers.",
+      "category": "overview"
+    },
+    {
+      "id": "lora-02",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "What theoretical hypothesis inspired LoRA regarding weight updates during adaptation?",
+      "ground_truth_page": 2,
+      "reference_answer": "Building on intrinsic dimensionality findings, LoRA hypothesizes that weight updates during adaptation also possess a low intrinsic rank.",
+      "category": "conceptual"
+    },
+    {
+      "id": "lora-03",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "How is the parameter increment Delta Phi parameterized in LoRA vs full fine-tuning?",
+      "ground_truth_page": 3,
+      "reference_answer": "Full fine-tuning updates parameters Delta Phi of size |Phi0|, whereas LoRA encodes Delta Phi(Theta) using a much smaller parameter set |Theta| << |Phi0|.",
+      "category": "definition"
+    },
+    {
+      "id": "lora-04",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "What inference latency overhead did AdapterL and AdapterH add on GPT-2 medium at batch size 1 in Table 1?",
+      "ground_truth_page": 4,
+      "reference_answer": "At batch size 1 and sequence length 128, Fine-Tune/LoRA took 19.8 ms while AdapterL added +20.7% (23.9 ms) and AdapterH added +30.3% (25.8 ms).",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-05",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "Which Transformer modules does the LoRA paper adapt while keeping MLP modules frozen?",
+      "ground_truth_page": 5,
+      "reference_answer": "They restrict LoRA adaptation to attention weight matrices (Wq, Wk, Wv, Wo) and keep the MLP modules frozen for parameter efficiency.",
+      "category": "architecture"
+    },
+    {
+      "id": "lora-06",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "What average GLUE benchmark score and trainable parameter count did RoBERTa-base (LoRA) obtain in Table 2?",
+      "ground_truth_page": 6,
+      "reference_answer": "RoBERTa-base with LoRA used 0.3M trainable parameters and reached 87.2 average GLUE score vs 86.4 for 125.0M full fine-tuning.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-07",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "How did GPT-2 Medium with LoRA compare to full fine-tuning on the E2E NLG Challenge BLEU metric in Table 3?",
+      "ground_truth_page": 7,
+      "reference_answer": "GPT-2 Medium (LoRA) used 0.35M parameters and reached 70.4 BLEU and 71.8 ROUGE-L, beating 354.92M full fine-tuning at 68.2 BLEU.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-08",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "On GPT-3 175B in Table 4, what WikiSQL accuracy and MNLI-m accuracy did LoRA achieve with 4.7M and 37.7M parameters?",
+      "ground_truth_page": 8,
+      "reference_answer": "GPT-3 LoRA achieved 73.4% WikiSQL / 91.7% MNLI-m at 4.7M parameters, and 74.0% WikiSQL / 91.6% MNLI-m at 37.7M parameters, surpassing 175B full fine-tuning (73.8% / 89.5%).",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-09",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "How many parameters does GPT-3 175B contain and what limitation motivates fine-tuning over prompt engineering alone?",
+      "ground_truth_page": 9,
+      "reference_answer": "GPT-3 has 175B parameters; prompt engineering depends heavily on formatting, whereas fine-tuning adapts the pre-trained model directly to the target task.",
+      "category": "conceptual"
+    },
+    {
+      "id": "lora-10",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "In Section 7.1, what parameter budget (in millions and FP16 MB) was set for testing which weight matrices to adapt on GPT-3 175B?",
+      "ground_truth_page": 10,
+      "reference_answer": "They set a parameter budget of 18M parameters (about 35MB in FP16), corresponding to rank r=8 for one matrix type or r=4 for two.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-11",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "How does Section 7.3 quantify subspace similarity between learned adaptation matrices Ar=8 and Ar=64?",
+      "ground_truth_page": 11,
+      "reference_answer": "They perform SVD to extract right-singular unitary matrices and measure normalized Grassmann-distance overlap phi(Ar=8, Ar=64, i, j) in [0, 1].",
+      "category": "architecture"
+    },
+    {
+      "id": "lora-12",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "In Table 8, how does GPT-3 Fine-Tuned compare with GPT-3 Few-Shot on MNLI-m and RTE?",
+      "ground_truth_page": 17,
+      "reference_answer": "GPT-3 Fine-Tuned reaches 89.5% on MNLI-m and 85.4% on RTE, far above Few-Shot at 40.6% and 69.0%.",
+      "category": "exact_metric"
+    },
+    {
+      "id": "lora-13",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "question": "Why does Appendix B contrast sequential adapter layers against parallel LoRA modules?",
+      "ground_truth_page": 17,
+      "reference_answer": "Adapter layers execute sequentially in addition to the base model and add inference latency on online/short batches, whereas LoRA merges in parallel with zero added inference latency.",
+      "category": "conceptual"
+    },
+    {
+      "id": "lora-14",
+      "document": "arxiv_2106_09685_lora.pdf",
+      "history_question": "What attention matrices in a Transformer are adapted by LoRA?",
+      "question": "What rank r does that allow under an 18M parameter budget on GPT-3 175B?",
+      "ground_truth_page": 10,
+      "reference_answer": "An 18M parameter budget corresponds to rank r=8 when adapting one attention weight matrix type or r=4 for two.",
+      "category": "followup"
+    },
+    {
+      "id": "nist-01",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "No later than which year does NIST expect to conduct a formal community review of the AI RMF 1.0?",
+      "ground_truth_page": 3,
+      "reference_answer": "NIST expects a review with formal input from the AI community to take place no later than 2028.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-02",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What are the four high-level functions that compose the AI RMF Core in Part 2?",
+      "ground_truth_page": 8,
+      "reference_answer": "The four AI RMF Core functions are GOVERN, MAP, MEASURE, and MANAGE.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-03",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "How does NIST AI RMF define risk in Section 1.1?",
+      "ground_truth_page": 9,
+      "reference_answer": "Risk refers to the composite measure of an event's probability of occurring and the magnitude or degree of the consequences of that event.",
+      "category": "definition"
+    },
+    {
+      "id": "nist-04",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What action does Section 1.2.2 recommend if an AI system presents unacceptable negative risk or imminent severe harms?",
+      "ground_truth_page": 13,
+      "reference_answer": "Development and deployment should cease in a safe manner until risks can be sufficiently managed.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-05",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What best practice does Figure 3 note regarding separation of AI actors in the AI Model dimension?",
+      "ground_truth_page": 16,
+      "reference_answer": "AI actors building and using models should be separated from those performing testing, evaluation, verification, and validation (TEVV).",
+      "category": "governance"
+    },
+    {
+      "id": "nist-06",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "List the seven characteristics of trustworthy AI systems articulated in Section 3.",
+      "ground_truth_page": 17,
+      "reference_answer": "Valid and reliable, safe, secure and resilient, accountable and transparent, explainable and interpretable, privacy-enhanced, and fair with harmful bias managed.",
+      "category": "definition"
+    },
+    {
+      "id": "nist-07",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "How does Section 3.5 distinguish transparency, explainability, and interpretability?",
+      "ground_truth_page": 22,
+      "reference_answer": "Transparency answers 'what happened' in the system, explainability answers 'how' a decision was made, and interpretability answers 'why' a decision was made and its meaning to the user.",
+      "category": "definition"
+    },
+    {
+      "id": "nist-08",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What three major categories of AI bias does NIST identify on Page 23?",
+      "ground_truth_page": 23,
+      "reference_answer": "NIST identifies three major categories of AI bias: systemic, computational and statistical, and human-cognitive.",
+      "category": "definition"
+    },
+    {
+      "id": "nist-09",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "Why is GOVERN described as a cross-cutting function across the AI RMF Core?",
+      "ground_truth_page": 27,
+      "reference_answer": "GOVERN is infused throughout AI risk management and enables the MAP, MEASURE, and MANAGE functions across an organization's processes.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-10",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What do subcategories GOVERN 1.6 and GOVERN 1.7 address in Table 1?",
+      "ground_truth_page": 28,
+      "reference_answer": "GOVERN 1.6 covers mechanisms to inventory AI systems, and GOVERN 1.7 covers processes for safely decommissioning and phasing out AI systems.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-11",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "Which subcategories document intended purposes and scientific/TEVV considerations under the MAP function?",
+      "ground_truth_page": 31,
+      "reference_answer": "MAP 1.1 covers documenting intended purposes, laws, norms, and deployment settings; MAP 2.3 (Page 32) covers scientific integrity and TEVV considerations.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-12",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What must MEASURE 2.6 verify before an AI system is deployed?",
+      "ground_truth_page": 35,
+      "reference_answer": "MEASURE 2.6 evaluates safety risks so the deployed system is safe, residual negative risk stays within tolerance, and it can fail safely beyond knowledge limits.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-13",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "question": "What four risk response options are named under MANAGE 1.3 and what does MANAGE 4.1 require post-deployment?",
+      "ground_truth_page": 37,
+      "reference_answer": "MANAGE 1.3 lists mitigating, transferring, avoiding, or accepting risk; MANAGE 4.1 covers post-deployment monitoring, user feedback, appeal/override, decommissioning, and incident response.",
+      "category": "governance"
+    },
+    {
+      "id": "nist-14",
+      "document": "nist_ai_rmf_100_1.pdf",
+      "history_question": "What are the four core functions of NIST AI RMF?",
+      "question": "Which of them establishes post-deployment monitoring and incident recovery plans?",
+      "ground_truth_page": 38,
+      "reference_answer": "The MANAGE function (specifically MANAGE 4.1 and 4.3) establishes post-deployment monitoring, incident response, and recovery plans.",
+      "category": "followup"
+    }
+  ]
+}

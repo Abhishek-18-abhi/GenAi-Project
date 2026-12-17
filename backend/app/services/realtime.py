@@ -29,7 +29,7 @@ class PgParam:
     value: str | None
 
     @classmethod
-    def date(cls, value: date | str) -> "PgParam":
+    def date(cls, value: date | str) -> PgParam:
         text = value.isoformat() if isinstance(value, date) else str(value)
         return cls(type_oid=1082, value=text[:10])
 

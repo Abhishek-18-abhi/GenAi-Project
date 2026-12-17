@@ -1,9 +1,10 @@
-"""Health, capability, and evaluation benchmark endpoints."""
+"""Health, capability, model validation, and evaluation benchmark endpoints."""
 
+import asyncio
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.config import Settings, get_settings
 from app.dependencies import get_ai_client, get_store
@@ -16,11 +17,13 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 @router.get("/health", response_model=SystemStatus)
 async def health_check(
+    verify: bool = Query(default=False),
     settings: Settings = Depends(get_settings),
     store: BaseStore = Depends(get_store),
     ai_client: GeminiAIClient = Depends(get_ai_client),
 ) -> SystemStatus:
-    """Report backend readiness, active storage backend, and AI configuration."""
+    """Report backend readiness, storage backend, and validated Gemini model status."""
+    model_health = await ai_client.validate_models(force=verify)
     return SystemStatus(
         app_name=settings.app_name,
         version=settings.app_version,
@@ -32,6 +35,7 @@ async def health_check(
         neon_auth_enabled=settings.is_neon_auth_enabled,
         neon_realtime_enabled=settings.is_neon_realtime_enabled,
         neon_object_storage_enabled=settings.is_object_storage_enabled,
+        model_health=model_health,
     )
 
 
@@ -40,7 +44,8 @@ async def get_eval_report() -> dict:
     """Return latest RAG retrieval and ROUGE evaluation benchmark metrics."""
     eval_path = Path(__file__).resolve().parents[2] / "eval" / "eval_results.json"
     if eval_path.exists():
-        return json.loads(eval_path.read_text(encoding="utf-8"))
+        raw = await asyncio.to_thread(eval_path.read_text, encoding="utf-8")
+        return json.loads(raw)
     from eval.evaluate_rag import run_benchmark
 
     return await run_benchmark(use_live_gemini=False)

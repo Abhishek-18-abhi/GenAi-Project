@@ -1,7 +1,6 @@
 """Verify PaperLens environment configuration (Gemini + Neon)."""
 
 import asyncio
-from pathlib import Path
 
 from app.config import get_settings
 from app.services.llm_client import GeminiAIClient
@@ -23,9 +22,20 @@ async def main() -> None:
     print(f"Gemini key configured: {ai_client.is_configured}")
 
     if ai_client.is_configured:
+        model_report = await ai_client.validate_models(force=True)
+        print(f"Gemini Model Validation ({model_report['status']}):")
+        for role, info in (model_report.get("models") or {}).items():
+            mark = "OK" if info.get("ok") else f"ERROR ({info.get('error', 'invalid')})"
+            print(f"  - {role} [{info.get('id')}]: {mark}")
+        if model_report.get("issues"):
+            for issue in model_report["issues"]:
+                print(f"  ISSUE: {issue}")
         try:
-            vecs = await ai_client.embed_texts(["health check"], task_type="RETRIEVAL_QUERY")
-            print(f"Gemini Embeddings OK (dim={len(vecs[0])})")
+            vecs, embed_degraded, embed_reason = await ai_client.embed_texts_with_status(
+                ["health check"], task_type="RETRIEVAL_QUERY"
+            )
+            status_tag = f"DEGRADED ({embed_reason})" if embed_degraded else "OK"
+            print(f"Gemini Embeddings {status_tag} (dim={len(vecs[0])})")
         except Exception as exc:
             print(f"Gemini Embeddings ERROR: {exc}")
 
@@ -38,7 +48,7 @@ async def main() -> None:
         except Exception as exc:
             print(f"Neon Postgres ERROR: {exc}")
 
-    print(f"Python Web UI mounted: True (http://localhost:8000)")
+    print("Python Web UI mounted: True (http://localhost:8000)")
 
 
 if __name__ == "__main__":

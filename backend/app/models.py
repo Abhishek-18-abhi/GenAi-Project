@@ -1,7 +1,7 @@
 """Pydantic models for API requests, responses, and internal domain objects."""
 
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import datetime, UTC
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -16,12 +16,13 @@ class PageText(BaseModel):
 
 
 class TextChunk(BaseModel):
-    """Chunked segment of a PDF page with positional metadata."""
+    """Chunked segment of a PDF page with positional and section metadata."""
 
     document_id: str
     page_number: int
     chunk_index: int
     content: str
+    section_heading: str = ""
     embedding: list[float] = Field(default_factory=list)
 
 
@@ -35,9 +36,11 @@ class SourceCitation(BaseModel):
     chunk_index: int
     snippet: str
     full_text: str = Field(default="", exclude=True)
+    section_heading: str = ""
     semantic_score: float = 0.0
     keyword_score: float = 0.0
     hybrid_score: float = 0.0
+    rerank_score: float = 0.0
 
 
 class DocumentSummary(BaseModel):
@@ -49,6 +52,8 @@ class DocumentSummary(BaseModel):
     model_used: str
     strategy: Literal["direct", "map_reduce", "trained_nlp", "extractive_fallback"]
     cached: bool = False
+    degraded: bool = False
+    degraded_reason: str = ""
     generated_at: str
 
 
@@ -62,6 +67,8 @@ class DocumentInfo(BaseModel):
     page_count: int
     chunk_count: int
     file_hash: str
+    collection_id: str | None = None
+    collection_name: str = ""
     summaries: dict[str, str] = Field(default_factory=dict)
     created_at: str
 
@@ -74,6 +81,8 @@ class ChatMessageOut(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     sources: list[SourceCitation] = Field(default_factory=list)
+    degraded: bool = False
+    degraded_reason: str = ""
     created_at: str
 
 
@@ -82,23 +91,33 @@ class SummarizeRequest(BaseModel):
 
     mode: SummaryMode = "executive"
     force_refresh: bool = False
+    language: str = Field(default="auto", max_length=16)
 
 
 class AskRequest(BaseModel):
-    """Request body for grounded question answering."""
+    """Request body for grounded question answering with optional RAG controls."""
 
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=12)
     scope: Literal["document", "workspace"] = "document"
+    language: str = Field(default="auto", max_length=16)
+    enable_rewrite: bool | None = None
+    rerank_mode: Literal["none", "lexical_cross", "llm"] | None = None
+    enable_mmr: bool | None = None
+    neighbor_window: int | None = Field(default=None, ge=0, le=3)
 
 
 class AskResponse(BaseModel):
-    """Synchronous Q&A response with citations."""
+    """Synchronous Q&A response with citations and verification metadata."""
 
     answer: str
     sources: list[SourceCitation]
     model_used: str
     message_id: str
+    degraded: bool = False
+    degraded_reason: str = ""
+    standalone_query: str = ""
+    unsupported_citations: list[int] = Field(default_factory=list)
 
 
 class UsageStats(BaseModel):
@@ -268,7 +287,25 @@ class SystemStatus(BaseModel):
     neon_auth_enabled: bool
     neon_realtime_enabled: bool = False
     neon_object_storage_enabled: bool = False
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    model_health: dict[str, Any] = Field(default_factory=dict)
+    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class IngestJobStatus(BaseModel):
+    """Background PDF ingestion job state with progress percentage and cache metadata."""
+
+    job_id: str
+    status: Literal[
+        "queued", "extracting", "chunking", "embedding", "saving", "completed", "failed"
+    ]
+    progress_pct: int = 0
+    message: str = ""
+    filename: str = ""
+    cache_hit: bool = False
+    document: DocumentInfo | None = None
+    error: str = ""
+    created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    updated_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
 class QuizCard(BaseModel):
@@ -287,6 +324,8 @@ class QuizResponse(BaseModel):
     document_id: str
     cards: list[QuizCard]
     model_used: str
+    degraded: bool = False
+    degraded_reason: str = ""
 
 
 class WorkspaceSearchRequest(BaseModel):
@@ -335,3 +374,174 @@ class NeonForgotVerifyRequest(BaseModel):
 
     email: str = Field(..., min_length=3, max_length=254)
     otp: str = Field(..., min_length=4, max_length=12)
+
+
+class FeedbackCreateRequest(BaseModel):
+    """Submit thumbs up/down feedback on an assistant answer."""
+
+    message_id: str = Field(..., min_length=1, max_length=128)
+    rating: Literal["up", "down"]
+    comment: str = Field(default="", max_length=1000)
+
+
+class FeedbackItem(BaseModel):
+    """Persisted user feedback row for eval review."""
+
+    id: str
+    document_id: str
+    filename: str = ""
+    message_id: str
+    rating: Literal["up", "down"]
+    comment: str = ""
+    question: str = ""
+    answer_excerpt: str = ""
+    created_at: str
+
+
+class EvalFeedbackReport(BaseModel):
+    """Aggregated feedback metrics and recent reviews."""
+
+    total: int
+    thumbs_up: int
+    thumbs_down: int
+    approval_rate: float
+    items: list[FeedbackItem] = Field(default_factory=list)
+
+
+class HighlightBox(BaseModel):
+    """Normalized percentage bounding box (0..100) for a highlighted PDF citation."""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    width: float
+    height: float
+
+
+class CitationHighlightResponse(BaseModel):
+    """PyMuPDF citation search highlight coordinates + optional rendered page image."""
+
+    document_id: str
+    page_number: int
+    query: str
+    matched_terms: list[str] = Field(default_factory=list)
+    boxes: list[HighlightBox] = Field(default_factory=list)
+    snippet: str = ""
+    image_data_url: str = ""
+    highlighter: str = "pymupdf"
+
+
+class CompareRequest(BaseModel):
+    """Compare two uploaded documents side-by-side."""
+
+    document_id_a: str = Field(..., min_length=1, max_length=128)
+    document_id_b: str = Field(..., min_length=1, max_length=128)
+    focus_query: str = Field(default="", max_length=500)
+    language: str = Field(default="auto", max_length=16)
+
+
+class CompareResponse(BaseModel):
+    """Structured two-document comparison with citations from both PDFs."""
+
+    document_id_a: str
+    filename_a: str
+    document_id_b: str
+    filename_b: str
+    language: str = "en"
+    comparison_markdown: str
+    similarities: list[str] = Field(default_factory=list)
+    differences: list[str] = Field(default_factory=list)
+    contradictions: list[str] = Field(default_factory=list)
+    citations_a: list[SourceCitation] = Field(default_factory=list)
+    citations_b: list[SourceCitation] = Field(default_factory=list)
+    model_used: str
+    degraded: bool = False
+    degraded_reason: str = ""
+
+
+class CollectionCreateRequest(BaseModel):
+    """Create a folder / collection for organizing documents."""
+
+    name: str = Field(..., min_length=1, max_length=80)
+    color: str = Field(default="#6366f1", max_length=24)
+
+
+class CollectionOut(BaseModel):
+    """Document collection / folder summary."""
+
+    id: str
+    name: str
+    color: str
+    document_count: int = 0
+    created_at: str
+
+
+class DocumentMoveCollectionRequest(BaseModel):
+    """Assign or clear a document's collection folder."""
+
+    collection_id: str | None = Field(default=None, max_length=128)
+
+
+class ShareCreateRequest(BaseModel):
+    """Create a read-only public share token for a document's summary and/or chat."""
+
+    include_summary: bool = True
+    include_chat: bool = True
+    summary_mode: SummaryMode = "executive"
+    expires_hours: int = Field(default=168, ge=1, le=2160)
+
+
+class ShareLinkOut(BaseModel):
+    """Created share token descriptor."""
+
+    token: str
+    document_id: str
+    share_url: str
+    api_url: str
+    include_summary: bool
+    include_chat: bool
+    summary_mode: str
+    expires_at: int
+    created_at: str
+
+
+class SharedDocumentView(BaseModel):
+    """Public read-only snapshot returned by GET /api/share/{token}."""
+
+    token: str
+    filename: str
+    page_count: int
+    summary_mode: str
+    summary: str = ""
+    messages: list[ChatMessageOut] = Field(default_factory=list)
+    created_at: str
+
+
+class GlossaryItem(BaseModel):
+    """Extracted key term and grounded definition."""
+
+    term: str
+    definition: str
+    page_number: int
+    category: str = "Concept"
+
+
+class OutlineNode(BaseModel):
+    """Hierarchical section/mind-map node."""
+
+    title: str
+    page_number: int
+    children: list["OutlineNode"] = Field(default_factory=list)
+
+
+class DocumentInsightsResponse(BaseModel):
+    """Extracted glossary + mind-map outline for a document."""
+
+    document_id: str
+    filename: str
+    glossary: list[GlossaryItem] = Field(default_factory=list)
+    outline: OutlineNode
+    model_used: str
+    degraded: bool = False
+    degraded_reason: str = ""

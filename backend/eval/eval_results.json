@@ -1,26 +1,182 @@
 {
-  "mode": "trained_nlp_hybrid",
-  "num_queries": 6,
-  "avg_retrieval_latency_ms": 2.33,
-  "retrieval": {
-    "bm25_only": {
-      "hit_at_1": 1.0,
-      "hit_at_3": 1.0,
-      "mrr": 1.0
+  "benchmark": "PaperLens-RealPublic-56",
+  "mode": "offline_deterministic_eval",
+  "num_documents": 4,
+  "num_questions": 56,
+  "headline_retrieval": {
+    "hit_at_1": 0.6429,
+    "hit_at_3": 0.9107,
+    "hit_at_5": 0.9464,
+    "mrr": 0.7729,
+    "avg_latency_ms": 109.11,
+    "citation_precision_gt": 0.4828
+  },
+  "estimated_cost_per_query_usd": 0.0,
+  "offline_extractive_answer_rouge1": 0.2057,
+  "llm_as_judge_qa": {
+    "status": "skipped_no_api_key",
+    "faithfulness_mean": null,
+    "answer_relevancy_mean": null
+  },
+  "llm_as_judge_summary_rubric": {
+    "status": "skipped_no_api_key",
+    "coverage": null,
+    "faithfulness": null,
+    "concision": null
+  },
+  "secondary_rouge": {
+    "rouge_1_f1": 0.2717,
+    "rouge_l_f1": 0.1265,
+    "note": "Secondary lexicographic reference only; headline summary quality uses LLM-judge rubric when API configured."
+  },
+  "ablations": [
+    {
+      "config": "BM25 Only (900/160, k=5)",
+      "hit_at_1": 0.6964,
+      "hit_at_3": 0.9107,
+      "hit_at_5": 0.9464,
+      "mrr": 0.8036,
+      "avg_latency_ms": 33.587
     },
-    "dense_only": {
-      "hit_at_1": 1.0,
-      "hit_at_3": 1.0,
-      "mrr": 1.0
+    {
+      "config": "Dense Only (900/160, k=5)",
+      "hit_at_1": 0.5357,
+      "hit_at_3": 0.8214,
+      "hit_at_5": 0.9464,
+      "mrr": 0.6902,
+      "avg_latency_ms": 50.395
     },
-    "hybrid_rrf": {
-      "hit_at_1": 1.0,
-      "hit_at_3": 1.0,
-      "mrr": 1.0
+    {
+      "config": "Hybrid RRF (900/160, k=5)",
+      "hit_at_1": 0.6429,
+      "hit_at_3": 0.9107,
+      "hit_at_5": 0.9464,
+      "mrr": 0.7729,
+      "avg_latency_ms": 109.11,
+      "citation_precision_gt": 0.4828
+    },
+    {
+      "config": "Hybrid RRF + CrossRerank + MMR",
+      "hit_at_1": 0.6964,
+      "hit_at_3": 0.875,
+      "hit_at_5": 0.9464,
+      "mrr": 0.7976,
+      "avg_latency_ms": 297.998,
+      "citation_precision_gt": 0.4598
+    },
+    {
+      "config": "Chunk=500, Overlap=100 (Hybrid)",
+      "hit_at_1": 0.6429,
+      "hit_at_3": 0.8929,
+      "hit_at_5": 0.9464,
+      "mrr": 0.7714,
+      "avg_latency_ms": 123.393,
+      "citation_precision_gt": 0.4483,
+      "total_chunks": 914
+    },
+    {
+      "config": "Chunk=1500, Overlap=250 (Hybrid)",
+      "hit_at_1": 0.6071,
+      "hit_at_3": 0.9286,
+      "hit_at_5": 0.9464,
+      "mrr": 0.7634,
+      "avg_latency_ms": 101.368,
+      "citation_precision_gt": 0.4655,
+      "total_chunks": 407
+    },
+    {
+      "config": "Chunk=900, Overlap=0 (Hybrid)",
+      "hit_at_1": 0.6607,
+      "hit_at_3": 0.9286,
+      "hit_at_5": 0.9643,
+      "mrr": 0.7946,
+      "avg_latency_ms": 101.143,
+      "citation_precision_gt": 0.4368,
+      "total_chunks": 516
+    }
+  ],
+  "top_k_ablations": {
+    "top_k=3": {
+      "hit_at_3": 0.8929,
+      "mrr": 0.7589,
+      "avg_latency_ms": 81.823
+    },
+    "top_k=5": {
+      "hit_at_5": 0.9286,
+      "mrr": 0.7693,
+      "avg_latency_ms": 83.625
+    },
+    "top_k=8": {
+      "hit_at_8": 0.9464,
+      "mrr": 0.7729,
+      "avg_latency_ms": 86.401
     }
   },
-  "summarization_rouge": {
-    "rouge_1_f1": 0.2036,
-    "rouge_l_f1": 0.0958
+  "query_rewriting_followup_ablation": {
+    "subset_size": 4,
+    "without_rewrite": {
+      "hit_at_1": 0.75,
+      "hit_at_3": 1.0,
+      "hit_at_5": 1.0,
+      "mrr": 0.875,
+      "avg_latency_ms": 83.245
+    },
+    "with_rewrite": {
+      "hit_at_1": 0.75,
+      "hit_at_3": 1.0,
+      "hit_at_5": 1.0,
+      "mrr": 0.8333,
+      "avg_latency_ms": 83.506
+    }
+  },
+  "category_breakdown_bm25_vs_dense_vs_hybrid": {
+    "architecture": {
+      "count": 8,
+      "bm25_mrr": 0.8542,
+      "dense_mrr": 0.5729,
+      "hybrid_mrr": 0.6875
+    },
+    "conceptual": {
+      "count": 10,
+      "bm25_mrr": 0.925,
+      "dense_mrr": 0.7917,
+      "hybrid_mrr": 0.8833
+    },
+    "definition": {
+      "count": 6,
+      "bm25_mrr": 0.75,
+      "dense_mrr": 0.6389,
+      "hybrid_mrr": 0.75
+    },
+    "exact_metric": {
+      "count": 16,
+      "bm25_mrr": 0.7708,
+      "dense_mrr": 0.7156,
+      "hybrid_mrr": 0.7625
+    },
+    "followup": {
+      "count": 4,
+      "bm25_mrr": 0.875,
+      "dense_mrr": 0.875,
+      "hybrid_mrr": 0.875
+    },
+    "governance": {
+      "count": 9,
+      "bm25_mrr": 0.6204,
+      "dense_mrr": 0.5407,
+      "hybrid_mrr": 0.6389
+    },
+    "overview": {
+      "count": 3,
+      "bm25_mrr": 1.0,
+      "dense_mrr": 0.8333,
+      "hybrid_mrr": 1.0
+    }
+  },
+  "hybrid_diagnosis": {
+    "mrr_delta_over_bm25": -0.0307,
+    "mrr_delta_over_dense": 0.0827,
+    "where_hybrid_helps": "Fuses BM25 exact technical identifiers (e.g. GOVERN 1.6, BLEU, O(n^2*d), WikiSQL) with dense semantic similarity on conceptual/paraphrased queries.",
+    "where_hybrid_does_not_help": "Offline deterministic hash embeddings approximate subwords rather than true cross-term semantics; on exact metric/code queries, BM25 alone sometimes matches or beats equal-weight RRF when hash noise pulls non-matching dense ranks."
   }
 }
