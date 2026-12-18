@@ -72,6 +72,7 @@ flowchart TD
 ├── neon/
 │   └── schema.sql                         # Postgres + pgvector tables & hybrid RRF SQL function
 ├── .github/workflows/ci.yml               # Ruff + Mypy + Pytest (>=80% cov) + RAG regression CI
+├── .ruff.toml / mypy.ini / pytest.ini     # Lint, type-check & test configuration
 ├── docker-compose.yml                     # Local zero-account Docker stack (+ optional postgres/ollama profiles)
 ├── requirements.txt                       # Lean Vercel production dependencies (<50 MB lambda)
 ├── .pre-commit-config.yaml                # Gitleaks secret detection hook
@@ -141,7 +142,7 @@ docker compose up --build
 ### Phase 3 — Real Benchmark Evaluation & CI
 - **56-Question Public PDF Suite:** Built `backend/eval/data/benchmark_qa.json` across 4 real PDFs (`Attention Is All You Need`, `RAG`, `LoRA`, `NIST AI RMF 1.0`).
 - **Deconfounded Classifier & Model Card:** Rebuilt `rhetorical_sentences.jsonl` (1,250 real sentences across PubMed 20k RCT + real PDF structural noise) with group-stratified splits, 5-fold CV, confusion matrix, and honest Majority / TF-IDF+LogReg comparisons (`docs/MODEL_CARD.md`).
-- **GitHub Actions CI:** `.github/workflows/ci.yml` + `pyproject.toml` enforce `ruff check`, `mypy backend/app`, `pytest --cov-fail-under=80`, and RAG offline eval gates (`--fail-under-mrr 0.65 --fail-under-hit3 0.85`).
+- **GitHub Actions CI:** `.github/workflows/ci.yml` with `.ruff.toml`, `mypy.ini`, `pytest.ini`, and `.coveragerc` enforce `ruff check`, `mypy backend/app`, `pytest --cov-fail-under=80`, and RAG offline eval gates (`--fail-under-mrr 0.65 --fail-under-hit3 0.85`).
 
 ### Phase 4 — Product Features
 1. **Selectable Multi-Provider LLM:** Choose `gemini`, `claude`, or `ollama` via `LLM_PROVIDER` (`backend/app/services/llm_provider.py`).

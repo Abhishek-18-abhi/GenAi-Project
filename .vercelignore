@@ -12,6 +12,13 @@ node_modules
 ml_finetuning
 docs
 .pre-commit-config.yaml
+.github
+.ruff.toml
+mypy.ini
+pytest.ini
+.coveragerc
+docker-compose.yml
+backend/Dockerfile
 .env
 .env.local
 backend/.env
