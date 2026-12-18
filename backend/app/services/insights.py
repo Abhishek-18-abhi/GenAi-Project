@@ -10,9 +10,20 @@ from typing import Any
 
 from app.models import DocumentInsightsResponse, GlossaryItem, OutlineNode
 from app.services.llm_provider import BaseLLMProvider, CircuitOpenError
-from app.services.retrieval import tokenize
 
 logger = logging.getLogger(__name__)
+
+_SURFACE_WORD_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9\-]{3,}\b")
+_GLOSSARY_STOPWORDS = {
+    "about", "above", "across", "after", "against", "among", "another", "around", "based", "because",
+    "before", "being", "below", "between", "could", "different", "document", "does", "during", "each",
+    "either", "every", "first", "found", "from", "further", "given", "having", "however", "important",
+    "include", "includes", "including", "into", "large", "later", "many", "more", "most", "other",
+    "others", "overall", "page", "pages", "paper", "part", "section", "several", "should", "shown",
+    "shows", "since", "some", "specific", "study", "such", "than", "that", "their", "them", "then",
+    "there", "these", "they", "this", "those", "through", "under", "used", "using", "very", "what",
+    "when", "where", "which", "while", "with", "within", "without", "would",
+}
 
 _ACRONYM_DEF_RE = re.compile(
     r"\b([A-Z][A-Za-z0-9\-/]{2,}(?:\s+[A-Z][A-Za-z0-9\-/]{2,}){0,3})\s+\(([A-Z]{2,8})\)"
@@ -79,6 +90,7 @@ def extract_offline_glossary(chunks: list[dict[str, Any]], max_terms: int = 12) 
     items: list[GlossaryItem] = []
     seen: set[str] = set()
     term_counts: Counter[str] = Counter()
+    display_case: dict[str, str] = {}
 
     for ch in chunks:
         text = str(ch.get("content") or "")
@@ -122,9 +134,12 @@ def extract_offline_glossary(chunks: list[dict[str, Any]], max_terms: int = 12) 
                     category="Definition",
                 )
             )
-        for tok in tokenize(text):
-            if len(tok) >= 5 and not tok.isdigit():
-                term_counts[tok] += 1
+        for raw_tok in _SURFACE_WORD_RE.findall(text):
+            low = raw_tok.lower()
+            if len(low) >= 5 and low not in _GLOSSARY_STOPWORDS and not low.isdigit():
+                term_counts[low] += 1
+                if low not in display_case or raw_tok[0].isupper():
+                    display_case[low] = raw_tok
 
     if len(items) < max_terms:
         for tok, _freq in term_counts.most_common(30):
@@ -135,9 +150,12 @@ def extract_offline_glossary(chunks: list[dict[str, Any]], max_terms: int = 12) 
                 continue
             seen.add(tok)
             snippet = str(ctx_chunk.get("content") or "").replace("\n", " ")[:150]
+            label = display_case.get(tok, tok.capitalize())
+            if label.islower():
+                label = label.capitalize()
             items.append(
                 GlossaryItem(
-                    term=tok.capitalize(),
+                    term=label,
                     definition=f"Key recurring concept discussed in context: \"{snippet}...\"",
                     page_number=int(ctx_chunk.get("page_number", 1)),
                     category="Key Term",

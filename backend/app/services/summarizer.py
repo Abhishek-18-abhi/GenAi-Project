@@ -54,13 +54,6 @@ def _format_chunks_with_pages(chunks: list[dict]) -> str:
     return "\n\n".join(sections)
 
 
-def _build_extractive_fallback(
-    chunks: list[dict], mode: SummaryMode, filename: str = "document.pdf"
-) -> str:
-    """Build a structured summary using the trained PaperLens ML classifier and TextRank/MMR."""
-    return synthesize_summary(chunks=chunks, mode=mode, filename=filename)
-
-
 async def generate_document_summary(
     document_id: str,
     filename: str,

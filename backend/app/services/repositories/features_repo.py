@@ -158,6 +158,7 @@ class FeaturesRepoMixin(_DialectMixin):
     async def list_collections(self, user_id: str) -> tuple[list[CollectionOut], dict[str, str]]:
         col_tbl = self._t("collections")
         map_tbl = self._t("document_collections")
+        docs_tbl = self._t("documents")
         p = self._ph
 
         def _query() -> tuple[list[CollectionOut], dict[str, str]]:
@@ -168,7 +169,9 @@ class FeaturesRepoMixin(_DialectMixin):
                     (user_id,),
                 ).fetchall()
                 links = conn.execute(
-                    f"SELECT document_id, collection_id FROM {map_tbl} WHERE user_id = {p}",
+                    f"SELECT dc.document_id, dc.collection_id FROM {map_tbl} dc "
+                    f"INNER JOIN {docs_tbl} d ON d.id = dc.document_id AND d.user_id = dc.user_id "
+                    f"WHERE dc.user_id = {p}",
                     (user_id,),
                 ).fetchall()
             doc_map = {str(r[0]): str(r[1]) for r in links}

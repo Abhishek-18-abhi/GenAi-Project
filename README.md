@@ -1,6 +1,6 @@
 # PaperLens — AI PDF Summarization, Grounded Q&A & Study Studio
 
-> **Architecture & Interview Deep-Dive:** Read [`docs/INTERVIEW_NOTES.md`](./docs/INTERVIEW_NOTES.md) (chunking, RRF math, hybrid vs. BM25 trade-offs, hallucination guardrails, security model), [`docs/MODEL_CARD.md`](./docs/MODEL_CARD.md) (rhetorical classifier benchmarks & limitations), and [`PROJECT_WORKFLOW_AND_GUIDE.md`](./PROJECT_WORKFLOW_AND_GUIDE.md) (detailed module walkthrough).
+> **Architecture & Interview Deep-Dive:** Read [`docs/INTERVIEW_NOTES.md`](./docs/INTERVIEW_NOTES.md) (chunking, RRF math, hybrid vs. BM25 trade-offs, hallucination guardrails, security model), [`docs/MODEL_CARD.md`](./docs/MODEL_CARD.md) (rhetorical classifier benchmarks & limitations), and [`docs/PROJECT_WORKFLOW_AND_GUIDE.md`](./docs/PROJECT_WORKFLOW_AND_GUIDE.md) (detailed module walkthrough).
 
 **PaperLens** is a Generative AI Document Intelligence web application built on a **Python FastAPI backend** serving a zero-bundler **vanilla JavaScript, HTML, and CSS frontend**. It supports **PDF summarization** (Direct and Map-Reduce synthesis + local fallback NLP), **grounded conversational Question Answering** using **Hybrid Retrieval (Dense Vectors + Okapi BM25 / Postgres GIN FTS fused via Reciprocal Rank Fusion, `k=60`)**, **cross-document comparison**, **PyMuPDF citation highlighting**, **multilingual support** (English, Hindi, Marathi), **document collections & read-only share links**, and **Markdown / PDF export**.
 
@@ -65,6 +65,7 @@ flowchart TD
 ├── docs/
 │   ├── INTERVIEW_NOTES.md                 # Architecture Q&A & retrieval/security explanations
 │   ├── MODEL_CARD.md                      # Rhetorical classifier card, confusion matrix & limits
+│   ├── PROJECT_WORKFLOW_AND_GUIDE.md      # Complete file-by-file team guide
 │   └── screenshots/                       # Exported chart and showcase visuals
 ├── ml_finetuning/
 │   ├── train_paperlens_model.py           # Group-stratified 5-class classifier training + baselines

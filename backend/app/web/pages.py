@@ -106,13 +106,13 @@ def _layout(title: str, body_html: str, boot_config: dict) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)}</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e1b4b'/%3E%3Cstop offset='0.55' stop-color='%234338ca'/%3E%3Cstop offset='1' stop-color='%230284c7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M18 6H11a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11l-5-5Z' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='15.5' cy='17.5' r='3.5' fill='none' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='m18.2 20.2 2.2 2.2' stroke='%2338bdf8' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/styles.css?v=13" />
 </head>
 <body>
   {body_html}
   <div id="toast" class="toast hidden" role="status"></div>
   <script id="documind-boot" type="application/json">{cfg_json}</script>
-  <script src="/static/app.js?v=12" defer></script>
+  <script src="/static/app.js?v=14" defer></script>
 </body>
 </html>"""
 
@@ -173,7 +173,7 @@ def render_login_page(
             <div class="field-head"><label for="login-email">Registered Email Address</label></div>
             <div class="input-wrap">
               <span class="input-icon">{ICON_MAIL}</span>
-              <input id="login-email" name="email" type="email" autocomplete="email" required placeholder="you@gmail.com" class="input input-with-icon" />
+              <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="you@gmail.com" class="input input-with-icon" />
             </div>
           </div>
           {_password_field(
@@ -198,7 +198,7 @@ def render_login_page(
             <div class="field-head"><label for="reg-email">Valid Email Address</label></div>
             <div class="input-wrap">
               <span class="input-icon">{ICON_MAIL}</span>
-              <input id="reg-email" name="email" type="email" autocomplete="email" required placeholder="your.name@gmail.com" class="input input-with-icon" />
+              <input id="reg-email" name="email" type="email" autocomplete="username" required placeholder="your.name@gmail.com" class="input input-with-icon" />
             </div>
           </div>
           <div class="field">
@@ -381,7 +381,7 @@ def render_app_shell(
 
         <div class="global-search-bar">
           <span style="color:#94a3b8; display:flex;">{ICON_SEARCH}</span>
-          <input id="landing-search-input" name="landing_search" type="search"
+          <input id="landing-search-input" name="landing_search" type="search" aria-label="Search AI PDF workflows"
                  placeholder="Search AI PDF workflows, summaries, Q&amp;A, study tools..." />
           <kbd class="kbd-badge">Filter</kbd>
         </div>
@@ -535,7 +535,7 @@ def render_app_shell(
         </div>
       </div>
 
-      <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
+      <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" aria-label="Upload PDF files" />
       <div id="pdf-dropzone" class="dropzone">
         <div style="color:#818cf8; margin-bottom:4px;">{ICON_UPLOAD}</div>
         <p id="dropzone-label" style="font-size:12px; font-weight:600; color:#e2e8f0;">+ Upload PDF Document</p>
@@ -548,7 +548,7 @@ def render_app_shell(
         <button type="button" id="btn-new-folder" class="btn btn-ghost btn-sm" style="padding:2px 8px; font-size:10.5px;">+ Folder</button>
       </div>
       <div id="new-folder-row" class="hidden" style="display:flex; gap:4px; margin:0 12px 6px;">
-        <input id="new-folder-input" type="text" placeholder="Folder name..." class="input" style="padding:5px 8px; font-size:11.5px; flex:1;" />
+        <input id="new-folder-input" type="text" aria-label="New folder name" placeholder="Folder name..." class="input" style="padding:5px 8px; font-size:11.5px; flex:1;" />
         <button type="button" id="btn-save-folder" class="btn btn-primary btn-sm">Add</button>
       </div>
       <div id="folder-strip" class="folder-strip"></div>
@@ -650,7 +650,7 @@ def render_app_shell(
             <button type="button" class="filter-pill" data-lib-filter="unsummarized">Needs Summary</button>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
-            <select id="lib-sort-select" name="lib_sort" class="input" style="padding:6px 10px; font-size:12px; width:auto;">
+            <select id="lib-sort-select" name="lib_sort" aria-label="Sort documents" class="input" style="padding:6px 10px; font-size:12px; width:auto;">
               <option value="newest">Newest First</option>
               <option value="pages">Most Pages</option>
               <option value="name">Name (A-Z)</option>
@@ -671,10 +671,10 @@ def render_app_shell(
               <button type="button" class="tab-btn" data-tab="insights">{ICON_SPARKLES} Insights &amp; Map</button>
             </div>
             <div style="display:flex; align-items:center; gap:6px;">
-              <select id="doc-folder-select" class="lang-select" title="Assign document to folder">
+              <select id="doc-folder-select" class="lang-select" title="Assign document to folder" aria-label="Assign document to folder">
                 <option value="">No Folder</option>
               </select>
-              <select id="ai-lang-select" class="lang-select" title="AI response language">
+              <select id="ai-lang-select" class="lang-select" title="AI response language" aria-label="AI response language">
                 <option value="auto">Lang: Auto</option>
                 <option value="en">English</option>
                 <option value="hi">हिन्दी (Hindi)</option>
@@ -718,7 +718,7 @@ def render_app_shell(
               </div>
               <form id="chat-form" class="chat-form">
                 <button type="button" id="btn-voice-input" class="btn btn-ghost btn-sm" title="Voice input (Speech-to-Text)">Mic</button>
-                <input id="chat-input" name="chat_question" type="text" placeholder="Ask a question in English, हिन्दी, or मराठी..." class="input" style="flex:1;" />
+                <input id="chat-input" name="chat_question" type="text" aria-label="Ask a question about your PDF" placeholder="Ask a question in English, हिन्दी, or मराठी..." class="input" style="flex:1;" />
                 <button type="submit" id="btn-send-chat" class="btn btn-primary">Ask AI</button>
               </form>
             </div>
@@ -767,7 +767,7 @@ def render_app_shell(
           </div>
           <div id="pdf-search-bar" class="pdf-search-bar">
             <span style="color:#64748b; display:flex;">{ICON_SEARCH}</span>
-            <input id="pdf-find-input" name="pdf_find" type="text" placeholder="Find words inside extracted pages..."
+            <input id="pdf-find-input" name="pdf_find" type="text" aria-label="Find words inside extracted pages" placeholder="Find words inside extracted pages..."
                    style="flex:1; background:transparent; border:none; outline:none; font-size:12px;" />
             <span id="pdf-find-count" style="font-size:11px; color:#94a3b8;"></span>
           </div>
@@ -792,7 +792,7 @@ def render_app_shell(
     <div class="modal-card">
       <form id="palette-form" style="display:flex; gap:8px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--border-subtle);">
         <span style="color:#818cf8; display:flex;">{ICON_SEARCH}</span>
-        <input id="palette-input" name="palette_query" type="text" placeholder="Filter PDFs or press Enter to search content across all PDFs..."
+        <input id="palette-input" name="palette_query" type="text" aria-label="Search PDFs and content" placeholder="Filter PDFs or press Enter to search content across all PDFs..."
                style="flex:1; background:transparent; border:none; outline:none; font-size:13px;" />
         <button type="submit" id="btn-palette-search" class="btn btn-primary btn-sm">Search Content</button>
         <button type="button" id="btn-close-palette" class="btn btn-ghost btn-sm">Esc</button>
@@ -814,16 +814,16 @@ def render_app_shell(
       <div style="padding:16px 18px; overflow-y:auto; flex:1;">
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
           <div>
-            <label style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document A</label>
+            <label for="compare-doc-a" style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document A</label>
             <select id="compare-doc-a" class="input" style="padding:8px 10px;"></select>
           </div>
           <div>
-            <label style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document B</label>
+            <label for="compare-doc-b" style="font-size:11px; color:#94a3b8; display:block; margin-bottom:4px;">Document B</label>
             <select id="compare-doc-b" class="input" style="padding:8px 10px;"></select>
           </div>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:14px;">
-          <input id="compare-focus-input" type="text" placeholder="Optional comparison topic (e.g. methodology, metrics, limitations)..." class="input" style="flex:1;" />
+          <input id="compare-focus-input" type="text" aria-label="Comparison focus topic" placeholder="Optional comparison topic (e.g. methodology, metrics, limitations)..." class="input" style="flex:1;" />
           <button type="button" id="btn-run-compare" class="btn btn-primary">Run Comparison</button>
         </div>
         <div id="compare-result" style="font-size:13px; color:#cbd5e1; line-height:1.6;"></div>
@@ -893,7 +893,7 @@ def render_shared_page(*, app_name: str, shared: object) -> str:
     summary_block = (
         f'<section style="margin-bottom:24px; padding:18px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle);">'
         f'<h2 style="font-size:14px; font-weight:700; color:#a5b4fc; margin-bottom:10px;">Summary ({summary_mode.title()})</h2>'
-        f'<div style="font-size:13.5px; color:#e2e8f0; line-height:1.65; white-space:pre-wrap;">{html.escape(summary)}</div>'
+        f'<div class="shared-md-body" style="font-size:13.5px; color:#e2e8f0; line-height:1.65; white-space:pre-wrap;">{html.escape(summary)}</div>'
         f"</section>"
         if summary
         else ""
@@ -908,7 +908,7 @@ def render_shared_page(*, app_name: str, shared: object) -> str:
         msg_cards.append(
             f'<div style="padding:12px 14px; border-radius:10px; border:1px solid {border}; background:rgba(15,23,42,0.7); margin-bottom:10px;">'
             f'<p style="font-size:11px; font-weight:700; color:#94a3b8; margin-bottom:4px;">{badge}</p>'
-            f'<div style="font-size:13px; color:#e2e8f0; line-height:1.6; white-space:pre-wrap;">{content}</div>'
+            f'<div class="shared-md-body" style="font-size:13px; color:#e2e8f0; line-height:1.6; white-space:pre-wrap;">{content}</div>'
             f"</div>"
         )
     chat_block = (

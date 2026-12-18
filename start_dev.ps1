@@ -1,4 +1,4 @@
-# Launch PaperLens (100% Python Frontend + Backend on http://localhost:8000)
+# Launch PaperLens (Python FastAPI backend + Vanilla JS Web UI on http://localhost:8000)
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "Starting PaperLens (Python FastAPI Web UI + API) on http://localhost:8000 ..." -ForegroundColor Cyan

@@ -199,11 +199,6 @@ def _format_qa_prompt(
     )
 
 
-def _extractive_qa_fallback(sources: list[SourceCitation], question: str = "") -> str:
-    """Return a clean question-aware grounded response using PaperLens trained NLP."""
-    return synthesize_qa_answer(question or "Summarize key relevant facts", sources)
-
-
 def _sse_event(event: str, data: dict) -> str:
     """Format a Server-Sent Event frame."""
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"

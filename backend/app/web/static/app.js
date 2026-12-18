@@ -90,6 +90,10 @@
       }
       keys.forEach((k) => window.localStorage.removeItem(k));
     } catch (_) {}
+    try {
+      document.cookie = "paperlens_has_session=; Path=/; Max-Age=0; SameSite=Lax";
+      document.cookie = "paperlens_csrf=; Path=/; Max-Age=0; SameSite=Lax";
+    } catch (_) {}
   }
 
   // Purge any pre-existing token stored in localStorage from older client versions
@@ -259,8 +263,17 @@
   // ==========================================================
   if (BOOT.page === "login") {
     if (hasSessionCookie()) {
-      window.location.replace("/");
-      return;
+      fetch("/api/auth/me", { credentials: "same-origin" })
+        .then((res) => {
+          if (res.ok) {
+            window.location.replace("/");
+          } else {
+            clearAllLocalData();
+          }
+        })
+        .catch(() => {
+          clearAllLocalData();
+        });
     }
 
     const state = {
@@ -720,6 +733,15 @@
         btn.disabled = false;
         btn.textContent = "Confirm Verification & Sign In";
       }
+    });
+    return;
+  }
+
+  if (BOOT.page === "shared") {
+    document.querySelectorAll(".shared-md-body").forEach((el) => {
+      const raw = el.textContent || "";
+      el.style.whiteSpace = "normal";
+      el.innerHTML = renderMarkdown(raw);
     });
     return;
   }
@@ -1514,6 +1536,8 @@
     ws.quizIdx = 0;
     ws.insights = null;
     ws.insightsLoading = false;
+    ws.pdfSearchQuery = "";
+    if ($("pdf-find-input")) $("pdf-find-input").value = "";
     if ($("pdf-highlight-box")) $("pdf-highlight-box").classList.add("hidden");
     renderSidebar();
     renderTopAndVisibility();
@@ -1760,6 +1784,7 @@
         if (ws.selectedDocId === docId) {
           ws.selectedDocId = ws.documents[0] ? ws.documents[0].id : null;
         }
+        await loadCollections();
         renderSidebar();
         renderTopAndVisibility();
         if (ws.selectedDocId) selectDocument(ws.selectedDocId, 1);

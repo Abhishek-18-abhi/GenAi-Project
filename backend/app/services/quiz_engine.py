@@ -36,11 +36,6 @@ def _extract_json_array(raw_text: str) -> list[dict]:
     return [item for item in parsed if isinstance(item, dict)]
 
 
-def _fallback_cards(chunks: list[dict], num_cards: int, filename: str = "document.pdf") -> list[QuizCard]:
-    """Generate clean active-recall flashcards using PaperLens trained ML + concept extraction."""
-    return synthesize_flashcards(chunks=chunks, filename=filename, num_cards=num_cards)
-
-
 async def generate_study_quiz(
     document_id: str,
     filename: str,

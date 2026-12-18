@@ -21,7 +21,7 @@
 
 ## 1. Project Overview & Core Capabilities
 
-**PaperLens** is an AI-based **PDF Summarization, Grounded Question Answering, and Active-Recall Study SaaS** built **100% in Python** (`FastAPI` serving both the backend API and web UI) with zero required Node.js build step for end users.
+**PaperLens** is an AI-based **PDF Summarization, Grounded Question Answering, and Active-Recall Study SaaS** built on a **Python FastAPI backend serving a zero-bundler vanilla JS/HTML/CSS UI** with zero required Node.js build step for end users.
 
 ### Key Features
 - **Strict Authenticated Workspace:** Public landing overview at `/`, mandatory login/registration at `/login` before accessing any document upload or AI endpoint, real email domain validation (blocking disposable domains), SMS OTP verification (Twilio Verify / Fast2SMS / Webhook), 3-step Forgot-Password email reset, and permanent self-service Delete Account.
@@ -99,10 +99,12 @@ Gen Ai Project/
 ├── neon.ts                                # Neon CLI infrastructure config (Auth, S3 `pdfs` bucket, Realtime origins)
 ├── package.json                           # Neon CLI config/env tooling metadata (`@neon/config`, `@neon/env`)
 ├── requirements.txt                       # Lean production dependencies for Vercel serverless (`<50 MB`)
-├── render.yaml                            # Render Docker web service blueprint
 ├── start_dev.ps1                          # One-click PowerShell dev server launcher (`http://localhost:8000`)
 ├── vercel.json                            # Vercel build & routing rules (`api/index.py` + `backend/app/**`)
-├── PROJECT_WORKFLOW_AND_GUIDE.md          # This complete architecture, file & workflow guide
+├── docs/
+│   ├── INTERVIEW_NOTES.md                 # Plain-language architecture & RAG interview notes
+│   ├── MODEL_CARD.md                      # Rhetorical classifier benchmark & limitations
+│   └── PROJECT_WORKFLOW_AND_GUIDE.md      # This complete architecture, file & workflow guide
 └── README.md                              # Project summary & quick start
 ```
 
@@ -120,8 +122,8 @@ Gen Ai Project/
 | [backend/requirements.txt](file:///a:/Gen%20Ai%20Project/backend/requirements.txt) | Same runtime dependencies plus `pytest>=8.3.0` for local dev and CI tests. | Backend / QA |
 | [.vercelignore](file:///a:/Gen%20Ai%20Project/.vercelignore) | Prevents `.venv`, `ml_finetuning`, `tests`, `eval`, `.env*`, and `node_modules` from bloating Vercel uploads. Keeps `backend/app/services/trained_weights.json`. | DevOps |
 | [neon.ts](file:///a:/Gen%20Ai%20Project/neon.ts) | Declarative Neon IaC enabling Neon Auth, private S3 bucket `pdfs`, and Realtime origins. | Database / Cloud |
-| [neon/schema.sql](file:///a:/Gen%20Ai%20Project/neon/schema.sql) | Postgres DDL enabling `vector` extension, creating 6 tables, HNSW/GIN indexes, and `match_chunks_hybrid(...)` RRF SQL function. | Database |
-| [render.yaml](file:///a:/Gen%20Ai%20Project/render.yaml) | Blueprint for deploying via Docker on Render using `backend/Dockerfile`. | DevOps |
+| [neon/schema.sql](file:///a:/Gen%20Ai%20Project/neon/schema.sql) | Postgres DDL enabling `vector` extension, creating tables, HNSW/GIN indexes, and `match_chunks_hybrid(...)` RRF SQL function. | Database |
+| [docker-compose.yml](file:///a:/Gen%20Ai%20Project/docker-compose.yml) | Zero-account local Docker Compose stack (+ optional `postgres` and `ollama` profiles). | DevOps |
 | [start_dev.ps1](file:///a:/Gen%20Ai%20Project/start_dev.ps1) | Launches `backend\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000`. | Everyone |
 | [.env.example](file:///a:/Gen%20Ai%20Project/.env.example) | Template for `backend/.env` documenting Gemini, Neon, S3, Twilio SMS, SMTP, and limit variables. | Everyone |
 

@@ -223,6 +223,18 @@ class SQLiteDocumentsRepoMixin(_SharedDocumentsReadMixin):
                     return False
                 storage_path = Path(row["storage_path"])
                 conn.execute(
+                    "DELETE FROM document_collections WHERE document_id = ? AND user_id = ?",
+                    (document_id, user_id),
+                )
+                conn.execute(
+                    "DELETE FROM answer_feedback WHERE document_id = ? AND user_id = ?",
+                    (document_id, user_id),
+                )
+                conn.execute(
+                    "DELETE FROM share_links WHERE document_id = ? AND user_id = ?",
+                    (document_id, user_id),
+                )
+                conn.execute(
                     "DELETE FROM documents WHERE id = ? AND user_id = ?",
                     (document_id, user_id),
                 )

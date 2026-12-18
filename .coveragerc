@@ -3,3 +3,4 @@ source = backend/app
 omit =
     backend/tests/*
     backend/eval/*
+

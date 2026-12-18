@@ -8,7 +8,7 @@
     "hit_at_3": 0.9107,
     "hit_at_5": 0.9464,
     "mrr": 0.7729,
-    "avg_latency_ms": 99.313,
+    "avg_latency_ms": 32.527,
     "citation_precision_gt": 0.4828
   },
   "estimated_cost_per_query_usd": 0.0,
@@ -36,7 +36,7 @@
       "hit_at_3": 0.9107,
       "hit_at_5": 0.9464,
       "mrr": 0.8036,
-      "avg_latency_ms": 32.878
+      "avg_latency_ms": 10.439
     },
     {
       "config": "Dense Only (900/160, k=5)",
@@ -44,7 +44,7 @@
       "hit_at_3": 0.8214,
       "hit_at_5": 0.9464,
       "mrr": 0.6902,
-      "avg_latency_ms": 47.141
+      "avg_latency_ms": 13.225
     },
     {
       "config": "Hybrid RRF (900/160, k=5)",
@@ -52,7 +52,7 @@
       "hit_at_3": 0.9107,
       "hit_at_5": 0.9464,
       "mrr": 0.7729,
-      "avg_latency_ms": 99.313,
+      "avg_latency_ms": 32.527,
       "citation_precision_gt": 0.4828
     },
     {
@@ -61,7 +61,7 @@
       "hit_at_3": 0.875,
       "hit_at_5": 0.9464,
       "mrr": 0.7976,
-      "avg_latency_ms": 101.669,
+      "avg_latency_ms": 88.494,
       "citation_precision_gt": 0.4598
     },
     {
@@ -70,7 +70,7 @@
       "hit_at_3": 0.8929,
       "hit_at_5": 0.9464,
       "mrr": 0.7714,
-      "avg_latency_ms": 74.387,
+      "avg_latency_ms": 39.971,
       "citation_precision_gt": 0.4483,
       "total_chunks": 914
     },
@@ -80,7 +80,7 @@
       "hit_at_3": 0.9286,
       "hit_at_5": 0.9464,
       "mrr": 0.7634,
-      "avg_latency_ms": 59.121,
+      "avg_latency_ms": 31.191,
       "citation_precision_gt": 0.4655,
       "total_chunks": 407
     },
@@ -90,7 +90,7 @@
       "hit_at_3": 0.9286,
       "hit_at_5": 0.9643,
       "mrr": 0.7946,
-      "avg_latency_ms": 56.535,
+      "avg_latency_ms": 30.552,
       "citation_precision_gt": 0.4368,
       "total_chunks": 516
     }
@@ -99,17 +99,17 @@
     "top_k=3": {
       "hit_at_3": 0.8929,
       "mrr": 0.7589,
-      "avg_latency_ms": 29.74
+      "avg_latency_ms": 23.961
     },
     "top_k=5": {
       "hit_at_5": 0.9286,
       "mrr": 0.7693,
-      "avg_latency_ms": 27.669
+      "avg_latency_ms": 23.169
     },
     "top_k=8": {
       "hit_at_8": 0.9464,
       "mrr": 0.7729,
-      "avg_latency_ms": 30.941
+      "avg_latency_ms": 23.864
     }
   },
   "query_rewriting_followup_ablation": {
@@ -119,14 +119,14 @@
       "hit_at_3": 1.0,
       "hit_at_5": 1.0,
       "mrr": 0.875,
-      "avg_latency_ms": 46.218
+      "avg_latency_ms": 25.692
     },
     "with_rewrite": {
       "hit_at_1": 0.75,
       "hit_at_3": 1.0,
       "hit_at_5": 1.0,
       "mrr": 0.8333,
-      "avg_latency_ms": 46.524
+      "avg_latency_ms": 23.47
     }
   },
   "category_breakdown_bm25_vs_dense_vs_hybrid": {

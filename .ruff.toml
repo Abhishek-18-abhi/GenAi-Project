@@ -5,3 +5,4 @@ src = ["backend"]
 [lint]
 select = ["E", "F", "W", "B", "UP"]
 ignore = ["E501", "B008", "B905"]
+

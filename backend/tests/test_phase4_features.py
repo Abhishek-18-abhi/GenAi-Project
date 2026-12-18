@@ -282,6 +282,26 @@ def test_phase4_feedback_highlight_compare_collections_share_insights_export_and
     matched_b = next(d for d in docs_list if d["id"] == doc_b["id"])
     assert matched_b["collection_id"] == col_id and matched_b["collection_name"] == "Research Papers"
 
+    cols_before = client.get("/api/collections", headers=hdrs).json()
+    assert cols_before["collections"][0]["document_count"] == 1
+
+    # Create a second disposable doc in the folder and delete it; folder count must still stay accurate.
+    disposable = client.post(
+        "/api/documents/upload",
+        headers=hdrs,
+        files={"file": ("temp_doc.pdf", pdf_a, "application/pdf")},
+    ).json()
+    client.patch(
+        f"/api/documents/{disposable['id']}/collection",
+        headers=hdrs,
+        json={"collection_id": col_id},
+    )
+    assert client.get("/api/collections", headers=hdrs).json()["collections"][0]["document_count"] == 2
+    assert client.delete(f"/api/documents/{disposable['id']}", headers=hdrs).status_code == 204
+    cols_after = client.get("/api/collections", headers=hdrs).json()
+    assert cols_after["collections"][0]["document_count"] == 1
+    assert disposable["id"] not in cols_after["document_map"]
+
     del_col = client.delete(f"/api/collections/{col_id}", headers=hdrs)
     assert del_col.status_code == 200 and del_col.json()["deleted"] is True
 
@@ -301,7 +321,7 @@ def test_phase4_feedback_highlight_compare_collections_share_insights_export_and
     assert len(pub_json.json()["messages"]) >= 2
 
     pub_html = client.get(f"/share/{token}")
-    assert pub_html.status_code == 200 and "Read-Only View" in pub_html.text
+    assert pub_html.status_code == 200 and "Read-Only View" in pub_html.text and "shared-md-body" in pub_html.text
 
     rev = client.delete(f"/api/documents/{doc_a['id']}/share/{token}", headers=hdrs)
     assert rev.status_code == 200
@@ -325,7 +345,7 @@ def test_phase4_feedback_highlight_compare_collections_share_insights_export_and
     assert "Insights &amp; Map" in html_home
     assert "Compare PDFs" in html_home
     assert "Eval Review" in html_home
-    assert "/static/app.js?v=12" in html_home
+    assert "/static/app.js?v=14" in html_home
 
     # 9. Exercise mocked LLM path on compare + insights + pure-Python PDF export helper
     from app.services.comparator import compare_documents
