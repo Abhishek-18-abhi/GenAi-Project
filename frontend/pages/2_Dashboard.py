@@ -45,5 +45,12 @@ for d in docs:
             if st.button("Delete permanently", disabled=not confirm, key="del" + key):
                 api("DELETE", "documents/" + key)
                 st.rerun()
+        if d.get("managed") and d["status"] != "ready":
+            done = d["processed"]
+            st.progress(done / d["page_count"], text=f"{done} pages indexed")
+            action = "retry" if d["status"] == "failed" else "cancel"
+            if st.button(action.title(), key=action + key):
+                api("POST", f"documents/{key}/{action}")
+                st.rerun()
         if d["error"]:
             st.error(d["error"])

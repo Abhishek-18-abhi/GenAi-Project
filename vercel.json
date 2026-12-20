@@ -10,10 +10,25 @@
     "api/identity.mjs": {
       "maxDuration": 60,
       "includeFiles": "{backend/app/neon-session.mjs,node_modules/**}"
+    },
+    "api/ingest.mjs": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "documind-ingest",
+          "maxDeliveries": 8,
+          "retryAfterSeconds": 15,
+          "maxConcurrency": 2
+        }
+      ]
     }
   },
   "rewrites": [
-    { "source": "/favicon.ico", "destination": "/favicon.svg" },
+    {
+      "source": "/favicon.ico",
+      "destination": "/favicon.svg"
+    },
     {
       "source": "/api/v1/:path*",
       "destination": "/api/index"
@@ -21,6 +36,25 @@
     {
       "source": "/health",
       "destination": "/api/index"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob:"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
     }
   ]
 }

@@ -2,7 +2,7 @@
 
 [Open the hosted workspace](https://genai-demo-documind.vercel.app)
 
-The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and a CPU-hosted SmolLM2 decoder. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The first request downloads pinned model assets into temporary storage. The web client accepts searchable PDFs up to 4 MB per request. If the decoder is unavailable it returns labeled extracts. Check quotations and model answers against the original. Neon email verification uses a one-time code on the hosted site.
+The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and a CPU-hosted SmolLM2 decoder. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The first request downloads pinned model assets into temporary storage. The web client splits searchable PDFs above 4 MiB into signed 3 MiB parts. If the decoder is unavailable it returns labeled extracts. Check quotations and model answers against the original. Neon email verification uses a one-time code on the hosted site.
 
 Upload a searchable PDF, choose one document or the entire library, and ask a question. The chat streams answers with page excerpts. Short, detailed, bullet and section summaries are cached per document. Chat and summary exports support Markdown and PDF.
 
@@ -42,7 +42,7 @@ flowchart LR
     API -->|private process pipe| SDK[Neon Auth SDK]
     SDK --> Auth[Managed Better Auth]
     API -->|async SQLAlchemy| DB[(Neon Postgres and pgvector)]
-    API --> Jobs[BackgroundTasks]
+    API --> Jobs[Postgres job records and Vercel Queues]
     Jobs --> Disk[PDF storage]
     Jobs --> BGE[BGE embeddings]
     BGE --> DB
@@ -51,13 +51,13 @@ flowchart LR
     API <--> Razorpay
 ```
 
-The SDK bridge runs one isolated Node process per authentication. It performs signUp.email or signIn.email, checks getSession against the returned identity, and signs out the temporary Neon session. FastAPI maps the stable Neon ID to a profile and issues a revocable 15-minute access token and rotating 14-day refresh token. Managed accounts have no local password hash. Removing an Auth user outside the app does not automatically revoke independent app sessions. Revoke those sessions when disabling an account. Without a Neon Auth URL the separate Argon2 path is available for local accounts only. Existing local accounts require explicit migration to managed identity.
+The SDK bridge runs one isolated Node process per authentication. It performs signUp.email or signIn.email, checks getSession against the returned identity, and signs out the temporary Neon session. FastAPI maps the stable Neon ID to a profile and issues a revocable 15-minute access token and rotating 14-day refresh token. Managed accounts have no local password hash. Each authenticated request checks that the managed account is still verified, present and enabled. Credential changes invalidate older sessions. The web client receives the refresh token in a secure HttpOnly cookie. Without a Neon Auth URL the separate Argon2 path is available for local accounts only. Existing local accounts require explicit migration to managed identity.
 
-The repository binds query values and scopes owner reads and writes. Child tables enforce composite owner keys. Organization fields are reserved for Team. Admin access requires a role granted by an operator. Grant it only after verifying the account identity. The service uses application-level tenant filtering. Keep database credentials off the client.
+The repository binds query values and scopes owner reads and writes. Child tables enforce composite owner keys. Organization fields are reserved for Team. Admin access requires a role granted by an operator. Grant it only after verifying the account identity. Private document tables also use transaction-scoped Postgres row-level security with the restricted runtime role. Keep database credentials off the client.
 
 ## API
 
-All routes below use the `/api/v1` prefix. Only signup, login, refresh and the signed webhook omit the bearer access token. `GET /health` checks database access and returns the migration number.
+All routes below use the `/api/v1` prefix. Signup, email verification, login, refresh and signed service callbacks omit the bearer access token. `GET /health` checks database access and returns the migration number.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -85,7 +85,7 @@ Run these commands inside backend with the virtual environment active.
 
 Plan limits live in the plans table. Default Free limits are three documents per UTC calendar month, 20 pages per document, 10 MB and 30 questions. Pro allows 100 documents, 300 pages per document, 50 MB and a configurable 1,000-question fair-use ceiling. Usage resets on the first of each UTC month, independently of a subscription anniversary. A failed ingestion refunds its reservation. Team is inactive.
 
-Configure a monthly Razorpay plan and add its ID, key ID, key secret and webhook secret to server settings. Set up [subscription checkout](https://razorpay.com/docs/api/payments/subscriptions/create-subscription/) and [signed webhooks](https://razorpay.com/docs/webhooks/validate-test/) at the public HTTPS endpoint /api/v1/billing/webhook. Subscribe to subscription.charged, subscription.cancelled, subscription.completed and subscription.expired. Test a captured payment, duplicate delivery and cancellation in test mode before going live. Pro activation requires the matching signed charge. USD_PER_MILLION_TOKENS is a blended estimate for the admin dashboard.
+Configure a monthly Razorpay plan and add its ID, key ID, key secret and webhook secret to server settings. Set up [subscription checkout](https://razorpay.com/docs/api/payments/subscriptions/create-subscription/) and [signed webhooks](https://razorpay.com/docs/webhooks/validate-test/) at the public HTTPS endpoint /api/v1/billing/webhook. Subscribe to subscription.charged, subscription.cancelled, subscription.completed and subscription.expired. Test a captured payment, duplicate delivery and cancellation in test mode before going live. Pro activation requires the matching signed charge. Set RAZORPAY_AMOUNT_MINOR and RAZORPAY_CURRENCY before setting BILLING_ENABLED. Cloud model requests require USD_PER_MILLION_TOKENS to cover the highest applicable per-token rate.
 
 ## Screenshots
 
@@ -93,4 +93,4 @@ To capture a clean walkthrough, use a non-sensitive sample PDF. Show the Create 
 
 ## Deployment and roadmap
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). Before scaling, move background jobs to a durable queue, add recovery for interrupted uploads, enable a shared rate limiter and isolate PDF parsing. Future features include OCR for scanned documents, shared workspaces, Google login and developer API keys.
+See [DEPLOYMENT.md](DEPLOYMENT.md). See [Phase A controls and recovery](PHASE_A.md) for worker, quota and access checks. Future features include OCR for scanned documents, shared workspaces, Google login and developer API keys.

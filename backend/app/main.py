@@ -1,13 +1,18 @@
 """DocuMind REST API."""
 
+import asyncio
+import hmac
 import logging
+import os
 import time
-from uuid import uuid4
+from contextlib import asynccontextmanager
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -16,10 +21,27 @@ from starlette.exceptions import HTTPException
 
 from .api.v1 import admin, auth, billing, chat, documents, summaries
 from .core.config import settings
-from .core.database import db
+from .core.database import actor, db
 from .llm.factory import gateway_token
+from .services.limits import by_ip
 
-app = FastAPI(title="DocuMind AI", version="1.0")
+
+@asynccontextmanager
+async def lifespan(app):
+    worker = None
+    if not os.getenv("VERCEL") and not os.getenv("TEST_NEON"):
+        from .workers.ingestion import poll
+
+        worker = asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+
+app = FastAPI(title="DocuMind AI", version="1.0", lifespan=lifespan)
 logger = logging.getLogger("uvicorn.error")
 app.state.limiter = Limiter(key_func=get_remote_address, default_limits=["90/minute"])
 app.add_middleware(SlowAPIMiddleware)
@@ -27,7 +49,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins.split(","),
     allow_methods=["GET", "POST", "DELETE", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Documind-Client",
+        "X-Session-ID",
+        "X-Upload-Ticket",
+    ],
 )
 
 
@@ -57,12 +85,17 @@ def limited(request: Request, error: RateLimitExceeded) -> JSONResponse:
 async def trace(request: Request, call_next):
     request.state.request_id = str(uuid4())
     gateway_token.set(request.headers.get("x-vercel-oidc-token", ""))
+    actor.set(None)
     start = time.monotonic()
     try:
+        await by_ip(request)
         response = await call_next(request)
+    except HTTPException as exc:
+        response = failure(request, exc.status_code, str(exc.detail))
     except Exception as exc:  # noqa: BLE001 - never send internal errors to clients
         logger.error("%s exception %s", request.state.request_id, type(exc).__name__)
         response = failure(request, 500, "Request failed. Please retry.")
+    response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Request-ID"] = request.state.request_id
     logger.info(
         "%s %s %s %d %.2fs",
@@ -73,6 +106,33 @@ async def trace(request: Request, call_next):
         time.monotonic() - start,
     )
     return response
+
+
+class Delivery(BaseModel):
+    uid: UUID
+    did: UUID
+    sig: str = Field(pattern="^[0-9a-f]{64}$")
+    timestamp: int
+    proof: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+@app.post("/api/v1/internal/index", include_in_schema=False)
+async def delivery(job: Delivery):
+    from .workers.ingestion import consume, signature
+
+    expected = hmac.digest(
+        settings.jwt_secret.get_secret_value().encode(),
+        f"delivery:{job.timestamp}:{job.sig}".encode(),
+        "sha256",
+    ).hex()
+    if (
+        abs(time.time() - job.timestamp) > 60
+        or not hmac.compare_digest(expected, job.proof)
+        or not hmac.compare_digest(signature(job.uid, job.did), job.sig)
+    ):
+        raise HTTPException(403, "Invalid job.")
+    await consume(job.model_dump(mode="json"))
+    return {"ok": True}
 
 
 @app.get("/health")

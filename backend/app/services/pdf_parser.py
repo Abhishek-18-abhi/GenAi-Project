@@ -1,44 +1,68 @@
-"""Bounded PDF inspection and extraction. PyMuPDF runs under a process lock."""
+"""Limit CPU, time, address space and text expansion outside the API process."""
 
-import io
-from threading import Lock
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
-import pdfplumber
-import pymupdf as fitz
 
-lock = Lock()
+def parse_range(data: bytes, start: int, count: int = 8):
+    if not data.startswith(b"%PDF-") or len(data) > 50 * 1024**2:
+        raise ValueError("Invalid PDF")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper()
+        in (
+            "SYSTEMROOT",
+            "PATH",
+            "TEMP",
+            "TMP",
+            "LD_LIBRARY_PATH",
+            "PYTHONPATH",
+            "PYTHONHOME",
+        )
+    }
+    # Carry over the runtime package paths when the platform bootstraps sys.path.
+    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p and os.path.isabs(p))
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("pdf_child.py")),
+                str(start),
+                str(count),
+            ],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=24,
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return json.loads(proc.stdout)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError("PDF unreadable or exceeds safe processing limits.") from exc
 
 
 def inspect_pdf(data: bytes) -> int:
-    if not data.startswith(b"%PDF-"):
-        raise ValueError("Invalid PDF header.")
-    with lock, fitz.open(stream=data, filetype="pdf") as doc:
-        if doc.needs_pass or not doc.is_pdf or not len(doc):
-            raise ValueError("Locked or empty PDF.")
-        return len(doc)
+    return parse_range(data, 0)
 
 
 def parse(data: bytes) -> list[str]:
-    """Retry missing text with pdfplumber and preserve empty page offsets."""
-    with lock, fitz.open(stream=data, filetype="pdf") as doc:
-        pages = []
-        for page in doc:
-            try:
-                value = page.get_text("text", sort=True)
-            except (ValueError, RuntimeError):
-                value = ""
-            pages.append(value.replace(chr(0), "").strip())
-    if not all(pages):
-        with pdfplumber.open(io.BytesIO(data)) as fallback:
-            for i, value in enumerate(pages):
-                if not value:
-                    pages[i] = (
-                        (fallback.pages[i].extract_text() or "")
-                        .replace(chr(0), "")
-                        .strip()
-                    )
+    count = inspect_pdf(data)
+    if count > 300:
+        raise ValueError("Page limit exceeded.")
+    pages = []
+    while len(pages) < count:
+        batch = parse_range(data, len(pages) + 1)
+        if not batch:
+            raise ValueError
+        pages.extend(batch)
+        if sum(map(len, pages)) > 4_000_000:
+            raise ValueError("Text extraction limit exceeded.")
     if not any(pages):
         raise ValueError("No readable text. Upload a searchable PDF.")
-    if sum(map(len, pages)) > 4_000_000:
-        raise ValueError("Text extraction limit exceeded.")
     return pages

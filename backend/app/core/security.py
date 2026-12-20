@@ -8,8 +8,9 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from ..services.limits import limit
 from .config import settings
-from .database import db
+from .database import actor, db
 
 key = settings.jwt_secret.get_secret_value()
 bearer = HTTPBearer(auto_error=False)
@@ -65,12 +66,15 @@ async def user(
         row = await s.one(
             """SELECT u.id,u.email,u.role,u.name,s.id sid FROM users u
         JOIN sessions s ON u.id=s.user_id WHERE u.id=:uid AND s.id=:sid AND s.nonce=:nonce
-        AND expires_at>now()""",
+        AND expires_at>now() AND dm_session_ok(u.id,s.created_at) AND (NOT :managed OR u.neon_id IS NOT NULL)""",
+            managed=bool(settings.neon_auth_base_url),
             **claims,
         )
         if not row:
             raise HTTPException(401, "Session expired.")
-        return row
+    actor.set(row["id"])
+    await limit("account", str(row["id"]), 90)
+    return row
 
 
 CurrentUser = Annotated[dict, Depends(user)]

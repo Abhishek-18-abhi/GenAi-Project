@@ -1,51 +1,230 @@
-"""Idempotent background job. Only the claiming worker writes results."""
+"""Database leases fence stale deliveries. Each committed batch is restartable."""
 
 import asyncio
+import hashlib
+import hmac
 import logging
-from uuid import UUID
+import os
+from uuid import UUID, uuid4
 
+from ..core.config import settings
 from ..core.database import db
 from ..services.chunker import chunks
 from ..services.embeddings import embed
-from ..services.pdf_parser import parse
-from ..services.storage import storage
+from ..services.pdf_parser import parse_range
 from ..services.usage_service import meter
 from ..services.vector_store import save
 
-
-def process(did: UUID, data: bytes | None = None) -> tuple:
-    pages = parse(data if data is not None else storage.read(did))
-    parts = chunks(pages)
-    return pages, parts, embed([v for _, v in parts])
+log = logging.getLogger(__name__)
+DUE = """((state='pending' AND available_at<=now()) OR (state='processing' AND expires_at<=now()))"""
+TOPIC = "documind-ingest"
 
 
-async def ingest(uid: UUID, did: UUID, rid: UUID, data: bytes | None = None) -> None:
-    params = {"uid": uid, "did": did}
-    async with db() as s:
-        row = await s.one(
-            """UPDATE documents SET status='processing' WHERE id=:did AND user_id=:uid
-            AND status='pending' RETURNING page_count""",
-            **params,
-        )
-    if not row:
+def signature(uid, did):
+    return hmac.digest(
+        settings.jwt_secret.get_secret_value().encode(),
+        f"ingest:{uid}:{did}".encode(),
+        "sha256",
+    ).hex()
+
+
+async def wake(uid, did, delay=0):
+    if not os.getenv("VERCEL"):
         return
-    try:
-        pages, parts, vectors = await asyncio.to_thread(process, did, data)
-        async with db() as s:
-            if await s.one(
-                "UPDATE documents SET status='ready' WHERE id=:did AND user_id=:uid RETURNING id",
-                **params,
-            ):
-                await save(s, uid, did, pages, parts, vectors)
-    except Exception as exc:  # noqa: BLE001 - refund reservations for any job failure
-        logging.getLogger(__name__).error(
-            "Ingestion %s failed (%s)", did, type(exc).__name__
+    from vercel.queue import send
+
+    await asyncio.wait_for(
+        send(
+            TOPIC,
+            {"uid": str(uid), "did": str(did), "sig": signature(uid, did)},
+            delay=delay,
+        ),
+        8,
+    )
+
+
+async def dispatch(uid):
+    """Recover missed publishes when a user visits the library."""
+    if not os.getenv("VERCEL"):
+        return
+    async with db(uid) as s:
+        rows = await s.rows(
+            f"""UPDATE ingestion_jobs SET notified_at=now() WHERE user_id=:uid AND {DUE}
+        AND (notified_at IS NULL OR notified_at<now()-interval '60 seconds') RETURNING document_id""",
+            uid=uid,
         )
-        async with db() as s:
-            if await s.one(
-                """UPDATE documents SET status='failed',error=:err
-            WHERE id=:did AND user_id=:uid RETURNING id""",
-                err="Could not index PDF. Check the text layer and embedding service.",
-                **params,
+    for job in rows:
+        try:
+            await wake(uid, job["document_id"])
+        except Exception as err:
+            log.warning("Queue notification failed (%s)", type(err).__name__)
+
+
+async def fail(s, job, message):
+    uid, did = job["user_id"], job["document_id"]
+    keys = dict(uid=uid, did=did)
+    changed = await s.one(
+        """UPDATE ingestion_jobs SET state='failed',lease=NULL,expires_at=NULL,updated_at=now()
+    WHERE user_id=:uid AND document_id=:did AND state IN ('pending','processing') RETURNING usage_id""",
+        **keys,
+    )
+    if changed:
+        doc = await s.one(
+            """UPDATE documents SET status='failed',error=:msg WHERE user_id=:uid AND id=:did RETURNING page_count""",
+            msg=message,
+            **keys,
+        )
+        await meter(s, uid, changed["usage_id"], -1, -doc["page_count"])
+
+
+def process(data, job):
+    if hashlib.sha256(data).hexdigest() != job["checksum"]:
+        raise ValueError("Checksum mismatch")
+    start = job["next_page"]
+    pages = parse_range(data, start)
+    chars = job["chars"] + sum(map(len, pages))
+    if not pages or chars > 4_000_000:
+        raise ValueError("Too much text")
+    done = start + len(pages) > job["page_count"]
+    if done and not chars:
+        raise ValueError("No text")
+    parts = [(i + start - 1, text) for i, text in chunks(pages)]
+    vectors = embed([v for _, v in parts]) if parts else []
+    return pages, parts, vectors, chars, done
+
+
+async def step(uid: UUID, did: UUID) -> int | None:
+    keys = dict(uid=uid, did=did)
+    lease = uuid4()
+    async with db(uid) as s:
+        job = await s.one(
+            f"""SELECT j.*,d.checksum,d.page_count FROM ingestion_jobs j JOIN documents d
+        ON d.id=j.document_id AND d.user_id=j.user_id WHERE j.user_id=:uid AND j.document_id=:did
+        AND {DUE} FOR UPDATE OF j SKIP LOCKED""",
+            **keys,
+        )
+        if not job:
+            return None
+        if job["attempts"] >= 3:
+            await fail(
+                s,
+                job,
+                "Processing timed out repeatedly. Retry or upload a smaller file.",
+            )
+            return None
+        await s.rows(
+            """UPDATE ingestion_jobs SET state='processing',attempts=attempts+1,lease=:lease,
+        expires_at=now()+interval '270 seconds',updated_at=now() WHERE document_id=:did AND user_id=:uid""",
+            **keys,
+            lease=lease,
+        )
+        await s.rows(
+            "UPDATE documents SET status='processing' WHERE id=:did AND user_id=:uid",
+            **keys,
+        )
+    try:
+        async with db(uid) as s:
+            blob = await s.one(
+                "SELECT content FROM document_blobs WHERE document_id=:did AND user_id=:uid",
+                **keys,
+            )
+        pages, parts, vectors, chars, done = await asyncio.wait_for(
+            asyncio.to_thread(process, blob["content"], job), 210
+        )
+        async with db(uid) as s:
+            if not await s.one(
+                """UPDATE ingestion_jobs SET state=:state,next_page=next_page+:pages,
+            next_position=next_position+:parts,chars=:chars,attempts=0,lease=NULL,expires_at=NULL,
+            available_at=now(),updated_at=now(),notified_at=now()
+            WHERE user_id=:uid AND document_id=:did AND lease=:lease AND expires_at>now() RETURNING id""",
+                **keys,
+                lease=lease,
+                state="ready" if done else "pending",
+                pages=len(pages),
+                parts=len(parts),
+                chars=chars,
             ):
-                await meter(s, uid, rid, -1, -row["page_count"])
+                return None
+            await save(
+                s,
+                uid,
+                did,
+                pages,
+                parts,
+                vectors,
+                job["next_page"],
+                job["next_position"],
+            )
+            if done:
+                await s.rows(
+                    "UPDATE documents SET status='ready',error=NULL WHERE id=:did AND user_id=:uid",
+                    **keys,
+                )
+        return None if done else 0
+    except Exception as err:
+        log.warning("Index batch failed (%s)", type(err).__name__)
+        async with db(uid) as s:
+            row = await s.one(
+                "SELECT * FROM ingestion_jobs WHERE user_id=:uid AND document_id=:did AND lease=:lease FOR UPDATE",
+                **keys,
+                lease=lease,
+            )
+            if not row:
+                return None
+            if row["attempts"] >= 3 or isinstance(err, ValueError):
+                await fail(
+                    s,
+                    row,
+                    "Cannot index this PDF. Check the text layer and size or retry.",
+                )
+                return None
+            delay = 5 * 2 ** row["attempts"]
+            await s.rows(
+                """UPDATE ingestion_jobs SET state='pending',lease=NULL,expires_at=NULL,
+            available_at=now()+make_interval(secs=>:seconds),notified_at=NULL,updated_at=now()
+            WHERE document_id=:did AND user_id=:uid""",
+                **keys,
+                seconds=delay,
+            )
+            return delay
+
+
+async def consume(payload: dict[str, str]):
+    uid, did = UUID(payload["uid"]), UUID(payload["did"])
+    if not hmac.compare_digest(signature(uid, did), payload["sig"]):
+        return
+    delay = await step(uid, did)
+    if delay is not None:
+        await wake(uid, did, delay)
+    else:
+        # Redelivery after a hard stop may arrive before the abandoned lease expires.
+        async with db(uid) as s:
+            row = await s.one(
+                """SELECT greatest(1,ceil(extract(epoch FROM
+            (coalesce(expires_at,available_at)-now())))::int AS wait FROM ingestion_jobs
+            WHERE document_id=:did AND user_id=:uid AND state IN ('pending','processing')""",
+                uid=uid,
+                did=did,
+            )
+        if row:
+            await wake(uid, did, row["wait"])
+
+
+async def poll():
+    """Run with the local database owner, independent of HTTP requests."""
+    while True:
+        try:
+            async with db() as s:
+                row = await s.one(
+                    f"SELECT user_id,document_id FROM ingestion_jobs WHERE {DUE} ORDER BY available_at LIMIT 1"
+                )
+            if row:
+                await step(row["user_id"], row["document_id"])
+                continue
+        except Exception as err:
+            log.error("Queue error (%s)", type(err).__name__)
+        await asyncio.sleep(3)
+
+
+if __name__ == "__main__":
+    asyncio.run(poll())

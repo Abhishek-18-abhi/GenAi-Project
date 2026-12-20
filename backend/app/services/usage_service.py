@@ -18,7 +18,8 @@ async def usage(s: Repository, uid: UUID) -> dict:
         uid=uid,
     )
     return await s.one(
-        """SELECT r.*,p.name,p.max_mb,p.max_pages,p.monthly_documents,p.monthly_questions,p.fair_use
+        """SELECT r.*,p.name,p.max_mb,p.max_pages,p.monthly_documents,p.monthly_questions,p.fair_use,
+        p.monthly_tokens,p.monthly_cents,p.upload_slots,p.stored_mb,p.generation_slots,p.summaries_daily
         FROM usage_records r JOIN plans p ON p.id=coalesce(
         (SELECT plan_id FROM subscriptions WHERE user_id=:uid AND status IN ('active','canceling')
         AND period_end>now() AND period_start<=now() LIMIT 1),(SELECT id FROM plans WHERE name='Free'))

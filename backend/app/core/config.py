@@ -31,7 +31,12 @@ class Settings(BaseSettings):
     razorpay_key_secret: SecretStr = SecretStr("")
     razorpay_webhook_secret: SecretStr = SecretStr("")
     razorpay_plan_id: str = ""
-    usd_per_million_tokens: float = 0
+    usd_per_million_tokens: float = Field(default=0, ge=0, allow_inf_nan=False)
+    global_monthly_cents: int = Field(default=2500, ge=0)
+    global_monthly_tokens: int = Field(default=10_000_000, ge=0)
+    billing_enabled: bool = False
+    razorpay_amount_minor: int = 0
+    razorpay_currency: str = "INR"
     min_similarity: float = 0.48
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_backend: str = "sentence-transformers"

@@ -41,10 +41,12 @@ async function api(
   body = null,
   stream = false,
   retry = true,
+  extra = {},
 ) {
-  const headers = {};
+  const headers = { "X-Documind-Client": "browser", ...extra };
+  if (tokens?.session_id) headers["X-Session-ID"] = tokens.session_id;
   if (tokens) headers.Authorization = "Bearer " + tokens.access_token;
-  if (body && !(body instanceof FormData)) {
+  if (body && !(body instanceof FormData) && !(body instanceof Blob)) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(body);
   }
@@ -58,7 +60,7 @@ async function api(
     refreshing ??= api(
       "auth/refresh",
       "POST",
-      { refresh_token: tokens.refresh_token },
+      tokens.refresh_token ? { refresh_token: tokens.refresh_token } : null,
       false,
       false,
     )
@@ -76,6 +78,7 @@ async function api(
       typeof body === "string" ? JSON.parse(body) : body,
       stream,
       false,
+      extra,
     );
   }
   if (!res.ok) {
@@ -231,7 +234,7 @@ async function library() {
       items
         .map(
           (d) =>
-            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
+            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.managed && ["pending","processing"].includes(d.status) ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>` : ""}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : d.managed ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
         )
         .join("") ||
       '<div class="empty"><h3>' +
@@ -246,6 +249,10 @@ async function library() {
         click("c" + d.id, () => chat(d.id));
         click("s" + d.id, () => summaries(d.id));
       }
+      if ($("j"+d.id)) click("j"+d.id, async () => {
+        await api("documents/"+d.id+(d.status==="failed"?"/retry":"/cancel"),"POST");
+        await library();
+      });
       click("r" + d.id, async () => {
         const filename = prompt("Filename", d.filename)?.trim();
         if (filename) {
@@ -267,24 +274,57 @@ async function library() {
   }
   $("search").oninput = draw;
   draw();
+  const list=$("list");
+  const pending=()=>docs.some(d=>d.managed && ["pending","processing"].includes(d.status));
+  async function poll() {
+    if (!list.isConnected) return;
+    try {
+      const stalled=docs.find(d=>d.stalled);
+      if (stalled) await api("documents/"+stalled.id+"/resume","POST");
+      const next=await api("documents");
+      if (!list.isConnected) return;
+      docs=next;
+      if (!pending()) return await library();
+      draw();
+    } catch(e) { if(list.isConnected) notify(e.message); }
+    if(list.isConnected) setTimeout(poll,5000);
+  }
+  if(pending()) setTimeout(poll,3500);
 }
 async function upload() {
   const { usage: u } = await api("usage");
   show(
     "Upload",
-    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · 4 MB per hosted upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Use a text-based PDF without password protection.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
+    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Use a text-based PDF without password protection.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
   );
   form("fileform", async () => {
     const file = $("upload").files[0];
-    if (file.size > 4194304) throw Error("Upload a PDF smaller than 4 MB.");
+    if (!file.size || file.size > u.max_mb*1048576) throw Error("Choose a non-empty PDF within your plan limit.");
     const data = new FormData();
     data.append("file", file);
     $("progress").textContent =
-      "Reading pages and indexing passages. This can take a minute…";
+      "Uploading PDF…";
     try {
-      const result = await api("documents", "POST", data);
+      if (file.size <= 4*1048576) {
+        await api("documents","POST",data);
+      } else {
+        const hash=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+        const checksum=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+        const job=await api("documents/uploads","POST",{name:file.name,size:file.size,checksum});
+        const path="documents/uploads/"+job.id;
+        try {
+          for(let i=0;i<file.size;i+=job.part_size) {
+            const part=await api(path+"/"+i,"POST",file.slice(i,i+job.part_size),false,true,{"X-Upload-Ticket":job.ticket});
+            if ($("progress")) $("progress").textContent="Uploaded "+Math.round(part.received*100/file.size)+"%";
+          }
+          await api(path,"POST");
+        } catch (e) {
+          await api(path,"DELETE").catch(()=>{});
+          throw e;
+        }
+      }
       await library();
-      notify(result.error || "Document added.");
+      notify("PDF queued for indexing.");
     } finally {
       if ($("progress")) $("progress").textContent = "";
     }
@@ -486,7 +526,7 @@ async function summaries(did) {
   });
 }
 async function billing() {
-  const { usage: u, plans, subscription: s } = await api("usage");
+  const { usage: u, plans, subscription: s, billing_enabled } = await api("usage");
   show(
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
@@ -496,12 +536,14 @@ async function billing() {
      "Questions",
      u.questions_asked + " / " + (u.monthly_questions || u.fair_use),
    ],
-   ["Tokens", u.tokens_used],
+   ["Tokens", u.tokens_used + " / " + u.monthly_tokens],
  ])}
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
  <div id="billing"></div>`,
   );
-  if (!s.status) {
+  if (!s.status && !billing_enabled) {
+    $("billing").textContent = "Paid upgrades are currently unavailable.";
+  } else if (!s.status) {
     $("billing").innerHTML =
       '<button id="upgrade" class="primary">Upgrade to Pro</button>';
     click("upgrade", async () => {

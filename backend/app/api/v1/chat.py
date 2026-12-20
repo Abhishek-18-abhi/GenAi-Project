@@ -13,6 +13,7 @@ from ...core.security import CurrentUser
 from ...llm.base import Usage
 from ...llm.factory import provider
 from ...schemas.requests import Question
+from ...services.budget import generation
 from ...services.rag_pipeline import answer, retrieve, sources
 from ...services.usage_service import check, meter, usage
 
@@ -90,9 +91,10 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
         reply = ""
         try:
             yield event(conversation_id=cid)
-            async for piece in answer(llm, body, rows, previous[::-1], stats):
-                reply += piece
-                yield event(delta=piece)
+            async with generation(llm, uid, "chat") as model:
+                async for piece in answer(model, body, rows, previous[::-1], stats):
+                    reply += piece
+                    yield event(delta=piece)
             if not reply.strip():
                 raise ValueError
             refs = sources(rows, reply)
@@ -113,13 +115,16 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                     uid=uid,
                     cid=cid,
                 )
-                await meter(s, uid, plan["id"], tokens=stats.tokens)
         except (Exception, asyncio.CancelledError) as exc:
             async with db() as s:
                 await meter(s, uid, plan["id"], questions=-1)
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            yield event(error="Generation failed. Check model availability and retry.")
+            yield event(
+                error=exc.detail
+                if isinstance(exc, HTTPException)
+                else "Generation failed. Check model availability and retry."
+            )
             return
         yield event(
             citations=refs,

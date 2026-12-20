@@ -64,13 +64,33 @@ class Razorpay:
             hmac.new(key.encode(), raw, hashlib.sha256).hexdigest(), signature
         ):
             raise HTTPException(401, "Invalid signature.")
-        return json.loads(raw)
+        try:
+            event = json.loads(raw)
+            if not isinstance(event, dict):
+                raise ValueError
+            return event
+        except ValueError:
+            raise HTTPException(400, "Malformed event.") from None
 
 
 gateway: Billing = Razorpay()
 
 
-async def process(event: dict) -> None:
+def valid_payment(payment: dict, sub: dict) -> bool:
+    return bool(
+        cfg.razorpay_amount_minor > 0
+        and payment.get("amount") == cfg.razorpay_amount_minor
+        and payment.get("currency") == cfg.razorpay_currency
+        and payment.get("status") == "captured"
+        and payment.get("id")
+        and sub.get("current_start")
+        and sub.get("current_end")
+        and sub["current_end"] > sub["current_start"]
+        and sub.get("quantity", 1) == 1
+    )
+
+
+async def process(event: dict, event_id: str, digest: str) -> None:
     """Only a signed, matching charge can extend paid access."""
     payload = event.get("payload", {})
     sub = payload.get("subscription", {}).get("entity", {})
@@ -83,11 +103,30 @@ async def process(event: dict) -> None:
             eid=sub["id"],
         )
         if not row:
+            raise HTTPException(503, "Subscription pending reconciliation.")
+        inserted = await s.one(
+            """INSERT INTO payment_events(event_id,kind,digest,external_id,state)
+        VALUES(:id,:kind,:digest,:eid,'received') ON CONFLICT DO NOTHING RETURNING event_id""",
+            id=event_id,
+            kind=kind,
+            digest=digest,
+            eid=sub["id"],
+        )
+        if not inserted:
+            found = await s.one(
+                "SELECT digest FROM payment_events WHERE event_id=:id", id=event_id
+            )
+            if found["digest"] != digest:
+                raise HTTPException(409, "Conflicting event.")
             return
         params = {"uid": row["user_id"], "sid": row["id"], "stamp": event["created_at"]}
         if kind == "subscription.charged":
             payment = payload["payment"]["entity"]
-            if payment["status"] != "captured" or not sub.get("current_end"):
+            if not valid_payment(payment, sub):
+                await s.rows(
+                    "UPDATE payment_events SET state='rejected' WHERE event_id=:id",
+                    id=event_id,
+                )
                 return
             inserted = await s.one(
                 """INSERT INTO payments(user_id,subscription_id,amount_minor,currency,provider,external_id,status)
@@ -117,3 +156,7 @@ async def process(event: dict) -> None:
                 AND event_time<=:stamp""",
                 **params,
             )
+        await s.rows(
+            "UPDATE payment_events SET state='processed' WHERE event_id=:id",
+            id=event_id,
+        )

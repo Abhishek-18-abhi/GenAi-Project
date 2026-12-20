@@ -70,6 +70,11 @@ def test_live(monkeypatch) -> None:
                 files={"file": ("sample.pdf", pdf.tobytes(), "application/pdf")},
             )["id"]
             path = "documents/" + did
+            assert req("GET", "documents", headers=h)[0]["status"] == "pending"
+            req("POST", path + "/cancel", headers=h)
+            req("POST", path + "/retry", headers=b, status=409)
+            req("POST", path + "/retry", headers=h, status=202)
+            req("POST", path + "/resume", headers=h)
             assert req("GET", "documents", headers=h)[0]["status"] == "ready"
             assert req("GET", "documents", headers=b) == []
             req("PATCH", path, 404, json={"filename": "wrong"}, headers=b)
@@ -98,6 +103,9 @@ def test_live(monkeypatch) -> None:
             req("DELETE", path, headers=h)
             assert not req("GET", "chat/" + cid, headers=h)
         finally:
+            from app.core.database import engine
+
+            client.portal.call(engine.dispose)
             with psycopg.connect(settings.database_url.get_secret_value()) as conn:
                 for (doc,) in conn.execute(
                     "SELECT id FROM documents WHERE user_id IN (SELECT id FROM users WHERE email IN (%s,%s))",

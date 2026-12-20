@@ -8,22 +8,33 @@ from ..core.database import Repository, db
 
 
 async def save(
-    s: Repository, uid: UUID, did: UUID, pages: list[str], parts: list, vectors: list
+    s: Repository,
+    uid: UUID,
+    did: UUID,
+    pages: list[str],
+    parts: list,
+    vectors: list,
+    start: int = 1,
+    position: int = 0,
 ) -> None:
     await s.execute(
         text("""INSERT INTO document_pages(user_id,document_id,page_number,content)
             VALUES(:uid,:did,:num,:value)"""),
         [
             {"uid": uid, "did": did, "num": n, "value": v}
-            for n, v in enumerate(pages, 1)
+            for n, v in enumerate(pages, start)
         ],
     )
+    if not parts:
+        return
     await s.execute(
         text("""INSERT INTO chunks(user_id,document_id,page_start,page_end,position,content,embedding)
         VALUES(:uid,:did,:page,:page,:pos,:value,CAST(:vec AS vector))"""),
         [
             {"uid": uid, "did": did, "page": n, "pos": i, "value": v, "vec": str(vec)}
-            for i, ((n, v), vec) in enumerate(zip(parts, vectors, strict=True))
+            for i, ((n, v), vec) in enumerate(
+                zip(parts, vectors, strict=True), position
+            )
         ],
     )
 

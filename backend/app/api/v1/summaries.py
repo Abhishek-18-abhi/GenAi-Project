@@ -10,8 +10,8 @@ from ...core.security import CurrentUser
 from ...llm.base import Usage
 from ...llm.factory import provider
 from ...schemas.requests import Summary
+from ...services.budget import generation
 from ...services.summarizer import summarize
-from ...services.usage_service import meter, usage
 
 router = APIRouter(prefix="/summaries")
 
@@ -35,16 +35,17 @@ async def summary(did: UUID, body: Summary, u: CurrentUser) -> dict:
     stats = Usage()
     llm = provider()
     try:
-        value = await summarize(pages, body.mode, llm, stats)
+        async with generation(llm, u["id"], f"summary:{did}:{body.mode}") as model:
+            value = await summarize(pages, body.mode, model, stats)
+    except HTTPException:
+        raise
     except Exception:  # noqa: BLE001 - sanitize provider errors at the API boundary
         raise HTTPException(502, "Summary failed. Check model availability.") from None
     async with db() as s:
-        plan = await usage(s, u["id"])
         await s.rows(
             """UPDATE documents SET summaries=coalesce(summaries,'{}') || CAST(:data AS jsonb)
             WHERE id=:did AND user_id=:uid""",
             data=json.dumps({body.mode: value}),
             **keys,
         )
-        await meter(s, u["id"], plan["id"], tokens=stats.tokens)
     return {"text": value}

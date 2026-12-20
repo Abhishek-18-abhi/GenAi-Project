@@ -8,6 +8,7 @@ class Gemini(LLMProvider):
         self, system: str, prompt: str, usage: Usage
     ) -> AsyncIterator[str]:
         body = {
+            "generationConfig": {"maxOutputTokens": 900},
             "system_instruction": {"parts": [{"text": system}]},
             "contents": [{"parts": [{"text": prompt}]}],
         }

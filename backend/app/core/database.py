@@ -7,7 +7,9 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import make_url, text
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -15,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from .config import settings
 
+actor = ContextVar("actor", default=None)
 url = make_url(settings.database_url.get_secret_value())
 if url.database != "documind":
     raise ValueError("Expected documind")
@@ -38,7 +41,7 @@ class Repository(AsyncSession):
 
 
 @asynccontextmanager
-async def db() -> AsyncIterator[Repository]:
+async def db(uid: UUID | None = None) -> AsyncIterator[Repository]:
     """Retry initial checkout only, never replay writes."""
     async with Repository(engine) as session:
         for retry in range(4):
@@ -51,6 +54,12 @@ async def db() -> AsyncIterator[Repository]:
                     raise
                 await asyncio.sleep(2**retry)
         try:
+            tenant = uid or actor.get()
+            if tenant:
+                await session.execute(
+                    text("select set_config('documind.uid',:uid,true)"),
+                    {"uid": str(tenant)},
+                )
             yield session
             await session.commit()
         except BaseException:

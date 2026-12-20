@@ -2,6 +2,7 @@
   "dependencies": {
     "@neon/auth": "^0.9.0",
     "@neon/config": "^1.18.1",
-    "@neon/env": "^2.1.30"
+    "@neon/env": "^2.1.30",
+    "@vercel/queue": "^0.12.1"
   }
 }

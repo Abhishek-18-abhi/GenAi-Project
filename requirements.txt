@@ -7,6 +7,7 @@ argon2-cffi>=23
 pyjwt>=2.10,<3
 python-multipart>=0.0.20
 slowapi==0.1.9
+vercel-queue==0.11.5
 pymupdf>=1.25,<2
 pdfplumber>=0.11
 httpx>=0.28,<1

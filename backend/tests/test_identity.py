@@ -6,10 +6,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
-
-from app.services import neon_identity
 from app.schemas.requests import Credentials
+from app.services import neon_identity
+from fastapi import HTTPException
 
 script = Path(__file__).parents[1] / "app" / "neon-session.mjs"
 fake = """
