@@ -1,0 +1,27 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: ${DOCUMIND_ENV_FILE:-.env}
+    environment:
+      STORAGE: /storage
+    volumes:
+      - documents:/storage
+    ports: ["127.0.0.1:8012:8000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 60s
+      start_interval: 5s
+      start_period: 45s
+      timeout: 20s
+  ui:
+    build: ./frontend
+    environment:
+      API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports: ["127.0.0.1:8502:8501"]
+volumes:
+  documents:

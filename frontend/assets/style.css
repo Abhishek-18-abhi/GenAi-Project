@@ -1,0 +1,16 @@
+.block-container{max-width:1160px;padding:3.5rem 3rem 6rem}
+[data-testid="stSidebar"]{border-right:1px solid #8596ac30}
+.brand{display:flex;align-items:center;font-size:1.34rem;font-weight:730;letter-spacing:-.05em;gap:.45rem;margin-bottom:1.45rem}
+.brand span{font-size:1.8rem;background:#125d54;color:white;line-height:1.4;padding:0 .42rem;border-radius:11px}
+.brand small{font-size:.7rem;letter-spacing:.08em;color:#14a38f}
+h1,h2,h3{letter-spacing:-.04em}
+h1{font-size:2.35rem}
+[data-testid="stMetric"]{padding:.85rem 1.1rem;border-radius:14px;border:1px solid #8596ac42}
+[data-testid="stMetricValue"]{font-weight:650;letter-spacing:-.04em}
+[data-testid="stBaseButton-primary"]{background:#12695e;border-color:#12695e;color:white}
+[data-testid="stBaseButton-primary"]:hover{background:#0e544b}
+.hero{background:radial-gradient(ellipse at 110% 10%,#267d6e,transparent 60%),#123d38;border-radius:22px;color:#f4fff8;padding:2.4rem;min-height:320px;margin-bottom:1rem}
+.hero strong{display:block;max-width:420px;font-size:clamp(2rem,4vw,3.4rem);line-height:1.04;letter-spacing:-.055em;margin:1.4rem 0}
+.hero small{letter-spacing:.15em;color:#ace2cb}
+.hero p{max-width:370px;color:#cce7e3;font-size:1.06rem}
+@media(max-width:700px){.block-container{padding:2.8rem 1rem}.hero{min-height:0;padding:1.4rem}}

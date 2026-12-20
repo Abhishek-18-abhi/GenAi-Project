@@ -1,0 +1,23 @@
+import streamlit as st
+from components.export import downloads
+from utils.api_client import api, select_document
+
+st.title("Summaries")
+did = select_document()
+modes = {
+    "short": "Short overview",
+    "detailed": "Detailed",
+    "bullets": "Key points",
+    "sections": "By section",
+}
+mode = st.radio("Format", list(modes), format_func=modes.get, horizontal=True)
+key = f"{did}_{mode}"
+if st.button("Get summary", type="primary"):
+    with st.spinner("Reading the document…"):
+        st.session_state[key] = api("POST", "summaries/" + did, json={"mode": mode})[
+            "text"
+        ]
+if key in st.session_state:
+    st.subheader(modes[mode])
+    st.text(st.session_state[key])
+    downloads(st.session_state[key], "summary")

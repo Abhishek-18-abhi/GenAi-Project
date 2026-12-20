@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/app/**
+!backend/alembic/**
+!backend/alembic.ini
+!backend/requirements.txt
+!package.json
+!package-lock.json
+**/__pycache__/
+**/.env*
+**/*.log

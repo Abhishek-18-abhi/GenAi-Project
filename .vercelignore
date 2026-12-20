@@ -1,0 +1,13 @@
+.env*
+.neon
+.venv
+**/__pycache__
+**/.pytest_cache
+**/*.log
+frontend/
+backend/tests/
+backend/alembic/
+backend/requirements.txt
+node_modules/
+*.ps1
+*.md

@@ -1,0 +1,35 @@
+"""Public request contracts."""
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, EmailStr, Field, SecretStr
+
+
+class Credentials(BaseModel):
+    email: EmailStr
+    password: SecretStr = Field(min_length=8, max_length=128)
+
+
+class Signup(Credentials):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class Refresh(BaseModel):
+    refresh_token: SecretStr
+
+
+class Rename(BaseModel):
+    filename: str = Field(min_length=1, max_length=180, pattern=r"^[^/\\\x00-\x1f]+$")
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=1200)
+    document_id: UUID | None = None
+    conversation_id: UUID | None = None
+    language: str = Field(default="English", pattern="^[A-Za-z ]{2,32}$")
+    beginner: bool = False
+
+
+class Summary(BaseModel):
+    mode: Literal["short", "detailed", "bullets", "sections"]

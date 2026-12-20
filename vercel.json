@@ -1,0 +1,25 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "installCommand": "npm ci --ignore-scripts",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 300,
+      "includeFiles": "backend/app/**"
+    },
+    "api/identity.mjs": {
+      "maxDuration": 60,
+      "includeFiles": "{backend/app/neon-session.mjs,node_modules/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/index"
+    }
+  ]
+}

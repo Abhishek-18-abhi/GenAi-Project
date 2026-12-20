@@ -1,0 +1,14 @@
+.vercel
+.env*
+.env
+.venv/
+storage/
+*.log
+*.pid
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.neon
+node_modules/
+.env.local
+!.env.example

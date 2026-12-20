@@ -1,0 +1,95 @@
+import json
+
+import streamlit as st
+from components.export import downloads
+from utils.api_client import api, select_document
+
+st.title("Ask your library")
+left, right = st.columns(2)
+with left:
+    did = select_document(True)
+chats = {c["id"]: c["title"] for c in api("GET", "chat") if c["document_id"] == did}
+chats = {None: "New conversation", **chats}
+with right:
+    key = f"chat_{did}"
+    if selected := st.session_state.pop("selected", None):
+        st.session_state[key] = selected
+    cid = st.selectbox("Conversation", list(chats), format_func=chats.get, key=key)
+with st.expander("Answer preferences"):
+    lang = st.selectbox(
+        "Language",
+        [
+            "English",
+            "Hindi",
+            "Gujarati",
+            "Marathi",
+            "Spanish",
+            "French",
+            "German",
+            "Tamil",
+        ],
+    )
+    beginner = st.toggle("Explain like I’m a beginner")
+messages = api("GET", "chat/" + cid) if cid else []
+
+
+def render(text: str) -> None:
+    # Treat model output and user content as text, preventing remote image loads.
+    st.text(text)
+
+
+report = ""
+for message in messages:
+    with st.chat_message(message["role"]):
+        render(message["content"])
+        report += f"## {message['role'].title()}\n\n{message['content']}\n\n"
+        for ref in message["citations"]:
+            title = f"[{ref['number']}] {ref['document']} · p. {ref['page']}"
+            with st.expander(title):
+                st.text(ref["snippet"])
+            report += f"{title}\n{ref['snippet']}\n\n"
+if not messages:
+    st.info("Ask about an argument, a figure, or a specific passage.")
+else:
+    with st.expander("Export conversation"):
+        downloads(report, "conversation")
+question = st.chat_input("Ask a question about your sources", max_chars=1200)
+if messages and not question:
+    for suggestion in st.session_state.get(
+        "follow_" + cid, ["Summarize the key evidence."]
+    ):
+        if st.button(suggestion):
+            question = suggestion
+if question:
+    with st.chat_message("user"):
+        render(question)
+    with st.chat_message("assistant"):
+        box = st.empty()
+        box.text("Finding passages…")
+        text = ""
+        with api(
+            "POST",
+            "chat",
+            json={
+                "question": question,
+                "document_id": did,
+                "conversation_id": cid,
+                "language": lang,
+                "beginner": beginner,
+            },
+            stream=True,
+        ) as response:
+            for line in response.iter_lines(chunk_size=1):
+                item = json.loads(line)
+                if "error" in item:
+                    st.error(item["error"])
+                    st.stop()
+                if "conversation_id" in item:
+                    cid = item["conversation_id"]
+                if "delta" in item:
+                    text += item["delta"]
+                    box.text(text)
+                if "followups" in item:
+                    st.session_state["follow_" + cid] = item["followups"]
+        st.session_state.selected = cid
+        st.rerun()

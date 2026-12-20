@@ -1,0 +1,21 @@
+"""Hosted entry point. Local clients can still run backend/serve.py."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+if os.getenv("VERCEL"):
+    os.environ.update(
+        LLM_PROVIDER="gateway",
+        EMBEDDING_BACKEND="onnx",
+        STORAGE="/tmp/documind",
+        HF_HOME="/tmp/huggingface",
+        HF_HUB_DISABLE_XET="1",
+        HF_HUB_DOWNLOAD_TIMEOUT="60",
+        AUTH_ORIGIN="https://genai-demo-documind.vercel.app",
+        ORIGINS="https://genai-demo-documind.vercel.app",
+    )
+    if not os.getenv("NEON_AUTH_BASE_URL"):
+        raise RuntimeError("Managed authentication required")
+from app.main import app as app

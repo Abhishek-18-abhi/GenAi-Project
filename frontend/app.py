@@ -1,0 +1,48 @@
+"""Streamlit entry point. Only this process holds the user's API tokens."""
+
+from pathlib import Path
+
+import streamlit as st
+from utils.api_client import api, signout
+
+st.set_page_config(page_title="DocuMind AI", page_icon="📖", layout="wide")
+st.html(
+    "<style>" + (Path(__file__).parent / "assets/style.css").read_text() + "</style>"
+)
+with st.sidebar:
+    st.markdown(
+        '<div class="brand"><span>◩</span> DocuMind <small>AI</small></div>',
+        unsafe_allow_html=True,
+    )
+if "tokens" not in st.session_state:
+    pages = [st.Page("pages/1_Login.py", title="Sign in", icon=":material/login:")]
+else:
+    me = api("GET", "auth/me")
+    st.session_state.me = me
+    pages = [
+        st.Page(
+            "pages/2_Dashboard.py", title="Library", icon=":material/library_books:"
+        ),
+        st.Page("pages/3_Upload.py", title="Upload", icon=":material/upload_file:"),
+        st.Page("pages/4_Chat.py", title="Chat", icon=":material/forum:"),
+        st.Page("pages/5_Summaries.py", title="Summaries", icon=":material/subject:"),
+        st.Page(
+            "pages/6_Billing.py", title="Plan & usage", icon=":material/credit_card:"
+        ),
+        st.Page("pages/8_Profile.py", title="Profile", icon=":material/person:"),
+    ]
+    if me["role"] == "admin":
+        pages.append(
+            st.Page("pages/7_Admin.py", title="Admin", icon=":material/monitoring:")
+        )
+page = st.navigation(pages)
+with st.sidebar:
+    if "tokens" in st.session_state:
+        st.divider()
+        st.text(me["name"])
+        st.caption(me["email"])
+        if st.button("Sign out", icon=":material/logout:", use_container_width=True):
+            signout()
+    else:
+        st.caption("PDF reading workspace")
+page.run()

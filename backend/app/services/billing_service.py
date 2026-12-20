@@ -1,0 +1,119 @@
+"""Provider boundary for recurring checkout and verified webhook events."""
+
+import hashlib
+import hmac
+import json
+from typing import Protocol
+from uuid import UUID
+
+import httpx
+from fastapi import HTTPException
+
+from ..core.config import settings as cfg
+from ..core.database import db
+
+
+class Billing(Protocol):
+    async def checkout(self, uid: UUID) -> dict: ...
+    async def cancel(self, external: str, end: bool) -> dict: ...
+    def verify(self, raw: bytes, signature: str) -> dict: ...
+
+
+class Razorpay:
+    async def post(self, path: str, body: dict) -> dict:
+        secret = cfg.razorpay_key_secret.get_secret_value()
+        if not (
+            cfg.razorpay_key_id
+            and secret
+            and cfg.razorpay_plan_id
+            and cfg.razorpay_webhook_secret.get_secret_value()
+        ):
+            raise HTTPException(503, "Razorpay is not configured.")
+        async with httpx.AsyncClient(
+            auth=(cfg.razorpay_key_id, secret), timeout=15
+        ) as client:
+            try:
+                result = await client.post(
+                    "https://api.razorpay.com/v1/subscriptions" + path, json=body
+                )
+                result.raise_for_status()
+                return result.json()
+            except httpx.HTTPError:
+                raise HTTPException(
+                    502, "Razorpay could not process this request."
+                ) from None
+
+    async def checkout(self, uid: UUID) -> dict:
+        return await self.post(
+            "",
+            {
+                "plan_id": cfg.razorpay_plan_id,
+                "total_count": 120,
+                "quantity": 1,
+                "customer_notify": 1,
+                "notes": {"account": str(uid)},
+            },
+        )
+
+    async def cancel(self, external: str, end: bool) -> dict:
+        return await self.post(f"/{external}/cancel", {"cancel_at_cycle_end": int(end)})
+
+    def verify(self, raw: bytes, signature: str) -> dict:
+        key = cfg.razorpay_webhook_secret.get_secret_value()
+        if not key or not hmac.compare_digest(
+            hmac.new(key.encode(), raw, hashlib.sha256).hexdigest(), signature
+        ):
+            raise HTTPException(401, "Invalid signature.")
+        return json.loads(raw)
+
+
+gateway: Billing = Razorpay()
+
+
+async def process(event: dict) -> None:
+    """Only a signed, matching charge can extend paid access."""
+    payload = event.get("payload", {})
+    sub = payload.get("subscription", {}).get("entity", {})
+    if not sub or sub.get("plan_id") != cfg.razorpay_plan_id:
+        return
+    kind = event["event"]
+    async with db() as s:
+        row = await s.one(
+            "SELECT * FROM subscriptions WHERE provider='razorpay' AND external_id=:eid FOR UPDATE",
+            eid=sub["id"],
+        )
+        if not row:
+            return
+        params = {"uid": row["user_id"], "sid": row["id"], "stamp": event["created_at"]}
+        if kind == "subscription.charged":
+            payment = payload["payment"]["entity"]
+            if payment["status"] != "captured" or not sub.get("current_end"):
+                return
+            inserted = await s.one(
+                """INSERT INTO payments(user_id,subscription_id,amount_minor,currency,provider,external_id,status)
+                VALUES(:uid,:sid,:amount,:currency,'razorpay',:pid,'captured')
+                ON CONFLICT DO NOTHING RETURNING id""",
+                **params,
+                amount=payment["amount"],
+                currency=payment["currency"],
+                pid=payment["id"],
+            )
+            if inserted:
+                await s.rows(
+                    """UPDATE subscriptions SET period_start=to_timestamp(:start),period_end=to_timestamp(:end),
+                    status=CASE WHEN status='canceling' THEN status ELSE 'active' END,event_time=:stamp
+                    WHERE id=:sid AND user_id=:uid AND event_time<=:stamp AND status IN ('pending','active','canceling')""",
+                    **params,
+                    start=sub["current_start"],
+                    end=sub["current_end"],
+                )
+        elif kind in (
+            "subscription.cancelled",
+            "subscription.completed",
+            "subscription.expired",
+        ):
+            await s.rows(
+                """UPDATE subscriptions SET status='ended',event_time=:stamp WHERE id=:sid AND user_id=:uid
+                AND event_time<=:stamp""",
+                **params,
+            )
