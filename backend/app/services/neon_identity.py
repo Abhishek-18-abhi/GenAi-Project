@@ -15,18 +15,20 @@ from sqlalchemy.exc import IntegrityError
 
 from ..core.config import settings
 from ..core.database import db
-from ..schemas.requests import Credentials
+from ..schemas.requests import Address, Credentials, Verification
 
 
-def exchange(action: str, body: Credentials) -> dict:
+def exchange(action: str, body: Credentials | Address) -> dict:
     """Pass credentials via a private pipe, never argv, log messages or a shell."""
     credentials = body.model_dump()
-    credentials.update(
-        email=body.email.lower(), password=body.password.get_secret_value()
-    )
+    credentials["email"] = body.email.lower()
+    if isinstance(body, Credentials):
+        credentials["password"] = body.password.get_secret_value()
+    elif isinstance(body, Verification):
+        credentials["otp"] = body.otp.get_secret_value()
     if os.getenv("VERCEL"):
         payload = json.dumps(
-            dict(credentials=credentials, action=action, ts=time.time())
+            {"credentials": credentials, "action": action, "ts": time.time()}
         )
         signature = hmac.digest(
             settings.jwt_secret.get_secret_value().encode(),

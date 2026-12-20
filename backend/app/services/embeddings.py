@@ -33,10 +33,15 @@ class OnnxBGE:
                 revision="ea104dacec62c0de699686887e3f920caeb4f3e3",
                 allow_patterns=[filename, "tokenizer.json"],
             )
-        try:
-            path = Path(snapshot_download(**options, local_files_only=True))
-        except (FileNotFoundError, OSError):
-            path = Path(snapshot_download(**options))
+        if os.getenv("VERCEL"):
+            from .weights import weights
+
+            path = weights(options["repo_id"], options["revision"], filename)
+        else:
+            try:
+                path = Path(snapshot_download(**options, local_files_only=True))
+            except OSError:
+                path = Path(snapshot_download(**options))
         self.tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
         self.tokenizer.enable_truncation(max_length=512)
         self.tokenizer.enable_padding()

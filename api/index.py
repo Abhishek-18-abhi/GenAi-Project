@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 if os.getenv("VERCEL"):
     os.environ.update(
-        LLM_PROVIDER="gateway",
+        LLM_PROVIDER=os.getenv("LLM_PROVIDER", "local"),
         EMBEDDING_BACKEND="onnx",
         STORAGE="/tmp/documind",
         HF_HOME="/tmp/huggingface",
@@ -18,4 +18,6 @@ if os.getenv("VERCEL"):
     )
     if not os.getenv("NEON_AUTH_BASE_URL"):
         raise RuntimeError("Managed authentication required")
-from app.main import app as app
+from app.main import app
+
+__all__ = ["app"]

@@ -23,6 +23,10 @@ def provider() -> LLMProvider:
     if cfg.llm_provider == "local":
         from .local import Local
 
+        if os.getenv("VERCEL"):
+            from .local import Hosted
+
+            return Hosted("SmolLM2-360M-Instruct")
         return Local("Qwen2.5-1.5B-Instruct")
     options = {
         "openai": (OpenAI, "gpt-4o-mini", cfg.openai_api_key),

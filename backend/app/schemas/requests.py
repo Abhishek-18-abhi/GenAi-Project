@@ -15,6 +15,14 @@ class Signup(Credentials):
     name: str = Field(min_length=1, max_length=80)
 
 
+class Address(BaseModel):
+    email: EmailStr
+
+
+class Verification(Address):
+    otp: SecretStr = Field(min_length=4, max_length=12)
+
+
 class Refresh(BaseModel):
     refresh_token: SecretStr
 

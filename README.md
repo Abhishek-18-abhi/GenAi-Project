@@ -2,7 +2,7 @@
 
 [Open the hosted workspace](https://genai-demo-documind.vercel.app)
 
-The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and Vercel AI Gateway. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The web client sends relevant text to a hosted model for chat and summarization.
+The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and a CPU-hosted SmolLM2 decoder. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The first request downloads pinned model assets into temporary storage. The web client accepts searchable PDFs up to 4 MB per request. If the decoder is unavailable it returns labeled extracts. Check quotations and model answers against the original. Neon email verification uses a one-time code on the hosted site.
 
 Upload a searchable PDF, choose one document or the entire library, and ask a question. The chat streams answers with page excerpts. Short, detailed, bullet and section summaries are cached per document. Chat and summary exports support Markdown and PDF.
 
@@ -61,7 +61,7 @@ All routes below use the `/api/v1` prefix. Only signup, login, refresh and the s
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | /auth/signup, /auth/login, /auth/refresh, /auth/logout | Session lifecycle |
+| POST | /auth/signup, /auth/send-code, /auth/verify-email, /auth/login, /auth/refresh, /auth/logout | Session lifecycle |
 | GET | /auth/me | Protected profile |
 | GET, POST | /documents | Search via q or upload multipart file |
 | PATCH, DELETE | /documents/{id} | Rename or remove and cascade |

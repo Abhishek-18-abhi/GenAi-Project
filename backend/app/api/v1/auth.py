@@ -10,12 +10,35 @@ from fastapi import APIRouter, HTTPException
 from ...core.config import settings
 from ...core.database import Repository, db
 from ...core.security import CurrentUser, decode, tokens
-from ...schemas.requests import Credentials, Refresh, Signup
-from ...services.neon_identity import authenticate
+from ...schemas.requests import Address, Credentials, Refresh, Signup, Verification
+from ...services.neon_identity import authenticate, exchange
 
 router = APIRouter(prefix="/auth")
 hasher = PasswordHasher()
 dummy = hasher.hash(str(uuid4()))
+
+
+@router.post("/send-code")
+async def send_code(body: Address) -> dict:
+    """Request a managed email-verification OTP."""
+    result = await asyncio.to_thread(exchange, "send", body)
+    if not result.get("ok"):
+        raise HTTPException(
+            429 if result.get("status") == 429 else 400,
+            "Unable to request a code. Check your email or retry in a minute.",
+        )
+    return {"ok": True}
+
+
+@router.post("/verify-email")
+async def verify_email(body: Verification) -> dict:
+    """Verify with Neon. The normal sign-in flow issues application tokens."""
+    result = await asyncio.to_thread(exchange, "verify", body)
+    if not result.get("ok"):
+        raise HTTPException(
+            400, "That code was invalid or expired. Request another code."
+        )
+    return {"ok": True}
 
 
 async def issue(s: Repository, uid: UUID) -> dict:

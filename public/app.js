@@ -1,132 +1,550 @@
 "use strict";
-const $=id=>document.getElementById(id), main=$("main"),nav=$("nav"),account=$("account");
-const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let me,tokens=JSON.parse(sessionStorage.getItem("session")||"null"),timer,docs=[],refreshing;
-function notify(msg){clearTimeout(timer);$("notice").textContent=msg;$("notice").hidden=false;timer=setTimeout(()=>$("notice").hidden=true,5500)}
-function save(pair){tokens=pair;if(pair)sessionStorage.setItem("session",JSON.stringify(pair));else sessionStorage.removeItem("session")}
-function reset(){save(null);me=null;docs=[];nav.replaceChildren();account.textContent="PDF workspace";auth(false)}
-async function api(path,method="GET",body=null,stream=false,retry=true){
- const headers={};if(tokens)headers.Authorization="Bearer "+tokens.access_token;
- if(body&&!(body instanceof FormData)){headers["Content-Type"]="application/json";body=JSON.stringify(body)}
- const res=await fetch("/api/v1/"+path,{method,headers,body,cache:"no-store"});
- if(res.status===401&&retry&&tokens){
-   refreshing??=api("auth/refresh","POST",{refresh_token:tokens.refresh_token},false,false).then(save).finally(()=>refreshing=null);
-   try{await refreshing}catch{reset();throw Error("Session expired. Sign in again.")}
-   return api(path,method,typeof body==="string"?JSON.parse(body):body,stream,false);
- }
- if(!res.ok){const note=await res.json().catch(()=>({}));throw Error(note.detail|| (res.status===413?"This file is too large for a single request.":"Request failed. Please try again."))}
- return stream?res:res.json()
+const $ = (id) => document.getElementById(id),
+  main = $("main"),
+  nav = $("nav"),
+  account = $("account");
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+let me,
+  tokens = JSON.parse(sessionStorage.getItem("session") || "null"),
+  timer,
+  docs = [],
+  refreshing;
+function notify(msg) {
+  clearTimeout(timer);
+  $("notice").textContent = msg;
+  $("notice").hidden = false;
+  timer = setTimeout(() => ($("notice").hidden = true), 5500);
 }
-async function run(fn,button){if(button)button.disabled=true;try{await fn()}catch(e){notify(e.message)}finally{if(button)button.disabled=false}}
-function click(id,fn){$(id).onclick=e=>run(fn,e.currentTarget)}
-function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(fn,e.currentTarget.querySelector("button[type=submit]"))}}
-function auth(signup){
- main.innerHTML=`<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
+function save(pair) {
+  tokens = pair;
+  if (pair) sessionStorage.setItem("session", JSON.stringify(pair));
+  else sessionStorage.removeItem("session");
+}
+function reset() {
+  save(null);
+  me = null;
+  docs = [];
+  nav.replaceChildren();
+  account.textContent = "PDF workspace";
+  auth(false);
+}
+async function api(
+  path,
+  method = "GET",
+  body = null,
+  stream = false,
+  retry = true,
+) {
+  const headers = {};
+  if (tokens) headers.Authorization = "Bearer " + tokens.access_token;
+  if (body && !(body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(body);
+  }
+  const res = await fetch("/api/v1/" + path, {
+    method,
+    headers,
+    body,
+    cache: "no-store",
+  });
+  if (res.status === 401 && retry && tokens) {
+    refreshing ??= api(
+      "auth/refresh",
+      "POST",
+      { refresh_token: tokens.refresh_token },
+      false,
+      false,
+    )
+      .then(save)
+      .finally(() => (refreshing = null));
+    try {
+      await refreshing;
+    } catch {
+      reset();
+      throw Error("Session expired. Sign in again.");
+    }
+    return api(
+      path,
+      method,
+      typeof body === "string" ? JSON.parse(body) : body,
+      stream,
+      false,
+    );
+  }
+  if (!res.ok) {
+    const note = await res.json().catch(() => ({}));
+    throw Object.assign(
+      Error(
+        note.detail ||
+          (res.status === 413
+            ? "This file is too large for a single request."
+            : "Request failed. Please try again."),
+      ),
+      { status: res.status },
+    );
+  }
+  return stream ? res : res.json();
+}
+async function run(fn, button) {
+  if (button) button.disabled = true;
+  try {
+    await fn();
+  } catch (e) {
+    notify(e.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+function click(id, fn) {
+  $(id).onclick = (e) => run(fn, e.currentTarget);
+}
+function form(id, fn) {
+  $(id).onsubmit = (e) => {
+    e.preventDefault();
+    run(fn, e.currentTarget.querySelector("button[type=submit]"));
+  };
+}
+function auth(signup) {
+  main.innerHTML = `<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
  <h1>Ask a question.<br><em>Find the page.</em></h1><p>Read across documents, trace answers to their sources and keep the key points close.</p>
  <svg viewBox="0 0 430 197" aria-hidden="true"><g transform="translate(60 30) rotate(-9 94 80)"><rect width="180" height="210" rx="10" fill="#86bb9b"/><rect x="14" y="10" width="180" height="210" rx="10" fill="#f7f7e7"/><path stroke="#bdd7c4" stroke-width="6" d="M37 43h80M37 72h130M37 88h118M37 104h120M37 120h125M37 136h87"/><path stroke="#b9e778" stroke-width="11" d="M37 88h105"/></g><rect x="177" y="65" width="235" height="99" rx="15" fill="#e9f5e7"/><text x="198" y="96" font-size="13" font-weight="700" fill="#235547">SOURCE · PAGE 12</text><path stroke="#739d8e" stroke-width="5" d="M199 116h173M199 131h124"/><path d="M326 12q0 27 25 27-25 0-25 27 0-27-25-27 25 0 25-27" fill="#caed95"/></svg></section>
- <form id="login"><h2>${signup?"Create your account":"Welcome back"}</h2><p class="sub">${signup?"Start with three PDFs a month for free.":"Sign in to your document library."}</p>
- ${signup?'<label for="name">Full name</label><input id="name" autocomplete="name" maxlength="80" required>':""}
+ <form id="login"><h2>${signup ? "Create your account" : "Welcome back"}</h2><p class="sub">${signup ? "Start with three PDFs a month for free." : "Sign in to your document library."}</p>
+ ${signup ? '<label for="name">Full name</label><input id="name" autocomplete="name" maxlength="80" required>' : ""}
  <label for="email">Email address</label><input type="email" autocomplete="email" id="email" placeholder="you@example.com" required>
- <label for="pass">Password</label><input type="password" id="pass" minlength="8" maxlength="128" autocomplete="${signup?"new":"current"}-password" placeholder="At least 8 characters" required>
- <button type="submit" class="primary">${signup?"Create account":"Sign in"} &nbsp; →</button>
- <button type="button" id="switch" class="plain">${signup?"Already registered? Sign in":"New here? Create account"}</button></form></div>`;
- click("switch",()=>auth(!signup));
- form("login",async()=>{const data={email:$("email").value.trim(),password:$("pass").value};if(signup)data.name=$("name").value.trim();save(await api("auth/"+(signup?"signup":"login"),"POST",data));await start()})
+ <label for="pass">Password</label><input type="password" id="pass" minlength="8" maxlength="128" autocomplete="${signup ? "new" : "current"}-password" placeholder="At least 8 characters" required>
+ <button type="submit" class="primary">${signup ? "Create account" : "Sign in"} &nbsp; →</button>
+ <button type="button" id="switch" class="plain">${signup ? "Already registered? Sign in" : "New here? Create account"}</button><button type="button" id="verify-link" class="plain">Verify an existing email</button></form></div>`;
+  click("switch", () => auth(!signup));
+  click("verify-link", () => {
+    if (!$("email").reportValidity()) return;
+    return verify($("email").value.trim());
+  });
+  form("login", async () => {
+    const data = { email: $("email").value.trim(), password: $("pass").value };
+    if (signup) data.name = $("name").value.trim();
+    try {
+      save(await api("auth/" + (signup ? "signup" : "login"), "POST", data));
+    } catch (error) {
+      if (error.status === 403) return verify(data.email);
+      throw error;
+    }
+    await start();
+  });
 }
-async function start(){
- if(!tokens)return auth(false);
- me=await api("auth/me");account.innerHTML='<button id="profile" class="plain"></button>';
- $("profile").textContent=me.name;click("profile",profile);
- const links={Library:library,Upload:upload,Chat:chat,Summaries:summaries,Plan:billing};
- if(me.role==="admin")links.Admin=admin;
- nav.replaceChildren();for(const [title,fn] of Object.entries(links)){const b=document.createElement("button");b.textContent=title;b.onclick=()=>run(()=>fn(),b);nav.append(b)}
- await library()
+async function verify(email) {
+  const box = $("login");
+  box.innerHTML =
+    '<h2>Verify your email</h2><p id="recipient"></p><label for="otp">Verification code</label><input required id="otp" inputmode="numeric" autocomplete="one-time-code" minlength="4" maxlength="12"><button type="submit" class="primary">Verify email</button><button type="button" id="again">Resend code</button><button type="button" id="back" class="plain">Back to sign in</button>';
+  const send = async () => {
+    const status = $("recipient");
+    status.textContent = "Requesting your code…";
+    try {
+      await api("auth/send-code", "POST", { email });
+      status.textContent =
+        "Enter the code sent to " + email + ". Check your spam folder too.";
+    } catch (e) {
+      status.textContent = e.message;
+    }
+  };
+  click("again", send);
+  click("back", () => auth(false));
+  form("login", async () => {
+    await api("auth/verify-email", "POST", {
+      email,
+      otp: $("otp").value.trim(),
+    });
+    auth(false);
+    $("email").value = email;
+    notify("Email verified. Sign in with your password.");
+  });
+  await send();
 }
-function show(title,html){for(const b of nav.children)b.classList.toggle("active",b.textContent===title);main.innerHTML=html;scrollTo(0,0)}
-function stats(items){return '<div class="stats">'+items.map(([k,v])=>`<div class="stat"><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")+"</div>"}
-async function library(){
- const {usage:u}=await api("usage");docs=await api("documents");
- show("Library",`<div class="row"><h1>Document library</h1><button id="add" class="primary">＋ Upload PDF</button></div>
- ${stats([["PDFs this month",u.documents_processed+" / "+u.monthly_documents],["Pages",u.pages_processed],["Questions",u.questions_asked]])}
- <input id="search" type="search" placeholder="Search your library" aria-label="Search your library"><div id="list"></div>`);
- click("add",upload);
- function draw(){
- const items=docs.filter(d=>d.filename.toLowerCase().includes($("search").value.toLowerCase()));
- $("list").innerHTML=items.map(d=>`<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0,10))} &nbsp;</small><span class="badge ${d.status==="failed"?"failed":""}">${esc(d.status)}</span>${d.error?"<p>"+esc(d.error)+"</p>":""}</div><div class="actions">${d.status==="ready"?`<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>`:""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`).join("")||'<div class="empty"><h3>'+(docs.length?"No matching documents":"Your library is ready")+'</h3><p>'+(docs.length?"Try a different filename.":"Add a searchable PDF to start asking questions.")+'</p></div>';
- for(const d of items){
- if(d.status==="ready"){click("c"+d.id,()=>chat(d.id));click("s"+d.id,()=>summaries(d.id))}
- click("r"+d.id,async()=>{const filename=prompt("Filename",d.filename)?.trim();if(filename){await api("documents/"+d.id,"PATCH",{filename});await library()}});
- click("d"+d.id,async()=>{if(confirm("Permanently delete "+d.filename+" and its document chats?")){await api("documents/"+d.id,"DELETE");await library()}})
- }}
- $("search").oninput=draw;draw()
+async function start() {
+  if (!tokens) return auth(false);
+  me = await api("auth/me");
+  account.innerHTML = '<button id="profile" class="plain"></button>';
+  $("profile").textContent = me.name;
+  click("profile", profile);
+  const links = {
+    Library: library,
+    Upload: upload,
+    Chat: chat,
+    Summaries: summaries,
+    Plan: billing,
+  };
+  if (me.role === "admin") links.Admin = admin;
+  nav.replaceChildren();
+  for (const [title, fn] of Object.entries(links)) {
+    const b = document.createElement("button");
+    b.textContent = title;
+    b.onclick = () => run(() => fn(), b);
+    nav.append(b);
+  }
+  await library();
 }
-async function upload(){
- const {usage:u}=await api("usage");
- show("Upload",`<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · 4 MB per hosted upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Use a text-based PDF without password protection.</label><p class="sub">Files and text are stored in Neon. When you ask a question or request a summary, relevant text is sent to a language model through Vercel AI Gateway.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`);
- form("fileform",async()=>{const file=$("upload").files[0];if(file.size>4194304)throw Error("Upload a PDF smaller than 4 MB.");const data=new FormData();data.append("file",file);$("progress").textContent="Reading pages and indexing passages. This can take a minute…";try{const result=await api("documents","POST",data);await library();notify(result.error||"Document added.")}finally{if($("progress"))$("progress").textContent=""}})
+function show(title, html) {
+  for (const b of nav.children)
+    b.classList.toggle("active", b.textContent === title);
+  main.innerHTML = html;
+  scrollTo(0, 0);
 }
-function options(items,id){return items.map(([value,text])=>`<option value="${esc(value)}" ${value===id?"selected":""}>${esc(text)}</option>`).join("")}
-async function sources(){docs=(await api("documents")).filter(d=>d.status==="ready");if(!docs.length){show("",'<div class="empty"><h2>Add a document first</h2><button class="primary" id="go">Upload PDF</button></div>');click("go",upload);return false}return true}
-function exports(text){
- $("exports").innerHTML='<button id="md">Markdown ↓</button><button id="pdf">Print / Save PDF</button>';
- click("md",()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/markdown"}));a.download="DocuMind.md";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
- click("pdf",()=>{document.querySelectorAll("details").forEach(e=>e.open=true);print()})
+function stats(items) {
+  return (
+    '<div class="stats">' +
+    items
+      .map(
+        ([k, v]) =>
+          `<div class="stat"><small>${esc(k)}</small><b>${esc(v)}</b></div>`,
+      )
+      .join("") +
+    "</div>"
+  );
 }
-async function chat(did="",cid="",follow=[],lang="English",simple=false){
- if(!await sources())return;
- const threads=(await api("chat")).filter(t=>(t.document_id||"")===did);
- const messages=cid?await api("chat/"+cid):[];
- show("Chat",`<div class="row"><h1>Ask your library</h1><div class="actions" id="exports"></div></div>
- <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["","All documents"],...docs.map(d=>[d.id,d.filename])],did)}</select></div>
- <div><label for="thread">Conversation</label><select id="thread">${options([["","New conversation"],...threads.map(t=>[t.id,t.title])],cid)}</select></div>
- <div><label for="lang">Answer language</label><select id="lang">${options(["English","Hindi","Gujarati","Marathi","Spanish","French","German","Tamil"].map(l=>[l,l]),lang)}</select></div></div>
- <label class="no-print"><input type="checkbox" id="easy" ${simple?"checked":""}> Explain like I’m a beginner</label>
+async function library() {
+  const { usage: u } = await api("usage");
+  docs = await api("documents");
+  show(
+    "Library",
+    `<div class="row"><h1>Document library</h1><button id="add" class="primary">＋ Upload PDF</button></div>
+ ${stats([
+   ["PDFs this month", u.documents_processed + " / " + u.monthly_documents],
+   ["Pages", u.pages_processed],
+   ["Questions", u.questions_asked],
+ ])}
+ <input id="search" type="search" placeholder="Search your library" aria-label="Search your library"><div id="list"></div>`,
+  );
+  click("add", upload);
+  function draw() {
+    const items = docs.filter((d) =>
+      d.filename.toLowerCase().includes($("search").value.toLowerCase()),
+    );
+    $("list").innerHTML =
+      items
+        .map(
+          (d) =>
+            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
+        )
+        .join("") ||
+      '<div class="empty"><h3>' +
+        (docs.length ? "No matching documents" : "Your library is ready") +
+        "</h3><p>" +
+        (docs.length
+          ? "Try a different filename."
+          : "Add a searchable PDF to start asking questions.") +
+        "</p></div>";
+    for (const d of items) {
+      if (d.status === "ready") {
+        click("c" + d.id, () => chat(d.id));
+        click("s" + d.id, () => summaries(d.id));
+      }
+      click("r" + d.id, async () => {
+        const filename = prompt("Filename", d.filename)?.trim();
+        if (filename) {
+          await api("documents/" + d.id, "PATCH", { filename });
+          await library();
+        }
+      });
+      click("d" + d.id, async () => {
+        if (
+          confirm(
+            "Permanently delete " + d.filename + " and its document chats?",
+          )
+        ) {
+          await api("documents/" + d.id, "DELETE");
+          await library();
+        }
+      });
+    }
+  }
+  $("search").oninput = draw;
+  draw();
+}
+async function upload() {
+  const { usage: u } = await api("usage");
+  show(
+    "Upload",
+    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · 4 MB per hosted upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Use a text-based PDF without password protection.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
+  );
+  form("fileform", async () => {
+    const file = $("upload").files[0];
+    if (file.size > 4194304) throw Error("Upload a PDF smaller than 4 MB.");
+    const data = new FormData();
+    data.append("file", file);
+    $("progress").textContent =
+      "Reading pages and indexing passages. This can take a minute…";
+    try {
+      const result = await api("documents", "POST", data);
+      await library();
+      notify(result.error || "Document added.");
+    } finally {
+      if ($("progress")) $("progress").textContent = "";
+    }
+  });
+}
+function options(items, id) {
+  return items
+    .map(
+      ([value, text]) =>
+        `<option value="${esc(value)}" ${value === id ? "selected" : ""}>${esc(text)}</option>`,
+    )
+    .join("");
+}
+async function sources() {
+  docs = (await api("documents")).filter((d) => d.status === "ready");
+  if (!docs.length) {
+    show(
+      "",
+      '<div class="empty"><h2>Add a document first</h2><button class="primary" id="go">Upload PDF</button></div>',
+    );
+    click("go", upload);
+    return false;
+  }
+  return true;
+}
+function exports(text) {
+  $("exports").innerHTML =
+    '<button id="md">Markdown ↓</button><button id="pdf">Print / Save PDF</button>';
+  click("md", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+    a.download = "DocuMind.md";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  click("pdf", () => {
+    document.querySelectorAll("details").forEach((e) => (e.open = true));
+    print();
+  });
+}
+async function chat(
+  did = "",
+  cid = "",
+  follow = [],
+  lang = "English",
+  simple = false,
+) {
+  if (!(await sources())) return;
+  const threads = (await api("chat")).filter(
+    (t) => (t.document_id || "") === did,
+  );
+  const messages = cid ? await api("chat/" + cid) : [];
+  show(
+    "Chat",
+    `<div class="row"><h1>Ask your library</h1><div class="actions" id="exports"></div></div>
+ <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
+ <div><label for="thread">Conversation</label><select id="thread">${options([["", "New conversation"], ...threads.map((t) => [t.id, t.title])], cid)}</select></div>
+ <div><label for="lang">Answer language</label><select id="lang">${options(
+   [
+     "English",
+     "Hindi",
+     "Gujarati",
+     "Marathi",
+     "Spanish",
+     "French",
+     "German",
+     "Tamil",
+   ].map((l) => [l, l]),
+   lang,
+ )}</select></div></div>
+ <label class="no-print"><input type="checkbox" id="easy" ${simple ? "checked" : ""}> Explain like I’m a beginner</label>
  <div id="turns"></div><div class="actions" id="suggest"></div>
- <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`);
- $("doc").onchange=e=>run(()=>chat(e.target.value));$("thread").onchange=e=>run(()=>chat(did,e.target.value));
- let report="";
- for(const m of messages){
- const el=document.createElement("article");el.className=m.role;
- el.innerHTML="<b>"+(m.role==="user"?"You":"DocuMind")+"</b><br>"+esc(m.content);
- report+="## "+m.role+"\n\n"+m.content+"\n\n";
- for(const ref of m.citations||[]){const label="["+ref.number+"] "+ref.document+" · p. "+ref.page;
- el.innerHTML+="<details><summary>"+esc(label)+"</summary>"+esc(ref.snippet)+"</details>";report+=label+"\n"+ref.snippet+"\n\n"}
- $("turns").append(el)}
- if(messages.length)exports(report);
- else $("turns").innerHTML='<div class="empty"><h3>What would you like to know?</h3>Ask about a finding, a number or an argument.</div>';
- for(const text of (follow.length?follow:["What are the main ideas?","Which facts are most important?"])){
- const b=document.createElement("button");b.textContent=text;b.onclick=()=>{$("question").value=text;$("question").focus()};$("suggest").append(b)}
- form("ask",async()=>{
- const question=$("question").value.trim();if(!question)return;
- const language=$("lang").value,beginner=$("easy").checked;
- $("turns").insertAdjacentHTML("beforeend",'<article class="user">'+esc(question)+'</article><article id="answer">Finding passages…</article>');
- const answer=$("answer");answer.scrollIntoView();let text="",next=cid,suggestions=[];
- try{
- const response=await api("chat","POST",{document_id:did||null,conversation_id:cid||null,question,language,beginner},true);
- const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();let buffer="";
- while(true){const {value,done}=await reader.read();if(done)break;buffer+=value;const lines=buffer.split("\n");buffer=lines.pop();
- for(const line of lines){if(!line)continue;const event=JSON.parse(line);if(event.error)throw Error(event.error);if(event.delta){text+=event.delta;answer.textContent=text}if(event.conversation_id)next=event.conversation_id;if(event.followups)suggestions=event.followups}}
- if(!text)throw Error("The model returned an empty response.");
- if(answer.isConnected){await chat(did,next,suggestions,language,beginner);$("ask")?.scrollIntoView({block:"end"})}
- }catch(err){answer.textContent=err.message}
- })
+ <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`,
+  );
+  $("doc").onchange = (e) => run(() => chat(e.target.value));
+  $("thread").onchange = (e) => run(() => chat(did, e.target.value));
+  let report = "";
+  for (const m of messages) {
+    const el = document.createElement("article");
+    el.className = m.role;
+    el.innerHTML =
+      "<b>" +
+      (m.role === "user" ? "You" : "DocuMind") +
+      "</b><br>" +
+      esc(m.content);
+    report += "## " + m.role + "\n\n" + m.content + "\n\n";
+    for (const ref of m.citations || []) {
+      const label =
+        "[" + ref.number + "] " + ref.document + " · p. " + ref.page;
+      el.innerHTML +=
+        "<details><summary>" +
+        esc(label) +
+        "</summary>" +
+        esc(ref.snippet) +
+        "</details>";
+      report += label + "\n" + ref.snippet + "\n\n";
+    }
+    $("turns").append(el);
+  }
+  if (messages.length) exports(report);
+  else
+    $("turns").innerHTML =
+      '<div class="empty"><h3>What would you like to know?</h3>Ask about a finding, a number or an argument.</div>';
+  for (const text of follow.length
+    ? follow
+    : ["What are the main ideas?", "Which facts are most important?"]) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = () => {
+      $("question").value = text;
+      $("question").focus();
+    };
+    $("suggest").append(b);
+  }
+  form("ask", async () => {
+    const question = $("question").value.trim();
+    if (!question) return;
+    const language = $("lang").value,
+      beginner = $("easy").checked;
+    $("turns").insertAdjacentHTML(
+      "beforeend",
+      '<article class="user">' +
+        esc(question) +
+        '</article><article id="answer">Finding passages…</article>',
+    );
+    const answer = $("answer");
+    answer.scrollIntoView();
+    let text = "",
+      next = cid,
+      suggestions = [];
+    try {
+      const response = await api(
+        "chat",
+        "POST",
+        {
+          document_id: did || null,
+          conversation_id: cid || null,
+          question,
+          language,
+          beginner,
+        },
+        true,
+      );
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.error) throw Error(event.error);
+          if (event.delta) {
+            text += event.delta;
+            answer.textContent = text;
+          }
+          if (event.conversation_id) next = event.conversation_id;
+          if (event.followups) suggestions = event.followups;
+        }
+      }
+      if (!text) throw Error("The model returned an empty response.");
+      if (answer.isConnected) {
+        await chat(did, next, suggestions, language, beginner);
+        $("ask")?.scrollIntoView({ block: "end" });
+      }
+    } catch (err) {
+      answer.textContent = err.message;
+    }
+  });
 }
-async function summaries(did){
- if(!await sources())return;
- show("Summaries",`<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(docs.map(d=>[d.id,d.filename]),did)}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option></select></div></div><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`);
- form("summarize",async()=>{const el=$("summary");el.hidden=false;el.textContent="Reading your document…";$("exports").replaceChildren();
- try{const {text}=await api("summaries/"+$("doc").value,"POST",{mode:$("mode").value});el.textContent=text;if(el.isConnected)exports(text)}catch(e){el.textContent=e.message}})
+async function summaries(did) {
+  if (!(await sources())) return;
+  show(
+    "Summaries",
+    `<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(
+      docs.map((d) => [d.id, d.filename]),
+      did,
+    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option></select></div></div><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
+  );
+  form("summarize", async () => {
+    const el = $("summary");
+    el.hidden = false;
+    el.textContent = "Reading your document…";
+    $("exports").replaceChildren();
+    try {
+      const { text } = await api("summaries/" + $("doc").value, "POST", {
+        mode: $("mode").value,
+      });
+      el.textContent = text;
+      if (el.isConnected) exports(text);
+    } catch (e) {
+      el.textContent = e.message;
+    }
+  });
 }
-async function billing(){
- const {usage:u,plans,subscription:s}=await api("usage");
- show("Plan",`<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
- ${stats([["Documents",u.documents_processed+" / "+u.monthly_documents],["Questions",u.questions_asked+" / "+(u.monthly_questions||u.fair_use)],["Tokens",u.tokens_used]])}
- <div class="stats">${plans.map(p=>`<div class="stat"><b>${esc(p.name)}</b><small>${p.active?p.monthly_documents+" PDFs per month · "+p.max_pages+" pages each":"Coming soon"}</small></div>`).join("")}</div>
- <div id="billing"></div>`);
- if(!s.status){$("billing").innerHTML='<button id="upgrade" class="primary">Upgrade to Pro</button>';click("upgrade",async()=>{await api("billing/checkout","POST");await billing()})}
- else if(s.status==="canceling")$("billing").textContent="Switching to Free at the end of this period.";
- else{$("billing").innerHTML='<button id="cancel">Cancel subscription</button>';if(s.status==="pending"&&s.checkout_url?.startsWith("https://")){const a=document.createElement("a");a.href=s.checkout_url;a.textContent="Continue to Razorpay → ";$("billing").prepend(a)}click("cancel",async()=>{if(confirm("Cancel checkout or downgrade to Free at the end of the cycle?")){await api("billing/cancel","POST");await billing()}})}
+async function billing() {
+  const { usage: u, plans, subscription: s } = await api("usage");
+  show(
+    "Plan",
+    `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
+ ${stats([
+   ["Documents", u.documents_processed + " / " + u.monthly_documents],
+   [
+     "Questions",
+     u.questions_asked + " / " + (u.monthly_questions || u.fair_use),
+   ],
+   ["Tokens", u.tokens_used],
+ ])}
+ <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
+ <div id="billing"></div>`,
+  );
+  if (!s.status) {
+    $("billing").innerHTML =
+      '<button id="upgrade" class="primary">Upgrade to Pro</button>';
+    click("upgrade", async () => {
+      await api("billing/checkout", "POST");
+      await billing();
+    });
+  } else if (s.status === "canceling")
+    $("billing").textContent = "Switching to Free at the end of this period.";
+  else {
+    $("billing").innerHTML = '<button id="cancel">Cancel subscription</button>';
+    if (s.status === "pending" && s.checkout_url?.startsWith("https://")) {
+      const a = document.createElement("a");
+      a.href = s.checkout_url;
+      a.textContent = "Continue to Razorpay → ";
+      $("billing").prepend(a);
+    }
+    click("cancel", async () => {
+      if (
+        confirm("Cancel checkout or downgrade to Free at the end of the cycle?")
+      ) {
+        await api("billing/cancel", "POST");
+        await billing();
+      }
+    });
+  }
 }
-function profile(){show("",`<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><button id="logout">Sign out</button></div>`);click("logout",async()=>{try{await api("auth/logout","POST")}finally{reset()}})}
-async function admin(){const data=await api("admin");show("Admin","<h1>Service overview</h1>"+stats(Object.entries(data).map(([k,v])=>[k.replaceAll("_"," "),v])))}
+function profile() {
+  show(
+    "",
+    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><button id="logout">Sign out</button></div>`,
+  );
+  click("logout", async () => {
+    try {
+      await api("auth/logout", "POST");
+    } finally {
+      reset();
+    }
+  });
+}
+async function admin() {
+  const data = await api("admin");
+  show(
+    "Admin",
+    "<h1>Service overview</h1>" +
+      stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])),
+  );
+}
 run(start);

@@ -111,3 +111,13 @@ def test_map_reduce() -> None:
         )
     )
     assert model.calls >= 4 and value == "Delhi [1]"
+
+
+def test_hosted_quotes_require_evidence() -> None:
+    from app.llm.local import grounded_quote
+
+    rows = [{"text": "The Orchid centre is located in Jaipur.", "source": "[1]"}]
+    assert grounded_quote("[9] The Orchid centre is located in Jaipur.", rows).endswith(
+        "[1]"
+    )
+    assert not grounded_quote("The centre studies orchids.", rows)
