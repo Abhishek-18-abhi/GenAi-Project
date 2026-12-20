@@ -39,7 +39,23 @@ with right:
                 st.warning("Your password needs at least 8 characters.")
                 st.stop()
             with st.spinner("Creating account…" if signup else "Signing in…"):
-                st.session_state.tokens = api(
+                result = api(
                     "POST", "auth/signup" if signup else "auth/login", json=data
                 )
+            if result.get("verification_required"):
+                st.session_state.pending_email = data["email"]
+                api("POST", "auth/send-code", json={"email": data["email"]})
+            else:
+                st.session_state.tokens = result
             st.rerun()
+    if email := st.session_state.get("pending_email"):
+        with st.form("verify"):
+            otp = st.text_input("Verification code sent to " + email)
+            if st.form_submit_button("Verify email"):
+                api(
+                    "POST",
+                    "auth/verify-email",
+                    json={"email": email, "otp": otp.strip()},
+                )
+                del st.session_state.pending_email
+                st.success("Email verified. You can sign in now.")

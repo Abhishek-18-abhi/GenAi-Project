@@ -55,7 +55,12 @@ async def issue(s: Repository, uid: UUID) -> dict:
 @router.post("/signup", status_code=201)
 async def signup(body: Signup) -> dict:
     if settings.neon_auth_base_url:
-        uid = await authenticate("signup", body)
+        try:
+            uid = await authenticate("signup", body)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            return {"verification_required": True}
         async with db() as s:
             return await issue(s, uid)
     hashed = await asyncio.to_thread(hasher.hash, body.password.get_secret_value())

@@ -130,7 +130,9 @@ function auth(signup) {
     const data = { email: $("email").value.trim(), password: $("pass").value };
     if (signup) data.name = $("name").value.trim();
     try {
-      save(await api("auth/" + (signup ? "signup" : "login"), "POST", data));
+      const result = await api("auth/" + (signup ? "signup" : "login"), "POST", data);
+      if (result.verification_required) return verify(data.email);
+      save(result);
     } catch (error) {
       if (error.status === 403) return verify(data.email);
       throw error;

@@ -75,7 +75,9 @@ async def authenticate(action: str, body: Credentials) -> UUID:
     """Only a confirmed SDK getSession result may create or select a local profile."""
     identity = await asyncio.to_thread(exchange, action, body)
     if "error" in identity:
-        if identity["error"] in ("NO_SESSION", "EMAIL_NOT_VERIFIED"):
+        if identity["error"] == "EMAIL_NOT_VERIFIED" or (
+            action == "signup" and identity["error"] == "NO_SESSION"
+        ):
             raise HTTPException(
                 403, "Check your email for verification before signing in."
             )
@@ -84,9 +86,13 @@ async def authenticate(action: str, body: Credentials) -> UUID:
         if identity.get("status") in (400, 401, 403, 409, 422):
             raise HTTPException(
                 401 if action == "login" else 409,
-                "Check your credentials or sign in to an existing account.",
+                "Incorrect email or password. Check both and try again."
+                if action == "login"
+                else "Check your details or sign in to an existing account.",
             )
         raise HTTPException(503, "Neon authentication unavailable.")
+    if identity.get("emailVerified") is not True:
+        raise HTTPException(403, "Verify your email before signing in.")
     try:
         async with db() as s:
             row = await s.one(

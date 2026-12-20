@@ -3,6 +3,15 @@ import { createAuthClient } from "@neon/auth";
 import { readFileSync } from "node:fs";
 const reply = (value) => process.stdout.write(JSON.stringify(value));
 const fetchImpl = globalThis.fetch;
+// Neon may throw a normalized AuthApiError or return a Better Auth error.
+function failure(error) {
+  const status = Number(error?.status);
+  if (["email_not_confirmed", "EMAIL_NOT_VERIFIED"].includes(error?.code))
+    return { error: "EMAIL_NOT_VERIFIED", status: 403 };
+  if ([400, 401, 403, 409, 422, 429].includes(status))
+    return { error: "AUTH_FAILED", status };
+  return { error: "AUTH_UNAVAILABLE", status: 503 };
+}
 async function exchange() {
   const { baseURL, origin, action, credentials } = JSON.parse(
     readFileSync(0, "utf8"),
@@ -40,11 +49,7 @@ async function exchange() {
             type: "email-verification",
           })
         : await auth.emailOtp.verifyEmail({ email, otp });
-    if (result.error)
-      return {
-        error: result.error.code || "OTP_FAILED",
-        status: result.error.status,
-      };
+    if (result.error) return failure(result.error);
     if (action === "verify") await auth.signOut();
     return { ok: true };
   }
@@ -52,11 +57,9 @@ async function exchange() {
     action === "signup"
       ? await auth.signUp.email(credentials)
       : await auth.signIn.email(credentials);
-  if (result.error)
-    return {
-      error: result.error.code || "AUTH_FAILED",
-      status: result.error.status,
-    };
+  if (result.error) return failure(result.error);
+  if (result.data?.user?.emailVerified === false && !result.data?.token)
+    return { error: "EMAIL_NOT_VERIFIED", status: 403 };
   try {
     const { data, error } = await auth.getSession({
       query: { disableCookieCache: true },
@@ -76,6 +79,6 @@ async function exchange() {
 }
 try {
   reply(await exchange());
-} catch {
-  reply({ error: "AUTH_UNAVAILABLE" });
+} catch (error) {
+  reply(failure(error));
 }
