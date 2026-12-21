@@ -34,7 +34,8 @@ def scan():
         doc.new_page().insert_text((50, 80), "Quarterly overview")
         p = doc.new_page()
         p.insert_image(p.rect, stream=image)
-        return doc.tobytes()
+        # Keep identical scan pixels while limiting remote database transfer time.
+        return doc.tobytes(deflate=True)
 
 
 def test_table():

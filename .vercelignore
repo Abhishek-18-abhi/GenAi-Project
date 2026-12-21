@@ -11,3 +11,4 @@ backend/requirements.txt
 node_modules/
 *.ps1
 *.md
+backend/benchmark/

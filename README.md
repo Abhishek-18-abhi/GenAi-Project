@@ -79,6 +79,7 @@ Run these commands inside backend with the virtual environment active.
 - `python -m pytest -q` runs deterministic unit tests. The live test is opt-in.
 - Set TEST_NEON=1 for a disposable two-account integration test with local Argon2 authentication, actual Neon and BGE. Add TEST_MODEL=1 to use the configured model. The test deletes its own sample accounts and documents. Clear both variables afterward.
 - `python verify_signup.py` exercises managed signup and login with a random example.com account. It checks the SDK session, profile and logout twice. Each run retains a new QA identity but discards the password. This does not test mailbox delivery.
+- [Compare Phase A and B](backend/benchmark/results/report.md) on 48 questions over six PDFs. [Evaluation setup and scoring](backend/benchmark/README.md) includes a searchable offline viewer.
 - `python evaluate.py` measures top-one retrieval on three generated PDF pages. This is a smoke test, not a general accuracy benchmark.
 - Inside frontend run `python -m pytest test_ui.py` for Streamlit rendering with stubbed responses.
 
