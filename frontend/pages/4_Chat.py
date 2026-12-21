@@ -39,7 +39,7 @@ def render(text: str) -> None:
 
 
 report = ""
-for message in messages:
+for message_index, message in enumerate(messages):
     with st.chat_message(message["role"]):
         render(message["content"])
         report += f"## {message['role'].title()}\n\n{message['content']}\n\n"
@@ -47,6 +47,35 @@ for message in messages:
             title = f"[{ref['number']}] {ref['document']} · p. {ref['page']}"
             with st.expander(title):
                 st.text(ref["snippet"])
+                if ref.get("chunk_id") and ref.get("document_id"):
+                    key = f"{cid}-{message_index}-{ref['number']}"
+                    if st.toggle("View highlighted PDF page", key="show-" + key):
+                        params = dict(
+                            chunk_id=ref["chunk_id"],
+                            offset=ref["offset"],
+                            length=len(ref["snippet"]),
+                        )
+                        path = f"documents/{ref['document_id']}/pages/{ref['page']}"
+                        with api("GET", path, params=params, stream=True) as page:
+                            if page.headers.get("X-Highlighted") != "1":
+                                st.info(
+                                    "The exact highlight is unavailable. See the passage above."
+                                )
+                            st.image(page.content, caption=title)
+                        if st.button("Prepare PDF page", key="prepare-" + key):
+                            with api(
+                                "GET",
+                                path,
+                                params=params | {"format": "pdf"},
+                                stream=True,
+                            ) as pdf:
+                                st.download_button(
+                                    "Download page",
+                                    pdf.content,
+                                    f"page-{ref['page']}.pdf",
+                                    "application/pdf",
+                                    key="save-" + key,
+                                )
             report += f"{title}\n{ref['snippet']}\n\n"
 if not messages:
     st.info("Ask about an argument, a figure, or a specific passage.")

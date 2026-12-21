@@ -37,7 +37,8 @@ class Settings(BaseSettings):
     billing_enabled: bool = False
     razorpay_amount_minor: int = 0
     razorpay_currency: str = "INR"
-    min_similarity: float = 0.48
+    min_similarity: float = Field(default=0.48, ge=0, le=1)
+    min_relevance: float = Field(default=0.53, ge=0, le=1)
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_backend: str = "sentence-transformers"
 

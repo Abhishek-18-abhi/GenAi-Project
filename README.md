@@ -2,9 +2,9 @@
 
 [Open the hosted workspace](https://genai-demo-documind.vercel.app)
 
-The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and a CPU-hosted SmolLM2 decoder. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The first request downloads pinned model assets into temporary storage. The web client splits searchable PDFs above 4 MiB into signed 3 MiB parts. If the decoder is unavailable it returns labeled extracts. Check quotations and model answers against the original. Neon email verification uses a one-time code on the hosted site.
+The hosted edition uses a static web client in public, FastAPI on Vercel, the Neon Auth SDK, Postgres storage, quantized BGE embeddings and a CPU-hosted SmolLM2 decoder. The original Streamlit client and offline Qwen decoder are available for local deployment. Use sample documents for this public demo. The first request downloads pinned model assets into temporary storage. The web client splits PDFs above 4 MiB into signed 3 MiB parts. If the decoder is unavailable it returns labeled extracts. Check quotations and model answers against the original. Neon email verification uses a one-time code on the hosted site.
 
-Upload a searchable PDF, choose one document or the entire library, and ask a question. The chat streams answers with page excerpts. Short, detailed, bullet and section summaries are cached per document. Chat and summary exports support Markdown and PDF.
+Upload a text PDF or an English scan, choose one document or the entire library, and ask a question. Click a numbered citation to open the cited PDF page, inspect the highlight and download a flattened PDF page. See [how search, OCR and citations work](PHASE_B.md). Short, detailed, bullet and section summaries are cached per document. Chat and summary exports support Markdown and PDF.
 
 ## Local installation
 
@@ -67,6 +67,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | PATCH, DELETE | /documents/{id} | Rename or remove and cascade |
 | GET, POST | /chat | List conversations or stream an answer |
 | GET | /chat/{id} | Ordered history and citations |
+| GET | /documents/{id}/pages/{number} | Owner-only rendered PDF page. Optional chunk_id, offset, length and format=image or pdf |
 | POST | /summaries/{id} | short, detailed, bullets or sections |
 | GET | /usage, /admin | Personal meter or restricted aggregates |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
@@ -93,4 +94,4 @@ To capture a clean walkthrough, use a non-sensitive sample PDF. Show the Create 
 
 ## Deployment and roadmap
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). See [Phase A controls and recovery](PHASE_A.md) for worker, quota and access checks. Future features include OCR for scanned documents, shared workspaces, Google login and developer API keys.
+See [DEPLOYMENT.md](DEPLOYMENT.md). See [Phase A controls and recovery](PHASE_A.md) for worker, quota and access checks. Future features include shared workspaces, Google login and developer API keys.

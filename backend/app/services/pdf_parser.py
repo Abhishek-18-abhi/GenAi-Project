@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-def parse_range(data: bytes, start: int, count: int = 8):
+def parse_range(data: bytes, start: int, count: int = 8, options: dict | None = None):
     if not data.startswith(b"%PDF-") or len(data) > 50 * 1024**2:
         raise ValueError("Invalid PDF")
     env = {
@@ -34,7 +34,7 @@ def parse_range(data: bytes, start: int, count: int = 8):
                 str(start),
                 str(count),
             ],
-            input=data,
+            input=json.dumps(options).encode() + b"\n" + data if options else data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=env,
@@ -42,6 +42,10 @@ def parse_range(data: bytes, start: int, count: int = 8):
             check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        if options:
+            if proc.stdout[:1] not in (b"0", b"1") or len(proc.stdout) > 4_300_000:
+                raise ValueError
+            return proc.stdout[1:], proc.stdout[:1] == b"1"
         return json.loads(proc.stdout)
     except (subprocess.SubprocessError, ValueError) as exc:
         raise ValueError("PDF unreadable or exceeds safe processing limits.") from exc

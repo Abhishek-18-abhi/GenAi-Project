@@ -39,22 +39,36 @@ async def save(
     )
 
 
-async def search(uid: UUID, did: UUID | None, vector: list, k: int = 5) -> list[dict]:
-    """Exact fallback prevents filtered HNSW scans starving smaller tenants."""
-    async with db() as s:
-        sql = """SELECT d.filename,c.page_start AS page,c.content,
+async def search(
+    uid: UUID, did: UUID | None, vector: list, query: str = "", k: int = 24
+) -> tuple[list[dict], list[dict]]:
+    """Return two independent lists. Every candidate is scoped before the top-k limit."""
+    params = {"uid": uid, "did": did, "v": str(vector), "k": k}
+    base = """SELECT c.id,c.document_id,d.filename,c.page_start AS page,c.content,
             1-(c.embedding <=> CAST(:v AS vector)) AS score FROM chunks c
             JOIN documents d ON d.id=c.document_id AND d.user_id=c.user_id
-            WHERE c.user_id=:uid AND d.status='ready' AND (CAST(:did AS uuid) IS NULL OR c.document_id=:did)
-            ORDER BY c.embedding <=> CAST(:v AS vector) LIMIT :k"""
-        params = {"uid": uid, "did": did, "v": str(vector), "k": k}
-        rows = await s.rows(sql, **params)
-        if len(rows) < k:
-            rows = await s.rows(
-                sql.replace(
-                    "ORDER BY c.embedding <=> CAST(:v AS vector)",
-                    "ORDER BY (c.embedding <=> CAST(:v AS vector)) + 0",
-                ),
+            WHERE c.user_id=:uid AND d.status='ready' AND (CAST(:did AS uuid) IS NULL OR c.document_id=:did)"""
+    async with db(uid) as s:
+        dense = await s.rows(
+            base
+            + " AND c.embedding IS NOT NULL ORDER BY c.embedding <=> CAST(:v AS vector) LIMIT :k",
+            **params,
+        )
+        if len(dense) < k:
+            # HNSW can starve tenants after filtering. Force an exact owner-local scan.
+            dense = await s.rows(
+                base
+                + " AND c.embedding IS NOT NULL ORDER BY (c.embedding <=> CAST(:v AS vector))+0,c.id LIMIT :k",
                 **params,
             )
-        return rows
+        sparse = []
+        if query:
+            sparse = await s.rows(
+                """WITH terms AS (SELECT websearch_to_tsquery('english',:q) AS value) """
+                + base
+                + """ AND to_tsvector('english',c.content) @@ (SELECT value FROM terms)
+                ORDER BY ts_rank_cd(to_tsvector('english',c.content),(SELECT value FROM terms),32) DESC,c.id LIMIT :k""",
+                **params,
+                q=query,
+            )
+        return dense, sparse

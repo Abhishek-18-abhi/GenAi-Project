@@ -175,7 +175,7 @@ async def step(uid: UUID, did: UUID) -> int | None:
                 await fail(
                     s,
                     row,
-                    "Cannot index this PDF. Check the text layer and size or retry.",
+                    "Cannot index this PDF. Check scan clarity, language and size or retry.",
                 )
                 return None
             delay = 5 * 2 ** row["attempts"]

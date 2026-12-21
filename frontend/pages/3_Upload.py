@@ -6,7 +6,7 @@ plan = api("GET", "usage")["usage"]
 st.caption(
     f"{plan['name']} plan · Up to {plan['max_mb']} MB and {plan['max_pages']} pages per document"
 )
-file = st.file_uploader("Choose a searchable PDF", type=["pdf"])
+file = st.file_uploader("Choose a PDF with text or an English scan", type=["pdf"])
 if st.button("Add to library", type="primary", disabled=file is None):
     api(
         "POST",

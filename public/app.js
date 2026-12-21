@@ -133,7 +133,11 @@ function auth(signup) {
     const data = { email: $("email").value.trim(), password: $("pass").value };
     if (signup) data.name = $("name").value.trim();
     try {
-      const result = await api("auth/" + (signup ? "signup" : "login"), "POST", data);
+      const result = await api(
+        "auth/" + (signup ? "signup" : "login"),
+        "POST",
+        data,
+      );
       if (result.verification_required) return verify(data.email);
       save(result);
     } catch (error) {
@@ -234,7 +238,7 @@ async function library() {
       items
         .map(
           (d) =>
-            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.managed && ["pending","processing"].includes(d.status) ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>` : ""}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : d.managed ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
+            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.managed && ["pending", "processing"].includes(d.status) ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>` : ""}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : d.managed ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
         )
         .join("") ||
       '<div class="empty"><h3>' +
@@ -242,17 +246,23 @@ async function library() {
         "</h3><p>" +
         (docs.length
           ? "Try a different filename."
-          : "Add a searchable PDF to start asking questions.") +
+          : "Add a PDF to start asking questions.") +
         "</p></div>";
     for (const d of items) {
       if (d.status === "ready") {
         click("c" + d.id, () => chat(d.id));
         click("s" + d.id, () => summaries(d.id));
       }
-      if ($("j"+d.id)) click("j"+d.id, async () => {
-        await api("documents/"+d.id+(d.status==="failed"?"/retry":"/cancel"),"POST");
-        await library();
-      });
+      if ($("j" + d.id))
+        click("j" + d.id, async () => {
+          await api(
+            "documents/" +
+              d.id +
+              (d.status === "failed" ? "/retry" : "/cancel"),
+            "POST",
+          );
+          await library();
+        });
       click("r" + d.id, async () => {
         const filename = prompt("Filename", d.filename)?.trim();
         if (filename) {
@@ -274,52 +284,75 @@ async function library() {
   }
   $("search").oninput = draw;
   draw();
-  const list=$("list");
-  const pending=()=>docs.some(d=>d.managed && ["pending","processing"].includes(d.status));
+  const list = $("list");
+  const pending = () =>
+    docs.some((d) => d.managed && ["pending", "processing"].includes(d.status));
   async function poll() {
     if (!list.isConnected) return;
     try {
-      const stalled=docs.find(d=>d.stalled);
-      if (stalled) await api("documents/"+stalled.id+"/resume","POST");
-      const next=await api("documents");
+      const stalled = docs.find((d) => d.stalled);
+      if (stalled) await api("documents/" + stalled.id + "/resume", "POST");
+      const next = await api("documents");
       if (!list.isConnected) return;
-      docs=next;
+      docs = next;
       if (!pending()) return await library();
       draw();
-    } catch(e) { if(list.isConnected) notify(e.message); }
-    if(list.isConnected) setTimeout(poll,5000);
+    } catch (e) {
+      if (list.isConnected) notify(e.message);
+    }
+    if (list.isConnected) setTimeout(poll, 5000);
   }
-  if(pending()) setTimeout(poll,3500);
+  if (pending()) setTimeout(poll, 3500);
 }
 async function upload() {
   const { usage: u } = await api("usage");
   show(
     "Upload",
-    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Use a text-based PDF without password protection.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
+    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Choose an unlocked PDF. English scans are read with OCR.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
   );
   form("fileform", async () => {
     const file = $("upload").files[0];
-    if (!file.size || file.size > u.max_mb*1048576) throw Error("Choose a non-empty PDF within your plan limit.");
+    if (!file.size || file.size > u.max_mb * 1048576)
+      throw Error("Choose a non-empty PDF within your plan limit.");
     const data = new FormData();
     data.append("file", file);
-    $("progress").textContent =
-      "Uploading PDF…";
+    $("progress").textContent = "Uploading PDF…";
     try {
-      if (file.size <= 4*1048576) {
-        await api("documents","POST",data);
+      if (file.size <= 4 * 1048576) {
+        await api("documents", "POST", data);
       } else {
-        const hash=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
-        const checksum=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
-        const job=await api("documents/uploads","POST",{name:file.name,size:file.size,checksum});
-        const path="documents/uploads/"+job.id;
+        const hash = await crypto.subtle.digest(
+          "SHA-256",
+          await file.arrayBuffer(),
+        );
+        const checksum = Array.from(new Uint8Array(hash), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        const job = await api("documents/uploads", "POST", {
+          name: file.name,
+          size: file.size,
+          checksum,
+        });
+        const path = "documents/uploads/" + job.id;
         try {
-          for(let i=0;i<file.size;i+=job.part_size) {
-            const part=await api(path+"/"+i,"POST",file.slice(i,i+job.part_size),false,true,{"X-Upload-Ticket":job.ticket});
-            if ($("progress")) $("progress").textContent="Uploaded "+Math.round(part.received*100/file.size)+"%";
+          for (let i = 0; i < file.size; i += job.part_size) {
+            const part = await api(
+              path + "/" + i,
+              "POST",
+              file.slice(i, i + job.part_size),
+              false,
+              true,
+              { "X-Upload-Ticket": job.ticket },
+            );
+            if ($("progress"))
+              $("progress").textContent =
+                "Uploaded " +
+                Math.round((part.received * 100) / file.size) +
+                "%";
           }
-          await api(path,"POST");
+          await api(path, "POST");
         } catch (e) {
-          await api(path,"DELETE").catch(()=>{});
+          await api(path, "DELETE").catch(() => {});
           throw e;
         }
       }
@@ -365,6 +398,108 @@ function exports(text) {
     print();
   });
 }
+function openCitation(ref) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "reader";
+  dialog.setAttribute("aria-labelledby", "source-title");
+  dialog.innerHTML =
+    '<div class="reader-bar"><strong id="source-title"></strong><button id="dismiss" aria-label="Close PDF viewer">Close ×</button></div><div class="reader-body"><div role="status" id="page-state"></div><img id="page-image" hidden alt=""></div><div class="reader-bar reader-controls"><button id="prev" aria-label="Previous page">←</button><span id="page-number"></span><button id="next" aria-label="Next page">→</button><button id="cited">Cited page</button><button id="zoom" aria-pressed="false">Zoom</button><button id="save-page">Save PDF page</button></div><details><summary>Quoted passage</summary><span></span></details>';
+  document.body.append(dialog);
+  dialog.querySelector("details span").textContent = ref.snippet;
+  $("source-title").textContent = ref.document;
+  const image = $("page-image"),
+    state = $("page-state");
+  let page = ref.page,
+    count = page,
+    url = "";
+  function path(n, type) {
+    const params = new URLSearchParams({ format: type });
+    if (n === ref.page) {
+      params.set("chunk_id", ref.chunk_id);
+      params.set("offset", ref.offset);
+      params.set("length", Array.from(ref.snippet).length);
+    }
+    return "documents/" + ref.document_id + "/pages/" + n + "?" + params;
+  }
+  function buttons(busy) {
+    $("prev").disabled = busy || page <= 1;
+    $("next").disabled = busy || page >= count;
+    $("cited").disabled = busy || page === ref.page;
+    $("save-page").disabled = busy || image.hidden;
+    $("zoom").disabled = busy || image.hidden;
+  }
+  async function load(n) {
+    buttons(true);
+    state.textContent = "Opening page " + n + "…";
+    try {
+      const response = await api(path(n, "image"), "GET", null, true);
+      const blob = await response.blob();
+      if (!dialog.open) return;
+      if (url) URL.revokeObjectURL(url);
+      image.src = url = URL.createObjectURL(blob);
+      image.hidden = false;
+      page = n;
+      count = Number(response.headers.get("X-Page-Count"));
+      $("page-number").textContent = page + " / " + count;
+      const marked = response.headers.get("X-Highlighted") === "1";
+      image.alt =
+        ref.document +
+        ", page " +
+        page +
+        (marked ? ". Highlighted passage: " + ref.snippet : "");
+      state.textContent =
+        page === ref.page && !marked
+          ? "The exact highlight is unavailable. See the quoted passage below."
+          : "";
+      image.parentNode.scrollTo(0, 0);
+    } catch (error) {
+      state.textContent = error.message;
+    } finally {
+      if (dialog.open) buttons(false);
+    }
+  }
+  $("dismiss").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (url) URL.revokeObjectURL(url);
+    dialog.remove();
+  };
+  $("prev").onclick = () => load(page - 1);
+  $("next").onclick = () => load(page + 1);
+  $("cited").onclick = () => load(ref.page);
+  $("zoom").onclick = () =>
+    $("zoom").setAttribute(
+      "aria-pressed",
+      String(image.classList.toggle("enlarged")),
+    );
+  $("save-page").onclick = async () => {
+    buttons(true);
+    try {
+      const response = await api(path(page, "pdf"), "GET", null, true);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await response.blob());
+      a.download = "DocuMind-page-" + page + ".pdf";
+      if (dialog.open) a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    } catch (error) {
+      state.textContent = error.message;
+    } finally {
+      if (dialog.open) buttons(false);
+    }
+  };
+  dialog.showModal();
+  load(page);
+}
+function cite(ref, label) {
+  const button = document.createElement("button");
+  button.className = "citation";
+  button.setAttribute(
+    "aria-label",
+    "View highlighted PDF page " + ref.page + " in " + ref.document,
+  );
+  button.textContent = label;
+  button.onclick = () => openCitation(ref);
+  return button;
+}
 async function chat(
   did = "",
   cid = "",
@@ -406,20 +541,31 @@ async function chat(
     const el = document.createElement("article");
     el.className = m.role;
     el.innerHTML =
-      "<b>" +
-      (m.role === "user" ? "You" : "DocuMind") +
-      "</b><br>" +
-      esc(m.content);
+      "<b>" + (m.role === "user" ? "You" : "DocuMind") + "</b><br>";
+    const refs = m.citations || [];
+    for (const piece of m.content.split(/(\[\d{1,2}\])/g)) {
+      const ref =
+        m.role === "assistant" &&
+        refs.find((r) => "[" + r.number + "]" === piece);
+      el.append(
+        ref?.chunk_id ? cite(ref, piece) : document.createTextNode(piece),
+      );
+    }
     report += "## " + m.role + "\n\n" + m.content + "\n\n";
     for (const ref of m.citations || []) {
       const label =
         "[" + ref.number + "] " + ref.document + " · p. " + ref.page;
-      el.innerHTML +=
-        "<details><summary>" +
-        esc(label) +
-        "</summary>" +
-        esc(ref.snippet) +
-        "</details>";
+      const block = document.createElement("details");
+      const heading = document.createElement("summary");
+      heading.textContent = label;
+      block.append(heading, document.createTextNode(ref.snippet));
+      if (ref.chunk_id && ref.document_id) {
+        block.append(
+          document.createElement("br"),
+          cite(ref, "View highlighted page ↗"),
+        );
+      }
+      el.append(block);
       report += label + "\n" + ref.snippet + "\n\n";
     }
     $("turns").append(el);
@@ -526,7 +672,12 @@ async function summaries(did) {
   });
 }
 async function billing() {
-  const { usage: u, plans, subscription: s, billing_enabled } = await api("usage");
+  const {
+    usage: u,
+    plans,
+    subscription: s,
+    billing_enabled,
+  } = await api("usage");
   show(
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>

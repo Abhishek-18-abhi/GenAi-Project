@@ -128,7 +128,7 @@ class Hosted(Local):
             passages = data["excerpts"][:3]
             extracts = "\n".join(p["source"] + " " + p["text"][:900] for p in passages)
             prompt = f"Passages:\n{extracts}\nQuestion: {data['question']}\nQuote the sentence that answers the question. Use only exact words from the passages."
-            backup = "Relevant passages\n" + extracts
+            backup = extracts
         else:
             sentences = re.split(r"(?<=[.!?])\s+", prompt)
             limit = 3 if "concise" in system else 8

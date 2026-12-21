@@ -22,7 +22,7 @@ def test_live(monkeypatch) -> None:
         model = "test"
 
         async def stream(self, system, prompt, usage):
-            assert "Orchid" in prompt
+            assert any(term in prompt for term in ("Orchid", "7800"))
             usage.tokens += 12
             yield "Orchid is in Jaipur [1]."
 
@@ -91,6 +91,35 @@ def test_live(monkeypatch) -> None:
                 ).iter_lines()
             ]
             assert events[-1].get("citations"), events[-1]
+            ref = events[-1]["citations"][0]
+            assert ref["document_id"] == did and ref["page"] == 1
+            page_url = "/api/v1/" + path + "/pages/1"
+            params = {
+                "chunk_id": ref["chunk_id"],
+                "offset": ref["offset"],
+                "length": len(ref["snippet"]),
+            }
+            assert client.get(page_url, params=params, headers=b).status_code == 404
+            image = client.get(page_url, params=params, headers=h)
+            assert (
+                image.status_code == 200 and image.headers.get("x-highlighted") == "1"
+            )
+            assert (
+                client.get(
+                    page_url, params={"chunk_id": str(uuid4())}, headers=h
+                ).status_code
+                == 404
+            )
+            miss = client.post(
+                "/api/v1/chat",
+                headers=h,
+                json={"question": "Where did the ZX-9184 biplane land?"},
+            )
+            skipped = [json.loads(line) for line in miss.iter_lines()]
+            assert (
+                skipped[-1]["citations"] == []
+                and "could not find" in skipped[1]["delta"]
+            )
             cid = events[0]["conversation_id"]
             assert not req("GET", "chat/" + cid, headers=b)
             assert "Jaipur" in req("GET", "chat/" + cid, headers=h)[1]["content"]
@@ -100,6 +129,42 @@ def test_live(monkeypatch) -> None:
                     "text"
                 ]
             )
+            # Whole-library search must find OCR and structured rows without joining other owners.
+            from test_phase_b import scan, table
+
+            for sample, prompt, expected, page_number in [
+                (table(), "What is the revenue for Goa?", "7800", 1),
+                (scan(), "What is the Orchid number?", "4900", 2),
+            ]:
+                added = req(
+                    "POST",
+                    "documents",
+                    202,
+                    headers=h,
+                    files={"file": ("data.pdf", sample, "application/pdf")},
+                )["id"]
+                resource = "documents/" + added
+                req("POST", resource + "/resume", headers=h)
+                assert (
+                    next(
+                        d
+                        for d in req("GET", "documents", headers=h)
+                        if d["id"] == added
+                    )["status"]
+                    == "ready"
+                )
+                if not os.getenv("TEST_MODEL"):
+                    response = client.post(
+                        "/api/v1/chat", headers=h, json={"question": prompt}
+                    )
+                    events = [json.loads(line) for line in response.iter_lines()]
+                    citation = events[-1]["citations"][0]
+                    assert (
+                        citation["document_id"] == added
+                        and citation["page"] == page_number
+                    )
+                    assert expected in citation["snippet"]
+                req("DELETE", resource, headers=h)
             req("DELETE", path, headers=h)
             assert not req("GET", "chat/" + cid, headers=h)
         finally:

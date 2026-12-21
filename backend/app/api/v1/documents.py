@@ -3,16 +3,18 @@
 import asyncio
 import hashlib
 import hmac
+from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
 from ...schemas.requests import Rename
-from ...services.pdf_parser import inspect_pdf
+from ...services.limits import limit
+from ...services.pdf_parser import inspect_pdf, parse_range
 from ...services.storage import storage
 from ...services.usage_service import check, meter, usage
 from ...workers.ingestion import dispatch, fail, step
@@ -266,6 +268,66 @@ async def retry(did: UUID, u: CurrentUser):
         )
     await dispatch(uid)
     return {"status": "pending"}
+
+
+@router.get("/{did}/pages/{number}")
+async def page_view(
+    did: UUID,
+    number: int,
+    u: CurrentUser,
+    chunk_id: UUID | None = None,
+    offset: int = Query(0, ge=0, le=80000),
+    length: int = Query(360, ge=1, le=900),
+    format: Literal["image", "pdf"] = "image",
+):
+    """Only render stored owner data. The browser never supplies annotation text."""
+    uid = u["id"]
+    await limit("page-view", str(uid), 30)
+    async with db(uid) as s:
+        doc = await s.one(
+            """SELECT d.page_count,b.content FROM documents d LEFT JOIN document_blobs b
+          ON b.document_id=d.id AND b.user_id=d.user_id
+          WHERE d.id=:did AND d.user_id=:uid AND d.status='ready' AND :num BETWEEN 1 AND d.page_count""",
+            did=did,
+            uid=uid,
+            num=number,
+        )
+        if not doc:
+            raise HTTPException(404, "Page unavailable.")
+        excerpt = ""
+        if chunk_id:
+            row = await s.one(
+                """SELECT content FROM chunks WHERE user_id=:uid AND document_id=:did
+            AND id=:cid AND page_start=:num""",
+                uid=uid,
+                did=did,
+                cid=chunk_id,
+                num=number,
+            )
+            if not row:
+                raise HTTPException(404, "Passage unavailable.")
+            excerpt = row["content"][offset : offset + length]
+            if not excerpt:
+                raise HTTPException(404, "Passage unavailable.")
+    try:
+        data = doc["content"] or await asyncio.to_thread(storage.read, did)
+        output, marked = await asyncio.to_thread(
+            parse_range, data, number, 0, {"excerpt": excerpt, "pdf": format == "pdf"}
+        )
+    except (OSError, ValueError):
+        raise HTTPException(
+            422, "This PDF page could not be rendered safely."
+        ) from None
+    return Response(
+        output,
+        media_type="application/pdf" if format == "pdf" else "image/jpeg",
+        headers={
+            "X-Page-Count": str(doc["page_count"]),
+            "X-Highlighted": "1" if marked else "0",
+            "Content-Disposition": f'inline; filename="page-{number}.{"pdf" if format == "pdf" else "jpg"}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.patch("/{did}")
