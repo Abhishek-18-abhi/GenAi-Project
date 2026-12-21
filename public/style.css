@@ -468,3 +468,51 @@ details .citation {
     display: none;
   }
 }
+
+.translation {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: #eaf5ed;
+  color: #123e36;
+  border-radius: 12px;
+}
+#turns select {
+  max-width: 18rem;
+  margin-top: 12px;
+}
+#result {
+  margin-top: 24px;
+  overflow-wrap: anywhere;
+}
+#controls select {
+  width: auto;
+}
+.grid-scroll {
+  overflow: auto;
+  max-height: 65vh;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.grid-scroll table {
+  width: 100%;
+  min-width: 560px;
+  background: white;
+  border-collapse: collapse;
+  text-align: left;
+}
+.grid-scroll th,
+.grid-scroll td {
+  padding: 14px;
+  vertical-align: top;
+  white-space: pre-line;
+  border-bottom: 1px solid var(--line);
+}
+.grid-scroll th {
+  position: sticky;
+  top: 0;
+  background: #eaf5ed;
+}
+#answers button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

@@ -186,6 +186,7 @@ async function start() {
     Upload: upload,
     Chat: chat,
     Summaries: summaries,
+    Tools: tools,
     Plan: billing,
   };
   if (me.role === "admin") links.Admin = admin;
@@ -500,12 +501,84 @@ function cite(ref, label) {
   button.onclick = () => openCitation(ref);
   return button;
 }
+const translationCodes = {
+  Hindi: "hi",
+  Gujarati: "gu",
+  Marathi: "mr",
+  Spanish: "es",
+  French: "fr",
+  German: "de",
+  Tamil: "ta",
+};
+async function translateQuote(el, text, language) {
+  const targetLanguage = translationCodes[language];
+  const box = document.createElement("div");
+  box.className = "translation";
+  el.append(box);
+  const options = { sourceLanguage: "en", targetLanguage };
+  async function translate() {
+    let translator;
+    try {
+      box.textContent =
+        "Preparing " + language + " translation on this device…";
+      translator = await Translator.create({
+        ...options,
+        signal: AbortSignal.timeout(180000),
+        monitor(m) {
+          m.addEventListener("downloadprogress", (event) => {
+            box.textContent =
+              "Downloading " +
+              language +
+              " language pack · " +
+              Math.round(event.loaded * 100) +
+              "%";
+          });
+        },
+      });
+      let result = "";
+      for (const part of text.split(/(\[\d{1,2}\])/g)) {
+        result +=
+          !part.trim() || /^\[\d{1,2}\]$/.test(part)
+            ? part
+            : " " + (await translator.translate(part.trim())) + " ";
+      }
+      box.textContent = language + " · " + result.trim();
+      box.lang = targetLanguage;
+    } catch (error) {
+      if (error.name === "TimeoutError") {
+        box.textContent =
+          "Language pack download timed out. Reopen this chat to try again.";
+      } else unavailable();
+    } finally {
+      translator?.destroy();
+    }
+  }
+  function unavailable() {
+    box.textContent =
+      "On-device translation from English to " +
+      language +
+      " is unavailable here. The original passage is shown above.";
+  }
+  try {
+    const state = await Translator.availability(options);
+    if (state === "unavailable") return unavailable();
+    if (state === "available") return translate();
+    const b = document.createElement("button");
+    b.textContent = "Download language pack and translate to " + language;
+    b.onclick = translate;
+    box.append(b);
+  } catch {
+    unavailable();
+  }
+}
+
 async function chat(
   did = "",
   cid = "",
   follow = [],
   lang = "English",
   simple = false,
+  translateLatest = false,
 ) {
   if (!(await sources())) return;
   const threads = (await api("chat")).filter(
@@ -568,6 +641,26 @@ async function chat(
       el.append(block);
       report += label + "\n" + ref.snippet + "\n\n";
     }
+    if (m.role === "assistant") {
+      if (translateLatest && m === messages.at(-1))
+        translateQuote(el, m.content, lang);
+      else if ("Translator" in window) {
+        const bar = document.createElement("div"),
+          pick = document.createElement("select");
+        pick.setAttribute("aria-label", "Translate English answer");
+        pick.innerHTML = options([
+          ["", "Translate English answer…"],
+          ...Object.keys(translationCodes).map((l) => [l, l]),
+        ]);
+        bar.className = "no-print";
+        bar.append(pick);
+        el.append(bar);
+        pick.onchange = () => {
+          el.querySelector(".translation")?.remove();
+          if (pick.value) translateQuote(el, m.content, pick.value);
+        };
+      }
+    }
     $("turns").append(el);
   }
   if (messages.length) exports(report);
@@ -600,6 +693,7 @@ async function chat(
     answer.scrollIntoView();
     let text = "",
       next = cid,
+      translateLatest = false,
       suggestions = [];
     try {
       const response = await api(
@@ -633,12 +727,13 @@ async function chat(
             answer.textContent = text;
           }
           if (event.conversation_id) next = event.conversation_id;
+          if (event.translate_from === "en") translateLatest = true;
           if (event.followups) suggestions = event.followups;
         }
       }
       if (!text) throw Error("The model returned an empty response.");
       if (answer.isConnected) {
-        await chat(did, next, suggestions, language, beginner);
+        await chat(did, next, suggestions, language, beginner, translateLatest);
         $("ask")?.scrollIntoView({ block: "end" });
       }
     } catch (err) {
@@ -653,7 +748,7 @@ async function summaries(did) {
     `<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(
       docs.map((d) => [d.id, d.filename]),
       did,
-    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option></select></div></div><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
+    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option><option value="executive">Executive brief</option><option value="beginner">Beginner guide</option></select></div></div><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
   );
   form("summarize", async () => {
     const el = $("summary");
@@ -671,6 +766,213 @@ async function summaries(did) {
     }
   });
 }
+async function tools() {
+  if (!(await sources())) return;
+  const choices = docs.map((d) => [d.id, d.filename]);
+  show(
+    "Tools",
+    '<h1>Document tools</h1><form id="tool" class="panel"><div class="options"><div><label for="action">Tool</label><select id="action"><option value="extract">Extract data</option><option value="study">Flashcards &amp; quiz</option><option value="compare">Compare PDFs</option></select></div><div><label for="first">Source PDF</label><select id="first">' +
+      options(choices) +
+      '</select></div><div id="secondBox" hidden><label for="second">Compare with</label><select id="second"></select></div></div><p id="hint"></p><button type="submit" class="primary" id="build">Run tool</button></form><section id="result" aria-live="polite"></section>',
+  );
+  const action = $("action"),
+    first = $("first"),
+    second = $("second"),
+    result = $("result");
+  let version = 0;
+  function update() {
+    version++;
+    result.replaceChildren();
+    const comparing = action.value === "compare";
+    $("secondBox").hidden = !comparing;
+    second.innerHTML = options(
+      choices.filter(([id]) => id !== first.value),
+      second.value,
+    );
+    const missing = comparing && !second.value;
+    $("build").disabled = missing;
+    $("hint").textContent = missing
+      ? "Add a second ready PDF to compare."
+      : {
+          extract:
+            "Review labeled fields, table values and passages before exporting.",
+          study:
+            "Practice with up to 20 prompts drawn from the PDF. Reveal answers or take a scored quiz.",
+          compare:
+            "Match field names and passages side by side. Reworded passages appear separately.",
+        }[action.value];
+  }
+  first.onchange = second.onchange = action.onchange = update;
+  update();
+  form("tool", async () => {
+    const current = ++version,
+      kind = action.value;
+    result.textContent = "Reading indexed pages…";
+    try {
+      const data = await api("tools", "POST", {
+        document_id: first.value,
+        action: kind,
+        other_id: kind === "compare" ? second.value : null,
+      });
+      if (!result.isConnected || current !== version) return;
+      result.innerHTML =
+        (data.partial
+          ? "<p><strong>Partial results.</strong> Only the first 500 entries or 120,000 characters per PDF are included.</p>"
+          : "") +
+        '<div class="actions" id="controls"></div><div id="output"></div>';
+      const items = data.items,
+        out = $("output");
+      if (!items.length) {
+        out.textContent = "No suitable entries found. Try another PDF.";
+        return;
+      }
+      if (kind === "study") {
+        practice(items);
+        return;
+      }
+      const table = (labels, rows) => {
+        out.innerHTML =
+          '<div class="grid-scroll" tabindex="0"><table><thead><tr>' +
+          labels.map((k) => "<th>" + esc(k) + "</th>").join("") +
+          "</tr></thead><tbody>" +
+          rows
+            .map(
+              (row) =>
+                "<tr>" +
+                row.map((cell) => "<td>" + esc(cell) + "</td>").join("") +
+                "</tr>",
+            )
+            .join("") +
+          "</tbody></table></div>";
+      };
+      if (kind === "extract") {
+        $("controls").innerHTML =
+          "<strong>" +
+          items.length +
+          ' entries</strong><button id="json">JSON ↓</button><button id="csv">CSV ↓</button>';
+        for (const type of ["json", "csv"])
+          click(type, () => {
+            const link = document.createElement("a"),
+              csv = type === "csv";
+            link.href = URL.createObjectURL(
+              new Blob(
+                [csv ? "\ufeff" + data.csv : JSON.stringify(items, null, 2)],
+                { type: csv ? "text/csv;charset=utf-8" : "application/json" },
+              ),
+            );
+            link.download = "DocuMind." + type;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          });
+        table(
+          ["Page", "Row", "Field", "Value"],
+          items.map((r) => [r.page, r.row, r.field, r.value]),
+        );
+      } else {
+        const side = (rows) =>
+          rows.map((r) => r.value + " (p. " + r.page + ")").join("\n") || "—";
+        $("controls").innerHTML =
+          '<label for="filter">Show</label><select id="filter">' +
+          options(
+            ["All", "Changed", "Left only", "Right only", "Same"].map((s) => [
+              s,
+              s +
+                " (" +
+                items.filter((i) => s === "All" || i.status === s).length +
+                ")",
+            ]),
+          ) +
+          "</select>";
+        const draw = () =>
+          table(
+            [
+              "Match",
+              "Field",
+              "Left · " + first.selectedOptions[0].text,
+              "Right · " + second.selectedOptions[0].text,
+            ],
+            items
+              .filter(
+                (i) =>
+                  $("filter").value === "All" || i.status === $("filter").value,
+              )
+              .map((i) => [i.status, i.field, side(i.left), side(i.right)]),
+          );
+        $("filter").onchange = draw;
+        draw();
+      }
+    } catch (e) {
+      if (current === version) result.textContent = e.message;
+    }
+  });
+}
+
+function practice(cards) {
+  const out = $("output");
+  $("controls").innerHTML =
+    '<button id="flash">Flashcards</button><button id="quiz">Take quiz</button>';
+  function start(quiz) {
+    let index = 0,
+      score = 0;
+    function draw() {
+      const c = cards[index];
+      if (!c) {
+        out.innerHTML =
+          "<h2>" +
+          (quiz ? "Score " + score + " / " + cards.length : "Deck complete") +
+          "</h2>";
+        return;
+      }
+      out.innerHTML =
+        '<div class="panel"><small>' +
+        (quiz ? "Quiz" : "Flashcard") +
+        " " +
+        (index + 1) +
+        " of " +
+        cards.length +
+        " · Page " +
+        c.page +
+        "</small><h2>" +
+        esc(c.prompt) +
+        '</h2><div class="actions" id="answers"></div><p id="feedback"></p><button class="primary" id="advance" hidden>Next →</button></div>';
+      function reveal(value) {
+        const correct = value === c.answer;
+        if (correct) score++;
+        $("answers").replaceChildren();
+        $("feedback").textContent =
+          (quiz ? (correct ? "Correct · " : "Answer · ") : "") + c.answer;
+        $("advance").hidden = false;
+        $("advance").focus();
+      }
+      if (quiz && c.choices.length < 2) {
+        $("answers").innerHTML =
+          '<form id="typed"><label for="guess">Your answer</label><input required id="guess"><button type="submit">Check</button></form>';
+        form("typed", () =>
+          reveal(
+            $("guess").value.trim().toLowerCase() === c.answer.toLowerCase()
+              ? c.answer
+              : null,
+          ),
+        );
+      } else
+        for (const value of quiz ? c.choices : ["Reveal answer"]) {
+          const b = document.createElement("button");
+          b.textContent = value;
+          b.onclick = () => reveal(value);
+          $("answers").append(b);
+        }
+      click("advance", () => {
+        index++;
+        draw();
+      });
+    }
+    draw();
+  }
+  click("flash", () => start(false));
+  click("quiz", () => start(true));
+  start(false);
+}
+
 async function billing() {
   const {
     usage: u,

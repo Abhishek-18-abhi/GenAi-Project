@@ -127,6 +127,11 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
             )
             return
         yield event(
+            translate_from="en"
+            if rows
+            and body.language != "English"
+            and getattr(llm, "extractive_chat", False)
+            else None,
             citations=refs,
             followups=[
                 "What evidence supports this answer?",

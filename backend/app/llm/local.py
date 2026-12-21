@@ -119,6 +119,8 @@ class Local(LLMProvider):
 class Hosted(Local):
     """Keep grounded extracts available if a cold start cannot load the decoder."""
 
+    extractive_chat = True
+
     async def stream(
         self, system: str, prompt: str, usage: Usage
     ) -> AsyncIterator[str]:

@@ -20,6 +20,17 @@ Do not invent sources. Use the requested language."""
 MISSING = "I could not find that in the document."
 
 
+ABSENT = {
+    "Hindi": "मुझे दस्तावेज़ में यह जानकारी नहीं मिली।",
+    "Gujarati": "મને દસ્તાવેજમાં આ માહિતી મળી નથી.",
+    "Marathi": "मला दस्तऐवजात ही माहिती सापडली नाही.",
+    "Tamil": "ஆவணத்தில் இந்தத் தகவல் கிடைக்கவில்லை.",
+    "German": "Ich konnte diese Information im Dokument nicht finden.",
+    "French": "Je n’ai pas trouvé cette information dans le document.",
+    "Spanish": "No encontré esa información en el documento.",
+}
+
+
 async def retrieve(uid: UUID, q: Question) -> list[dict]:
     vector = (await asyncio.to_thread(embed, [q.question], True))[0]
     dense, sparse = await search(uid, q.document_id, vector, lexical_query(q.question))
@@ -37,7 +48,7 @@ async def answer(
     llm: LLMProvider, q: Question, rows: list[dict], history: list[dict], usage: Usage
 ) -> AsyncIterator[str]:
     if not rows:
-        yield MISSING
+        yield ABSENT.get(q.language, MISSING)
         return
     evidence = [
         {"source": f"[{i}]", "text": row.get("excerpt", row["content"])}
@@ -53,7 +64,10 @@ async def answer(
         },
         ensure_ascii=False,
     )
-    async for token in llm.stream(SYSTEM, prompt, usage):
+    system = SYSTEM
+    if q.language in ABSENT:
+        system += f" Respond in {q.language}. Keep citation numbers unchanged."
+    async for token in llm.stream(system, prompt, usage):
         yield token
 
 

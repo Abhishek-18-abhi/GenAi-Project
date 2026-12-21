@@ -71,12 +71,19 @@ def test_live(monkeypatch) -> None:
             )["id"]
             path = "documents/" + did
             assert req("GET", "documents", headers=h)[0]["status"] == "pending"
+            task = {"action": "extract", "document_id": did}
+            req("POST", "tools", 404, headers=h, json=task)
             req("POST", path + "/cancel", headers=h)
             req("POST", path + "/retry", headers=b, status=409)
             req("POST", path + "/retry", headers=h, status=202)
             req("POST", path + "/resume", headers=h)
             assert req("GET", "documents", headers=h)[0]["status"] == "ready"
             assert req("GET", "documents", headers=b) == []
+            req("POST", "tools", 404, headers=b, json=task)
+            assert "Orchid" in req("POST", "tools", headers=h, json=task)["csv"]
+            assert req("POST", "tools", headers=h, json=dict(task, action="study"))[
+                "items"
+            ]
             req("PATCH", path, 404, json={"filename": "wrong"}, headers=b)
             req("DELETE", path, 404, headers=b)
             question = {
@@ -164,6 +171,14 @@ def test_live(monkeypatch) -> None:
                         and citation["page"] == page_number
                     )
                     assert expected in citation["snippet"]
+                comparison = {
+                    "action": "compare",
+                    "document_id": did,
+                    "other_id": added,
+                }
+                result = req("POST", "tools", headers=h, json=comparison)
+                assert any(item["right"] for item in result["items"])
+                req("POST", "tools", 404, headers=b, json=comparison)
                 req("DELETE", resource, headers=h)
             req("DELETE", path, headers=h)
             assert not req("GET", "chat/" + cid, headers=h)

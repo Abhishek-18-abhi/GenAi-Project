@@ -35,6 +35,7 @@ class Budget(LLMProvider):
     def __init__(self, inner, uid: UUID, operation: str):
         super().__init__(inner.model)
         self.inner = inner
+        self.extractive_chat = getattr(inner, "extractive_chat", False)
         self.uid = uid
         self.operation = operation
         self.id = uuid4()

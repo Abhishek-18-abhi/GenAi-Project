@@ -96,3 +96,12 @@ To capture a clean walkthrough, use a non-sensitive sample PDF. Show the Create 
 ## Deployment and roadmap
 
 See [DEPLOYMENT.md](DEPLOYMENT.md). See [Phase A controls and recovery](PHASE_A.md) for worker, quota and access checks. Future features include shared workspaces, Google login and developer API keys.
+
+
+### Document tools
+
+Open **Tools** with one or more indexed PDFs. Extraction shows page and row numbers from indexed text, including table cells, labeled fields and passages. JSON preserves extracted values. CSV quotes fields and prefixes potential spreadsheet formulas with an apostrophe. Check OCR results against the PDF. Study creates up to 20 flashcards and a scored quiz from the same entries. Comparison uses matching field labels and passages, so paraphrases can appear on separate sides. Tools read up to 500 entries or 120,000 field and value characters per document and flag partial results. They require no extra model calls.
+
+**Summaries** includes Executive brief and Beginner guide. The hosted extractive model groups original sentences with stored page references. Other providers receive style instructions. For English extracts, choose an answer language in **Chat** and allow the on-device language pack where supported. The web client keeps the original quote and citations in history. Translations are temporary and browser support varies. Generative providers receive the selected language directly.
+
+Run python -m pytest tests/test_tools.py -q from the backend folder. For a manual check, upload two versions of a report containing different values for the same field, compare them, download both formats and complete a quiz.

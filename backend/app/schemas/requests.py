@@ -40,4 +40,4 @@ class Question(BaseModel):
 
 
 class Summary(BaseModel):
-    mode: Literal["short", "detailed", "bullets", "sections"]
+    mode: Literal["short", "detailed", "bullets", "sections", "executive", "beginner"]

@@ -5,6 +5,8 @@ from utils.api_client import api, select_document
 st.title("Summaries")
 did = select_document()
 modes = {
+    "executive": "Executive brief",
+    "beginner": "Beginner guide",
     "short": "Short overview",
     "detailed": "Detailed",
     "bullets": "Key points",
