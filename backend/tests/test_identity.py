@@ -15,8 +15,8 @@ fake = """
 const user = {id:"test", name:"QA", email:"qa@example.org", emailVerified:true};
 globalThis.fetch = async req => {
   const path = new URL(req.url).pathname;
-  if(path.endsWith("/sign-in/social")) return Response.json({url:"https://auth.example.org/init",redirect:false});
-  if(path.endsWith("/get-session") && new URL(req.url).searchParams.get("neon_auth_session_verifier")==="test-verifier")
+  if(path.endsWith("/sign-in/social")) return Response.json({url:"https://auth.example.org/init",redirect:false},{headers:{"Set-Cookie":"__Secure-neon-auth.session_challenge=fixture; Secure; HttpOnly"}});
+  if(path.endsWith("/get-session") && new URL(req.url).searchParams.get("neon_auth_session_verifier")==="test-verifier" && req.headers.get("cookie")==="__Secure-neon-auth.session_challenge=fixture")
     return Response.json({user,session:{userId:user.id,id:"test",expiresAt:"2099-01-01T00:00:00Z"}});
   if(path.endsWith("/sign-in/email")){
     if (failure) return Response.json({code:failure, message:"rejected"}, {status:401,statusText:"Unauthorized"});
@@ -105,7 +105,14 @@ def test_google_adapter(action):
                 baseURL="https://auth.example.org",
                 origin="https://example.org",
                 action=action,
-                credentials=dict(state="test", verifier="test-verifier"),
+                credentials=dict(
+                    state="test",
+                    verifier="test-verifier",
+                    challenge={
+                        "__Secure-neon-auth.session_challenge": "fixture",
+                        "session": "discard",
+                    },
+                ),
             )
         ),
         text=True,
@@ -116,6 +123,9 @@ def test_google_adapter(action):
     result = json.loads(proc.stdout)
     if action == "google-start":
         assert result["url"] == "https://auth.example.org/init"
+        assert result["challenge"] == {
+            "__Secure-neon-auth.session_challenge": "fixture"
+        }
     else:
         assert result["id"] == "test" and result["emailVerified"]
     assert "test-verifier" not in proc.stdout

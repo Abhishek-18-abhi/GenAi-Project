@@ -2,10 +2,12 @@
 
 import asyncio
 import secrets
+import time
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -192,6 +194,19 @@ async def google_config():
     }
 
 
+def oauth_cookie(state, challenge):
+    return jwt.encode(
+        {
+            "state": state,
+            "challenge": challenge,
+            "aud": "dm-google",
+            "exp": int(time.time()) + 600,
+        },
+        settings.jwt_secret.get_secret_value(),
+        algorithm="HS256",
+    )
+
+
 @router.post("/google/start")
 async def google_start(response: Response):
     if not (await google_config())["enabled"]:
@@ -205,9 +220,12 @@ async def google_start(response: Response):
         "accounts.google.com",
     ):
         raise HTTPException(503, "Google sign-in unavailable. Try email login.")
+    cookie = oauth_cookie(state, result.get("challenge"))
+    if not result.get("challenge") or len(cookie) > 3800:
+        raise HTTPException(503, "Google sign-in could not start. Try email login.")
     response.set_cookie(
         "dm_oauth",
-        state,
+        cookie,
         max_age=600,
         httponly=True,
         secure=True,
@@ -219,12 +237,27 @@ async def google_start(response: Response):
 
 async def google_identity(proof: GoogleProof, request: Request, response: Response):
     cookie = request.cookies.get("dm_oauth", "")
+    try:
+        binding = jwt.decode(
+            cookie,
+            settings.jwt_secret.get_secret_value(),
+            algorithms=["HS256"],
+            audience="dm-google",
+            options={"require": ["exp", "state", "challenge"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(403, "Restart Google sign-in in this tab.") from None
     if not settings.neon_auth_base_url or not secrets.compare_digest(
-        proof.state.encode(), cookie.encode()
+        proof.state.encode(), binding["state"].encode()
     ):
         raise HTTPException(403, "Restart Google sign-in in this tab.")
     result = await asyncio.to_thread(
-        exchange, "google-finish", {"verifier": proof.verifier.get_secret_value()}
+        exchange,
+        "google-finish",
+        {
+            "verifier": proof.verifier.get_secret_value(),
+            "challenge": binding["challenge"],
+        },
     )
     if (
         not result.get("id")

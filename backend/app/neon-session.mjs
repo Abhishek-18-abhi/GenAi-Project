@@ -19,6 +19,20 @@ async function exchange() {
   const target = new URL(baseURL);
   if (target.protocol !== "https:") throw new Error();
   const jar = new Map();
+  // Neon issues both spellings for compatibility. Only carry these across
+  // the redirect. Never forward app cookies or a pre-existing session.
+  const challengeNames = [
+    "__Secure-neon-auth.session_challenge",
+    "__Secure-neon-auth.session_challange",
+  ];
+  if (action === "google-finish") {
+    for (const name of challengeNames) {
+      const value = credentials.challenge?.[name];
+      if (typeof value === "string" && value && !/[;\s]/.test(value))
+        jar.set(name, value);
+    }
+    if (!jar.size) return {error:"MISSING_CHALLENGE"};
+  }
   globalThis.fetch = async (input, init) => {
     let req = new Request(input, init);
     // The SDK normally forwards this query parameter in a browser.
@@ -53,7 +67,11 @@ async function exchange() {
       provider: "google", callbackURL: callback.href, disableRedirect: true,
     });
     if (error || !data?.url) return failure(error);
-    return {url:data.url};
+    const challenge = Object.fromEntries(
+      [...jar].filter(([name]) => challengeNames.includes(name)),
+    );
+    if (!Object.keys(challenge).length) return {error:"MISSING_CHALLENGE"};
+    return {url:data.url,challenge};
   }
   if (action === "google-finish") {
     const { data, error } = await auth.getSession({query:{disableCookieCache:true}});

@@ -26,10 +26,18 @@ def test_google_binding(monkeypatch):
     with pytest.raises(HTTPException):
         asyncio.run(auth.google_start(response))
     monkeypatch.setattr(
-        auth, "exchange", lambda *_: {"url": "https://auth.example.org/init"}
+        auth,
+        "exchange",
+        lambda *_: {
+            "url": "https://auth.example.org/init",
+            "challenge": {"test": "fixture"},
+        },
     )
-    state = asyncio.run(auth.google_start(response))["state"]
-    assert state in response.headers["set-cookie"]
+    result = asyncio.run(auth.google_start(response))
+    assert set(result) == {"url", "state"}
+    state = result["state"]
+    cookie = response.headers["set-cookie"].split(";")[0].split("=", 1)[1]
+    assert "HttpOnly" in response.headers["set-cookie"]
     proof = auth.GoogleProof(state=state, verifier=secrets.token_urlsafe())
 
     def finish(value):
@@ -39,13 +47,20 @@ def test_google_binding(monkeypatch):
         return asyncio.run(auth.google_identity(proof, request, response))
 
     identity = dict(id=str(uuid4()), email="qa@example.org", emailVerified=False)
-    monkeypatch.setattr(auth, "exchange", lambda *_: identity)
+
+    def checked(action, body):
+        assert body["challenge"] == {"test": "fixture"}
+        return identity
+
+    monkeypatch.setattr(auth, "exchange", checked)
     with pytest.raises(HTTPException):
-        finish(state)
+        finish(cookie)
     identity["emailVerified"] = True
     with pytest.raises(HTTPException):
         finish("wrong")
-    assert finish(state) == identity
+    with pytest.raises(HTTPException):
+        finish(auth.oauth_cookie("wrong", {"test": "fixture"}))
+    assert finish(cookie) == identity
 
 
 @pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Isolated Neon only")
@@ -99,7 +114,7 @@ def test_access(monkeypatch, tmp_path):
                     id=str(subject), email=email, emailVerified=True, name="QA"
                 )
                 state = secrets.token_urlsafe(32)
-                c.cookies.set("dm_oauth", state)
+                c.cookies.set("dm_oauth", auth.oauth_cookie(state, {"test": "fixture"}))
                 result = api(
                     {}, "auth/google/finish", "POST", state=state, verifier=email
                 )
@@ -174,7 +189,9 @@ def test_access(monkeypatch, tmp_path):
             if identities:
                 for email, status in ((accounts[1], 403), (accounts[0], 200)):
                     state = secrets.token_urlsafe(32)
-                    c.cookies.set("dm_oauth", state)
+                    c.cookies.set(
+                        "dm_oauth", auth.oauth_cookie(state, {"test": "fixture"})
+                    )
                     api(
                         a,
                         "auth/delete-account",
