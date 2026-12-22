@@ -29,6 +29,20 @@ async def account(u: CurrentUser) -> dict:
         return {
             "usage": await usage(s, uid),
             "billing_enabled": cfg.billing_enabled,
+            "activity": await s.one(
+                """SELECT
+                ((SELECT coalesce(sum(size_bytes),0) FROM documents WHERE user_id=:uid)
+                +(SELECT coalesce(sum(size_bytes),0) FROM upload_intents WHERE user_id=:uid AND expires_at>now()))::bigint AS storage_bytes,
+                count(*) FILTER(WHERE operation LIKE 'summary%' AND created_at>=date_trunc('day',now(),'UTC')) AS summaries_today,
+                coalesce(sum(tokens),0)::bigint AS budget_tokens,coalesce(sum(micros),0)::bigint AS budget_micros
+                FROM ai_charges WHERE user_id=:uid AND created_at>=date_trunc('month',now(),'UTC')""",
+                uid=uid,
+            ),
+            "history": await s.rows(
+                """SELECT period_start,documents_processed,pages_processed,questions_asked,tokens_used
+                FROM usage_records WHERE user_id=:uid ORDER BY period_start DESC LIMIT 6""",
+                uid=uid,
+            ),
             "subscription": await current(s, uid),
             "plans": await s.rows(
                 "SELECT name,monthly_documents,max_pages,monthly_questions,max_mb,active FROM plans ORDER BY monthly_documents"
@@ -108,3 +122,64 @@ async def webhook(request: Request) -> dict:
     digest = hashlib.sha256(raw).hexdigest()
     await process(event, request.headers.get("x-razorpay-event-id") or digest, digest)
     return {"ok": True}
+
+
+def receipt(row: dict) -> dict:
+    currency = row["currency"]
+    places = (
+        0
+        if currency
+        in {
+            "JPY",
+            "KRW",
+            "VND",
+            "CLP",
+            "XOF",
+            "XAF",
+            "UGX",
+            "RWF",
+            "BIF",
+            "DJF",
+            "GNF",
+            "KMF",
+            "PYG",
+            "VUV",
+            "XPF",
+        }
+        else 3
+        if currency in {"KWD", "BHD", "OMR", "JOD", "TND", "IQD", "LYD"}
+        else 2
+    )
+    whole, part = divmod(row["amount_minor"], 10**places)
+    amount = f"{currency} {whole}" + (f".{part:0{places}d}" if places else "")
+    date = row["created_at"].isoformat()
+    reference = str(row["id"])
+    text = "\n".join(
+        [
+            "DocuMind AI",
+            "Payment receipt",
+            f"Receipt {reference}",
+            f"Recorded {date}",
+            "Pro subscription",
+            f"Amount received {amount}",
+            f"Razorpay payment {row['external_id']}",
+            "Status captured",
+            "This payment acknowledgement is not a tax invoice.",
+        ]
+    )
+    return {"id": reference, "amount": amount, "date": date, "text": text}
+
+
+@router.get("/billing/receipts")
+async def receipts(u: CurrentUser, offset: int = 0) -> dict:
+    if offset < 0:
+        raise HTTPException(422, "Invalid page.")
+    async with db() as s:
+        rows = await s.rows(
+            """SELECT id,amount_minor,currency,created_at,external_id FROM payments
+           WHERE user_id=:uid AND status='captured' AND provider='razorpay'
+           ORDER BY created_at DESC,id LIMIT 21 OFFSET :offset""",
+            uid=u["id"],
+            offset=offset,
+        )
+    return {"items": [receipt(r) for r in rows[:20]], "more": len(rows) > 20}

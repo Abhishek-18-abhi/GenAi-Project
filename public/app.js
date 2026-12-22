@@ -22,6 +22,24 @@ function notify(msg) {
   $("notice").hidden = false;
   timer = setTimeout(() => ($("notice").hidden = true), 5500);
 }
+function limitPrompt(error) {
+  if (
+    error.status !== 402 &&
+    !(
+      error.status === 429 &&
+      /daily summary|monthly question/i.test(error.message)
+    )
+  )
+    return;
+  notify(error.message);
+  const link = document.createElement("button");
+  link.textContent = "View limits & upgrade options";
+  link.onclick = () => {
+    $("notice").hidden = true;
+    run(billing);
+  };
+  $("notice").append(link);
+}
 function save(pair) {
   tokens = pair;
   if (pair) sessionStorage.setItem("session", JSON.stringify(pair));
@@ -101,6 +119,7 @@ async function run(fn, button) {
     await fn();
   } catch (e) {
     notify(e.message);
+    limitPrompt(e);
   } finally {
     if (button) button.disabled = false;
   }
@@ -313,8 +332,11 @@ async function upload() {
   );
   form("fileform", async () => {
     const file = $("upload").files[0];
-    if (!file.size || file.size > u.max_mb * 1048576)
-      throw Error("Choose a non-empty PDF within your plan limit.");
+    if (!file.size) throw Error("Choose a non-empty PDF.");
+    if (file.size > u.max_mb * 1048576)
+      throw Object.assign(Error("PDF exceeds this plan’s upload limit."), {
+        status: 402,
+      });
     const data = new FormData();
     data.append("file", file);
     $("progress").textContent = "Uploading PDF…";
@@ -721,7 +743,8 @@ async function chat(
         for (const line of lines) {
           if (!line) continue;
           const event = JSON.parse(line);
-          if (event.error) throw Error(event.error);
+          if (event.error)
+            throw Object.assign(Error(event.error), { status: event.status });
           if (event.delta) {
             text += event.delta;
             answer.textContent = text;
@@ -738,6 +761,7 @@ async function chat(
       }
     } catch (err) {
       answer.textContent = err.message;
+      limitPrompt(err);
     }
   });
 }
@@ -763,6 +787,7 @@ async function summaries(did) {
       if (el.isConnected) exports(text);
     } catch (e) {
       el.textContent = e.message;
+      limitPrompt(e);
     }
   });
 }
@@ -973,27 +998,119 @@ function practice(cards) {
   start(false);
 }
 
+function dataGrid(head, rows) {
+  return (
+    '<div class="grid-scroll" tabindex="0"><table><thead><tr>' +
+    head.map((k) => "<th>" + esc(k) + "</th>").join("") +
+    "</tr></thead><tbody>" +
+    rows
+      .map(
+        (r) =>
+          "<tr>" + r.map((v) => "<td>" + esc(v) + "</td>").join("") + "</tr>",
+      )
+      .join("") +
+    "</tbody></table></div>"
+  );
+}
+function pager(node, offset, step, more, draw) {
+  const row = document.createElement("div");
+  row.className = "actions";
+  for (const [title, n] of [
+    ["Previous", offset - step],
+    ["Next", offset + step],
+  ]) {
+    if (n < 0 || (!more && n > offset)) continue;
+    const b = document.createElement("button");
+    b.textContent = title;
+    b.onclick = () => run(() => draw(n), b);
+    row.append(b);
+  }
+  node.append(row);
+}
+async function listReceipts(offset = 0) {
+  const node = $("receipts");
+  const { items, more } = await api("billing/receipts?offset=" + offset);
+  node.textContent = items.length ? "" : "No captured payments yet.";
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.textContent = item.date.slice(0, 10) + " · " + item.amount;
+    const b = document.createElement("button");
+    b.textContent = "Download receipt ↓";
+    b.onclick = () => {
+      const a = document.createElement("a");
+      a.download = "DocuMind-" + item.id + ".txt";
+      a.href = URL.createObjectURL(
+        new Blob([item.text], { type: "text/plain;charset=utf-8" }),
+      );
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    row.append(b);
+    node.append(row);
+  }
+  pager(node, offset, 20, more, listReceipts);
+}
+function meters(u, a) {
+  const rows = [
+    ["Documents", u.documents_processed, u.monthly_documents],
+    ["Questions", u.questions_asked, u.monthly_questions || u.fair_use],
+    ["Tokens incl. reservations", a.budget_tokens, u.monthly_tokens],
+    ["Summaries today", a.summaries_today, u.summaries_daily],
+    ["Storage (MB)", +(a.storage_bytes / 1048576).toFixed(2), u.stored_mb],
+    ["AI budget (USD)", a.budget_micros / 1000000, u.monthly_cents / 100],
+  ];
+  return (
+    '<div class="meters panel">' +
+    rows
+      .map(
+        ([title, v, max]) =>
+          "<label>" +
+          esc(title) +
+          "<small>" +
+          Number(v).toLocaleString(undefined, { maximumFractionDigits: 6 }) +
+          " / " +
+          Number(max).toLocaleString() +
+          '</small><progress max="' +
+          Math.max(1, Number(max) * 1000000) +
+          '" value="' +
+          Number(v) * 1000000 +
+          '"></progress></label>',
+      )
+      .join("") +
+    "</div>"
+  );
+}
 async function billing() {
   const {
     usage: u,
     plans,
     subscription: s,
     billing_enabled,
+    activity,
+    history,
   } = await api("usage");
   show(
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
- ${stats([
-   ["Documents", u.documents_processed + " / " + u.monthly_documents],
-   [
-     "Questions",
-     u.questions_asked + " / " + (u.monthly_questions || u.fair_use),
-   ],
-   ["Tokens", u.tokens_used + " / " + u.monthly_tokens],
- ])}
+ ${meters(u, activity)}
+ <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
+ <h2>Plans</h2>
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
- <div id="billing"></div>`,
+ <div id="billing"></div>
+ <h2>Recent usage</h2>${dataGrid(
+   ["Month", "PDFs", "Pages", "Questions", "Tokens"],
+   history.map((r) => [
+     r.period_start.slice(0, 7),
+     r.documents_processed,
+     r.pages_processed,
+     r.questions_asked,
+     r.tokens_used,
+   ]),
+ )}
+ <h2>Payment receipts</h2><div id="receipts"></div>`,
   );
+  run(() => listReceipts());
   if (!s.status && !billing_enabled) {
     $("billing").textContent = "Paid upgrades are currently unavailable.";
   } else if (!s.status) {
@@ -1026,8 +1143,29 @@ async function billing() {
 function profile() {
   show(
     "",
-    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><button id="logout">Sign out</button></div>`,
+    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><button id="logout">Sign out</button></div>
+ <details><summary class="danger">Delete my account and all data</summary>
+ <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+ <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
+ <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
+ <button class="danger" type="submit">Permanently delete account</button></form></details>`,
   );
+  form("erase", async () => {
+    if (
+      !confirm(
+        "Permanently delete your DocuMind account and all its data? This cannot be undone.",
+      )
+    )
+      return;
+    const password = $("erasePassword").value;
+    $("erasePassword").value = "";
+    await api("auth/delete-account", "POST", {
+      password,
+      confirmation: $("confirmDelete").value,
+    });
+    reset();
+    notify("Your account has been deleted.");
+  });
   click("logout", async () => {
     try {
       await api("auth/logout", "POST");
@@ -1041,7 +1179,23 @@ async function admin() {
   show(
     "Admin",
     "<h1>Service overview</h1>" +
-      stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])),
+      stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])) +
+      '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
   );
+  const node = $("costs");
+  async function draw(offset) {
+    const { items, more } = await api("admin/costs?offset=" + offset);
+    node.innerHTML = dataGrid(
+      ["Account", "Tokens", "Estimated USD", "Unsettled"],
+      items.map((i) => [
+        i.email,
+        i.tokens,
+        Number(i.estimated_usd).toFixed(6),
+        i.unsettled,
+      ]),
+    );
+    pager(node, offset, 50, more, draw);
+  }
+  await draw(0);
 }
 run(start);

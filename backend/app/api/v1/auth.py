@@ -1,11 +1,13 @@
 """Password-based identity and revocable sessions."""
 
 import asyncio
+from typing import Literal
 from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field, SecretStr
 
 from ...core.config import settings
 from ...core.database import Repository, db
@@ -13,6 +15,7 @@ from ...core.security import CurrentUser, decode, tokens
 from ...schemas.requests import Address, Credentials, Refresh, Signup, Verification
 from ...services.limits import limit
 from ...services.neon_identity import authenticate, exchange
+from ...services.storage import storage
 
 router = APIRouter(prefix="/auth")
 hasher = PasswordHasher()
@@ -169,4 +172,72 @@ async def logout(u: CurrentUser, response: Response) -> dict:
             uid=u["id"],
             sid=u["sid"],
         )
+    return {"ok": True}
+
+
+class Erasure(BaseModel):
+    confirmation: Literal["DELETE"]
+    password: SecretStr = Field(min_length=8, max_length=128)
+
+
+@router.post("/delete-account")
+async def erase(body: Erasure, u: CurrentUser, response: Response) -> dict:
+    uid = u["id"]
+    await limit("erase", str(uid), 4)
+    async with db() as s:
+        account = await s.one("SELECT neon_id FROM users WHERE id=:uid", uid=uid)
+        if account and account["neon_id"] is None and not settings.neon_auth_base_url:
+            account.update(
+                await s.one(
+                    "SELECT password_hash FROM users WHERE id=:uid AND neon_id IS NULL",
+                    uid=uid,
+                )
+            )
+    if not account or not (account.get("neon_id") or account.get("password_hash")):
+        raise HTTPException(401, "Session expired.")
+    subject = account["neon_id"]
+    if subject:
+        identity = await asyncio.to_thread(
+            exchange, "login", Credentials(email=u["email"], password=body.password)
+        )
+        if identity.get("status") in (429, 503):
+            raise HTTPException(
+                identity["status"], "Unable to confirm identity. Try again later."
+            )
+        if (
+            identity.get("id") != subject
+            or identity.get("emailVerified") is not True
+            or identity.get("email", "").lower() != u["email"].lower()
+        ):
+            raise HTTPException(403, "Unable to confirm your password.")
+    else:
+        try:
+            await asyncio.to_thread(
+                hasher.verify,
+                account["password_hash"],
+                body.password.get_secret_value(),
+            )
+        except VerificationError:
+            raise HTTPException(403, "Unable to confirm your password.") from None
+    async with db() as s:
+        await s.one("SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=uid)
+        docs = await s.rows("SELECT id FROM documents WHERE user_id=:uid", uid=uid)
+        result = await s.one(
+            "SELECT dm_erase(:uid,:sid,:subject) AS status",
+            uid=uid,
+            sid=u["sid"],
+            subject=subject,
+        )
+        if result["status"] == "subscription":
+            raise HTTPException(
+                409,
+                "Cancel your checkout or subscription under Plan before deleting your account.",
+            )
+        if result["status"] != "deleted":
+            raise HTTPException(401, "Session expired.")
+        for doc in docs:
+            await asyncio.to_thread(storage.delete, doc["id"])
+    response.delete_cookie(
+        COOKIE, path=PATH, secure=True, httponly=True, samesite="strict"
+    )
     return {"ok": True}

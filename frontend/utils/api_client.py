@@ -38,7 +38,9 @@ def api(method: str, path: str, stream: bool = False, **kwargs):
         if not result.ok:
             st.error(result.json()["detail"])
             if result.status_code in (402, 429) and pair:
-                st.page_link("pages/6_Billing.py", label="View plan and usage")
+                st.page_link(
+                    "pages/6_Billing.py", label="View limits and upgrade options"
+                )
             st.stop()
         return result if stream else result.json()
     except requests.RequestException:

@@ -69,7 +69,10 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | GET | /chat/{id} | Ordered history and citations |
 | GET | /documents/{id}/pages/{number} | Owner-only rendered PDF page. Optional chunk_id, offset, length and format=image or pdf |
 | POST | /summaries/{id} | short, detailed, bullets or sections |
-| GET | /usage, /admin | Personal meter or restricted aggregates |
+| GET | /usage | Current limits, reservations and up to six months of usage |
+| GET | /admin, /admin/costs | Admin totals and current UTC month estimates by account |
+| GET | /billing/receipts | Personal receipts for captured payments |
+| POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
 
 ## Verification
@@ -97,6 +100,12 @@ To capture a clean walkthrough, use a non-sensitive sample PDF. Show the Create 
 
 See [DEPLOYMENT.md](DEPLOYMENT.md). See [Phase A controls and recovery](PHASE_A.md) for worker, quota and access checks. Future features include shared workspaces, Google login and developer API keys.
 
+
+### Privacy, deletion and account costs
+
+Run migration 009 before deploying this version. It creates the session-scoped deletion function and a table of anonymous monthly totals so account removal cannot reset the shared AI budget. Use the database owner for migrations and the restricted web role for requests. Managed identities must belong to this application's Neon Auth branch. Deleting the identity affects every client using that identity.
+
+Read the [privacy policy](public/privacy.html) before uploading sensitive material. Under **Plan**, save receipts and cancel any checkout or recurring billing before using **Profile** to delete an account. Receipts acknowledge captured payments and do not serve as tax invoices. The admin cost view estimates model costs from recorded token ceilings, including unsettled reservations. It excludes hosting costs.
 
 ### Document tools
 

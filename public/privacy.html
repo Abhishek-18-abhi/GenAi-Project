@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy · DocuMind AI</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/favicon.svg" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">DocuMind AI</a
+      ><a href="/">Return to workspace</a>
+    </header>
+    <main class="policy">
+      <h1>Privacy policy</h1>
+      <p>
+        DocuMind uses information you provide to organize PDFs, answer
+        questions, generate summaries and manage your plan.
+      </p>
+      <h2>Your account and files</h2>
+      <p>
+        Neon Auth handles email, password and verification for the hosted app.
+        DocuMind stores your name, email, account identifier, sessions and role.
+        Your browser holds a session token in session storage and a secure
+        refresh cookie. Sign out on shared devices.
+      </p>
+      <p>
+        Neon Postgres stores uploaded files, extracted text including OCR,
+        searchable numerical representations of passages, summaries,
+        conversations and citations. Vercel hosts the app and processes indexing
+        jobs. During sign-in, credentials pass through the application to Neon
+        Auth.
+      </p>
+      <h2>AI and translations</h2>
+      <p>
+        Chat processes questions, recent messages and selected excerpts.
+        Summaries may process the full text. The hosted local model runs inside
+        the application. If the operator configures an external model, relevant
+        text is sent to that provider, possibly through Vercel AI Gateway.
+        Browser translation of English quotes uses on-device language packs.
+      </p>
+      <h2>Usage and payments</h2>
+      <p>
+        We count uploads, pages, questions and tokens to enforce limits.
+        Administrators can see email addresses and estimated model costs. Abuse
+        controls use keyed identifiers derived from IP addresses, accounts and
+        emails. Operational logs can include request IDs, routes, timings and
+        status codes.
+      </p>
+      <p>
+        When billing is enabled, Razorpay handles checkout. DocuMind stores
+        subscription details, payment identifiers, amounts, currency and status
+        to provide access and receipts.
+      </p>
+      <h2>Remove your information</h2>
+      <p>
+        Delete individual PDFs in Library. Whole-library conversations may still
+        contain earlier excerpts. To remove your account, save receipts and
+        cancel pending checkout or recurring billing in Plan. Open Profile,
+        enter your current password and type DELETE. This permanently removes
+        your login, sessions, PDFs, extracted text, vectors, summaries, chats,
+        usage and payment records from the active app database. Remaining paid
+        access ends immediately.
+      </p>
+      <p>
+        Anonymous monthly service totals remain. Temporary rate limits expire
+        separately. Deletion does not recall downloaded copies or immediately
+        remove infrastructure backups, service logs, verification emails or
+        records held by payment and model providers. Those services manage their
+        own retention. For help with a deletion problem, contact the operator of
+        your DocuMind instance. Never share a password, verification code or
+        private PDF in a public issue.
+      </p>
+    </main>
+  </body>
+</html>

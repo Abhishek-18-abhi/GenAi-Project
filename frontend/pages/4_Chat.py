@@ -112,6 +112,11 @@ if question:
                 item = json.loads(line)
                 if "error" in item:
                     st.error(item["error"])
+                    if item.get("status") in (402, 429):
+                        st.page_link(
+                            "pages/6_Billing.py",
+                            label="View limits and upgrade options",
+                        )
                     st.stop()
                 if "conversation_id" in item:
                     cid = item["conversation_id"]

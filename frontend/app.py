@@ -36,6 +36,11 @@ else:
         pages.append(
             st.Page("pages/7_Admin.py", title="Admin", icon=":material/monitoring:")
         )
+pages.append(
+    st.Page(
+        "pages/10_Privacy.py", title="Privacy policy", icon=":material/privacy_tip:"
+    )
+)
 page = st.navigation(pages)
 with st.sidebar:
     if "tokens" in st.session_state:

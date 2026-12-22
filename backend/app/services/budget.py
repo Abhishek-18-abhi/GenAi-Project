@@ -80,7 +80,8 @@ class Budget(LLMProvider):
                 raise HTTPException(409, "A new billing month started. Try again.")
             await s.rows("SELECT pg_advisory_xact_lock(740061)")
             row = await s.one(
-                """SELECT coalesce(sum(tokens),0) total, coalesce(sum(micros),0) spend,
+                """SELECT coalesce(sum(tokens),0) + coalesce((SELECT tokens FROM erased_usage WHERE month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0) total,
+            coalesce(sum(micros),0) + coalesce((SELECT micros FROM erased_usage WHERE month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0) spend,
             coalesce(sum(tokens) FILTER(WHERE user_id=:uid),0) personal,
             coalesce(sum(micros) FILTER(WHERE user_id=:uid),0) cost FROM ai_charges
             WHERE created_at>=date_trunc('month',now(),'UTC')""",

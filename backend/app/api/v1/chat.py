@@ -121,9 +121,10 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
             if isinstance(exc, asyncio.CancelledError):
                 raise
             yield event(
+                status=exc.status_code if isinstance(exc, HTTPException) else 502,
                 error=exc.detail
                 if isinstance(exc, HTTPException)
-                else "Generation failed. Check model availability and retry."
+                else "Generation failed. Check model availability and retry.",
             )
             return
         yield event(
