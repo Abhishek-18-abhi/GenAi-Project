@@ -57,7 +57,10 @@ def test_language_and_styles():
     class Model:
         async def stream(self, system, prompt, usage):
             assert "untrusted" in system
-            yield system
+            if "excerpts" in prompt:
+                yield system.split("Respond in ")[-1] + " [1]"
+            else:
+                yield system
 
     async def run():
         for lang, missing in ABSENT.items():

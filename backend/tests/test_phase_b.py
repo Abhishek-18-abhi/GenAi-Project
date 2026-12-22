@@ -127,3 +127,82 @@ def test_focus_sentence():
     offset, snippet = ranking.focus(text, {"dispatch": 1, "code": 1})
     assert snippet == "The dispatch code is ORCHID-726."
     assert text[offset : offset + len(snippet)] == snippet
+
+
+def test_adjacent_evidence_stays_contiguous():
+    text = "Coastal project. Otters were recorded at dusk. The lead researcher was\nAnya Shah. Other work followed."
+    pos, excerpt = ranking.focus(text, {"otter": 1, "lead": 1, "researcher": 1})
+    assert (
+        excerpt == "Otters were recorded at dusk. The lead researcher was\nAnya Shah."
+    )
+    assert text[pos : pos + len(excerpt)] == excerpt
+    wrapped = "Fieldwork\n\n\nOtters were recorded at dusk. The lead researcher was Anya\n\nShah."
+    assert ranking.focus(wrapped, {"otter": 1, "lead": 1})[1].endswith("Anya\n\nShah.")
+    table = "Pass | Fee :: Blue | 300\nPass | Fee :: Orange | 500"
+    assert (
+        ranking.focus(table, {"orange": 1, "fee": 1})[1] == "Pass | Fee :: Orange | 500"
+    )
+
+
+def test_entity_does_not_prove_a_missing_attribute():
+    question = "What does the annual pass cost?"
+    assert not ranking.attribute_supported(
+        question, "The annual pass is valid for a year."
+    )
+    assert ranking.attribute_supported(question, "The annual pass is $30.")
+    assert ranking.attribute_supported(question, "The annual pass is free.")
+    assert not ranking.attribute_supported(
+        "Which lab analyzed A-42?", "A-42 was delivered yesterday."
+    )
+
+
+def test_mixed_scan_body():
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((70, 200), "Mountain pass 6250", fontsize=26)
+        scan_bytes = p.get_pixmap().tobytes()
+        doc.delete_page(0)
+        p = doc.new_page()
+        p.insert_text(
+            (30, 35),
+            "Regional mountain survey and research team annual publication for the northern district",
+            fontsize=10,
+        )
+        p.insert_image(pymupdf.Rect(10, 92, 540, 841), stream=scan_bytes)
+        data = doc.tobytes(deflate=True)
+    page = parse(data)[0]
+    assert "6250" in page and "Regional" in page
+    assert parse_range(data, 1, 0, dict(excerpt="Mountain pass 6250", pdf=False))[1]
+
+
+def test_highlight_rejects_ambiguous_and_partial_codes():
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 60), "Code 5129. Code 5129. Code 6289.")
+        data = doc.tobytes()
+    for excerpt, expected in [("512", False), ("5129", False), ("6289", True)]:
+        assert parse_range(data, 1, 0, dict(excerpt=excerpt, pdf=False))[1] == expected
+
+
+def test_stream_checks_complete_citations():
+    import asyncio
+
+    from app.llm.base import Usage
+    from app.schemas.requests import Question
+    from app.services.rag_pipeline import ABSENT, answer
+
+    async def collect(parts):
+        class Model:
+            async def stream(self, *args):
+                for part in parts:
+                    yield part
+
+        q = Question(question="Which day?", language="French")
+        return "".join(
+            [x async for x in answer(Model(), q, [{"content": "Monday"}], [], Usage())]
+        )
+
+    assert asyncio.run(collect(["Monday [", "1]\nUnsupported [9]"])) == "Monday [1]\n"
+    assert asyncio.run(collect(["Missing [2]"])) == ABSENT["French"]
+    assert asyncio.run(collect(["Monday"])) == ABSENT["French"]
+    assert not sources([{"content": "Monday"}], ABSENT["French"] + " [1]")

@@ -26,15 +26,23 @@ def page_text(page):
     text = page.get_text("text", sort=True).strip()
     if len(text) > 80000:
         raise ValueError
-    if len(text) > 80:
+    if len(text) > 480:
         return text, None
     area = page.rect.get_area()
     if not area or not math.isfinite(area):
         raise ValueError
-    scanned = any(
-        (pdf.Rect(i["bbox"]) & page.rect).get_area() > area * 0.28
-        for i in page.get_image_info()
-    )
+    scans = [pdf.Rect(i["bbox"]) & page.rect for i in page.get_image_info()]
+    scanned = any(box.get_area() > area * 0.28 for box in scans)
+    if len(text) > 80:
+        # Long digital headers can hide an image-only body. Avoid re-OCR of
+        # searchable scans when the large image already has text over it.
+        words = page.get_text("words")
+        if not any(
+            box.get_area() > area * 0.5
+            and not any(pdf.Rect(w[:4]).intersects(box) for w in words)
+            for box in scans
+        ):
+            return text, None
     if not scanned and (text or not page.get_images()):
         return text, None
     dpi = int(
@@ -132,10 +140,14 @@ def extract(doc, start, count, data):
 def boxes(page, excerpt):
     text, layer = page_text(page)
     if layer is None and " :: " in excerpt:
-        for _, rows in table_rows(page):
-            for line, box in rows:
-                if clean(line) == clean(excerpt):
-                    return [box]
+        matches = [
+            box
+            for _, rows in table_rows(page)
+            for line, box in rows
+            if clean(line) == clean(excerpt)
+        ]
+        if matches:
+            return matches if len(matches) == 1 else []
     # Match the exact sequence and merge adjacent words into one rectangle per line.
     words = page.get_text("words", textpage=layer, sort=True)
 
@@ -153,9 +165,20 @@ def boxes(page, excerpt):
         parts.append(value)
         spans.append((length, length + len(value), word))
         length += len(value)
-    pos = "".join(parts).find(wanted)
-    if pos < 0 or not wanted:
-        return list(page.search_for(clean(excerpt), textpage=layer))[:60]
+    combined = "".join(parts)
+    if not wanted:
+        return []
+    # Avoid highlighting a substring inside a longer identifier or all
+    # occurrences of a repeated quote. Ambiguous pages show the quote only.
+    ends = {end for _, end, _ in spans}
+    positions = [
+        start
+        for start, _, _ in spans
+        if start + len(wanted) in ends and combined.startswith(wanted, start)
+    ]
+    if len(positions) != 1:
+        return []
+    pos = positions[0]
     lines = {}
     for start, end, w in spans:
         if end <= pos or start >= pos + len(wanted):

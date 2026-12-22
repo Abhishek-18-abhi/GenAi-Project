@@ -5,6 +5,7 @@ from collections import Counter
 from math import log
 
 from .embeddings import embed
+from .untrusted import screened
 
 STOP = frozenset(
     """a an and are as at be been by can could did do does for from had has have how i in into
@@ -39,46 +40,120 @@ def fuse(dense, sparse, limit=12):
     return sorted(rows.values(), key=lambda r: (-r["rrf"], str(r["id"])))[:limit]
 
 
+def concepts(text):
+    """Normalize simple English plurals for matching only. Keep source text intact."""
+    return {singular(w) for w in tokens(text)}
+
+
+def singular(w):
+    if (
+        len(w) >= 4
+        and w.isascii()
+        and w.isalpha()
+        and w.endswith("s")
+        and not w.endswith(("ss", "us", "is", "ics"))
+    ):
+        return w[:-3] + "y" if w.endswith("ies") and len(w) > 5 else w[:-1]
+    return w
+
+
 def focus(text, weights):
-    """Choose a contiguous excerpt, favoring adjacent hits over isolated mentions."""
-    sentences = list(re.finditer(r"[^\n.!?]+(?:[.!?]+|$|\n)|[.!?]+", text))
-    best = (-1, 0, 0)
-    for item in sentences:
-        start, end = item.span()
-        for left in range(start, end, 400):
-            right = min(end, left + 640)
-            found = set(tokens(text[left:right])) & weights.keys()
-            score = sum(weights[w] for w in found)
-            if score > best[0]:
-                best = (score, left, right)
-    _, left, right = best
-    # Keep a table's column headings and short neighboring context with the row.
-    first = text.rfind("\n", 0, left) + 1
-    last = text.find("\n", left)
-    line = text[first : last if last >= 0 else len(text)]
-    if " :: " in line and "|" in line and len(line) <= 820:
-        left, right = first, first + len(line)
-    elif right - left < 220:
-        sentence = text[left:right].strip()
-        complete = (
-            sentence.endswith((".", "!", "?"))
-            and len(sentence) >= 24
-            and sentence[:1].isupper()
-        )
-        if not complete:
-            left = max(0, left - 160)
-            right = min(len(text), right + 200)
+    """Find the shortest supporting span within three adjacent sentences."""
+    units = []
+    best = (-1, 0)
+    bounds = (0, 0)
+    # Soft wraps in prose must not cut off the value following a matching field.
+    lines = list(re.finditer(r"[^\n]+", text))
+    spans = []
+    for line in lines:
+        table = " :: " in line[0] and "|" in line[0]
+        if (
+            spans
+            and not table
+            and not spans[-1][2]
+            and line.start() <= spans[-1][1] + 2
+            and not text[: spans[-1][1]].rstrip().endswith((".", "!", "?"))
+            and (line[0][:1].islower() or spans[-1][1] - spans[-1][0] >= 35)
+        ):
+            spans[-1] = spans[-1][0], line.end(), False
+        else:
+            spans.append((line.start(), line.end(), table))
+    for base, stop, table in spans:
+        if table:
+            units.clear()
+        pattern = r".+" if table else r".+?(?:[.!?]+(?=\s|$)|$)"
+        for sentence in re.finditer(pattern, text[base:stop], re.DOTALL):
+            start = base + sentence.start()
+            end = base + sentence.end()
+            if not screened(sentence[0]):
+                units.clear()
+                continue
+            for left in range(start, end, 400):
+                right = min(end, left + (820 if table else 640))
+                found = concepts(text[left:right]) & weights.keys()
+                units.append((left, found))
+                units = units[-3:]
+                hits = set()
+                for begin, matched in reversed(units):
+                    if right - begin > 820:
+                        break
+                    hits.update(matched)
+                    if not matched and begin != left:
+                        continue
+                    score = (sum(weights[w] for w in sorted(hits)), begin - right)
+                    if score > best and hits:
+                        best = score
+                        bounds = begin, right
+                if right == end:
+                    break
+        if table:
+            units.clear()
+    if best[0] < 0:
+        # Keep a semantic candidate for questions with no literal matches.
+        return 0, text[:640].rstrip()
+    left, right = bounds
     value = text[left:right]
-    left += len(value) - len(value.lstrip())
-    return left, value.strip()
+    return left + len(value) - len(value.lstrip()), value.strip()
+
+
+_PRICE = re.compile(r"[$€£¥₹]\s*\d|\d\s*(?:usd|inr|eur|dollars?|rupees?)\b", re.I)
+
+
+def attribute_supported(question, passage):
+    """A subject match is insufficient when the requested field is absent."""
+    query = concepts(question)
+    evidence = concepts(passage)
+    if query & {"price", "cost", "fee", "premium"} and not (
+        evidence
+        & {
+            "price",
+            "cost",
+            "fee",
+            "premium",
+            "charge",
+            "fare",
+            "free",
+            "rate",
+            "pricing",
+            "priced",
+            "pay",
+        }
+        or _PRICE.search(passage)
+    ):
+        return False
+    if query & {"laboratory", "lab"} and not (
+        evidence & {"laboratory", "lab", "tested", "analyzed", "analysed", "assayed"}
+    ):
+        return False
+    return True
 
 
 def rerank(question, vector, rows, minimum, threshold, limit=5):
     if not rows:
         return []
-    words = terms(question)
+    words = list(dict.fromkeys(singular(word) for word in terms(question)))
     identifiers = set(re.findall(r"\b[a-z]{1,12}[-_]\d+\b", question.casefold()))
-    counts = Counter(w for r in rows for w in set(tokens(r["content"])) if w in words)
+    counts = Counter(w for r in rows for w in concepts(r["content"]) if w in words)
     weights = {w: 1 + log((len(rows) + 1) / (1 + counts[w])) for w in words}
     excerpts = [focus(r["content"], weights) for r in rows]
     # BGE uses a short passage on the second pass, independent of the stored chunk mean.
@@ -86,7 +161,13 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
     ranked = []
     for row, (offset, value), other in zip(rows, excerpts, vectors, strict=True):
         similarity = sum(x * y for x, y in zip(vector, other, strict=True))
-        available = set(tokens(value))
+        if (
+            not value
+            or screened(value) != value
+            or not attribute_supported(question, value)
+        ):
+            continue
+        available = concepts(value)
         coverage = sum(weight for w, weight in weights.items() if w in available) / (
             sum(weights.values()) or 1
         )
@@ -96,7 +177,7 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
             continue
         if any(w.isdigit() and w not in available for w in words):
             continue
-        phrase = len(words) > 1 and " ".join(words) in " ".join(tokens(value))
+        phrase = len(words) > 1 and " ".join(terms(question)) in " ".join(tokens(value))
         affinity = 0.74 * similarity + 0.26 * (row["score"] or 0)
         relevance = (
             0.66 * affinity + 0.25 * coverage + 0.05 * phrase + 0.04 * row["rrf"] * 30.5
@@ -108,7 +189,11 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
         ):
             continue
         # An entity match alone is weak evidence when other query terms are absent.
-        if coverage < 0.98 and affinity < 0.63:
+        if (
+            coverage < 0.98
+            and affinity < 0.63
+            and not (coverage >= 0.64 and len(available.intersection(words)) >= 3)
+        ):
             continue
         if coverage < 0.35 and affinity < 0.72:
             continue
