@@ -18,10 +18,13 @@ from ..core.database import db
 from ..schemas.requests import Address, Credentials, Verification
 
 
-def exchange(action: str, body: Credentials | Address) -> dict:
+def exchange(action: str, body: Credentials | Address | dict) -> dict:
     """Pass credentials via a private pipe, never argv, log messages or a shell."""
-    credentials = body.model_dump()
-    credentials["email"] = body.email.lower()
+    if isinstance(body, dict):
+        credentials = body
+    else:
+        credentials = body.model_dump()
+        credentials["email"] = body.email.lower()
     if isinstance(body, Credentials):
         credentials["password"] = body.password.get_secret_value()
     elif isinstance(body, Verification):
@@ -91,6 +94,10 @@ async def authenticate(action: str, body: Credentials) -> UUID:
                 else "Check your details or sign in to an existing account.",
             )
         raise HTTPException(503, "Neon authentication unavailable.")
+    return await profile_id(identity)
+
+
+async def profile_id(identity: dict) -> UUID:
     if identity.get("emailVerified") is not True:
         raise HTTPException(403, "Verify your email before signing in.")
     try:

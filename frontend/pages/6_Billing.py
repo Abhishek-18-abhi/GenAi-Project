@@ -18,6 +18,9 @@ st.caption(
     f"{usage['tokens_used']:,} model tokens · {usage['pages_processed']:,} pages"
 )
 a = data["activity"]
+st.caption(
+    f"Workspaces owned · {a.get('owned_spaces', 0)} / 10 · Active developer keys · {a.get('active_keys', 0)}"
+)
 for label, used, maximum in [
     ("Token budget", a["budget_tokens"], usage["monthly_tokens"]),
     ("Storage (MB)", round(a["storage_bytes"] / 1048576, 2), usage["stored_mb"]),
@@ -39,7 +42,7 @@ for col, item in zip(st.columns(3), data["plans"]):
     with col.container(border=True):
         st.subheader(item["name"])
         if not item["active"]:
-            st.caption("Shared workspaces coming soon")
+            st.caption("This paid plan is currently unavailable.")
             continue
         st.write(f"{item['monthly_documents']} PDFs / month")
         st.write(f"{item['max_pages']} pages · {item['max_mb']} MB each")

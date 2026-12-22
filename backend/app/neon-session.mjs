@@ -20,7 +20,13 @@ async function exchange() {
   if (target.protocol !== "https:") throw new Error();
   const jar = new Map();
   globalThis.fetch = async (input, init) => {
-    const req = new Request(input, init);
+    let req = new Request(input, init);
+    // The SDK normally forwards this query parameter in a browser.
+    const url = new URL(req.url);
+    if (action === "google-finish" && url.pathname.endsWith("/get-session")) {
+      url.searchParams.set("neon_auth_session_verifier", credentials.verifier);
+      req = new Request(url, req);
+    }
     if (new URL(req.url).origin !== target.origin) throw new Error();
     req.headers.set("Origin", origin);
     if (jar.size)
@@ -40,6 +46,22 @@ async function exchange() {
     return response;
   };
   const auth = createAuthClient(baseURL);
+  if (action === "google-start") {
+    const callback = new URL("/", origin);
+    callback.searchParams.set("dm_state", credentials.state);
+    const { data, error } = await auth.signIn.social({
+      provider: "google", callbackURL: callback.href, disableRedirect: true,
+    });
+    if (error || !data?.url) return failure(error);
+    return {url:data.url};
+  }
+  if (action === "google-finish") {
+    const { data, error } = await auth.getSession({query:{disableCookieCache:true}});
+    if (error || !data?.user || !data.session) return {error:"NO_SESSION"};
+    const {id,name,email,emailVerified}=data.user;
+    await auth.signOut();
+    return {id,name,email,emailVerified};
+  }
   if (action === "send" || action === "verify") {
     const { email, otp } = credentials;
     const result =

@@ -1,7 +1,9 @@
 """Password-based identity and revocable sessions."""
 
 import asyncio
+import secrets
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
@@ -15,7 +17,7 @@ from ...core.security import CurrentUser, decode, tokens
 from ...schemas.requests import Address, Credentials, Refresh, Signup, Verification
 from ...services.billing_service import release_unlinked
 from ...services.limits import limit
-from ...services.neon_identity import authenticate, exchange
+from ...services.neon_identity import authenticate, exchange, profile_id
 from ...services.storage import storage
 
 router = APIRouter(prefix="/auth")
@@ -176,13 +178,84 @@ async def logout(u: CurrentUser, response: Response) -> dict:
     return {"ok": True}
 
 
+class GoogleProof(BaseModel):
+    state: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+    verifier: SecretStr = Field(min_length=8, max_length=4096)
+
+
+@router.get("/google")
+async def google_config():
+    return {
+        "enabled": bool(
+            settings.neon_auth_base_url and settings.auth_origin.startswith("https://")
+        )
+    }
+
+
+@router.post("/google/start")
+async def google_start(response: Response):
+    if not (await google_config())["enabled"]:
+        raise HTTPException(404, "Google sign-in unavailable.")
+    state = secrets.token_urlsafe(32)
+    result = await asyncio.to_thread(exchange, "google-start", {"state": state})
+    target = urlsplit(result.get("url", ""))
+    trusted = urlsplit(settings.neon_auth_base_url)
+    if target.scheme != "https" or target.netloc not in (
+        trusted.netloc,
+        "accounts.google.com",
+    ):
+        raise HTTPException(503, "Google sign-in unavailable. Try email login.")
+    response.set_cookie(
+        "dm_oauth",
+        state,
+        max_age=600,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path=PATH,
+    )
+    return {"url": result["url"], "state": state}
+
+
+async def google_identity(proof: GoogleProof, request: Request, response: Response):
+    cookie = request.cookies.get("dm_oauth", "")
+    if not settings.neon_auth_base_url or not secrets.compare_digest(
+        proof.state.encode(), cookie.encode()
+    ):
+        raise HTTPException(403, "Restart Google sign-in in this tab.")
+    result = await asyncio.to_thread(
+        exchange, "google-finish", {"verifier": proof.verifier.get_secret_value()}
+    )
+    if (
+        not result.get("id")
+        or not result.get("email")
+        or result.get("emailVerified") is not True
+    ):
+        raise HTTPException(403, "Google verification failed. Start again.")
+    response.delete_cookie(
+        "dm_oauth", path=PATH, secure=True, httponly=True, samesite="lax"
+    )
+    return result
+
+
+@router.post("/google/finish")
+async def google_finish(body: GoogleProof, request: Request, response: Response):
+    identity = await google_identity(body, request, response)
+    uid = await profile_id(identity)
+    async with db() as s:
+        return await issue(s, uid, request, response)
+
+
 class Erasure(BaseModel):
     confirmation: Literal["DELETE"]
-    password: SecretStr = Field(min_length=8, max_length=128)
+    password: SecretStr | None = Field(default=None, min_length=8, max_length=128)
+    google: GoogleProof | None = None
 
 
 @router.post("/delete-account")
-async def erase(body: Erasure, u: CurrentUser, response: Response) -> dict:
+async def erase(
+    body: Erasure, u: CurrentUser, request: Request, response: Response
+) -> dict:
     uid = u["id"]
     await limit("erase", str(uid), 4)
     async with db() as s:
@@ -197,7 +270,13 @@ async def erase(body: Erasure, u: CurrentUser, response: Response) -> dict:
     if not account or not (account.get("neon_id") or account.get("password_hash")):
         raise HTTPException(401, "Session expired.")
     subject = account["neon_id"]
-    if subject:
+    if body.google and subject:
+        proof = await google_identity(body.google, request, response)
+        if proof["id"] != subject or proof["email"].lower() != u["email"].lower():
+            raise HTTPException(403, "Confirm with the same Google account.")
+    elif not body.password:
+        raise HTTPException(422, "Confirm your current password or Google account.")
+    elif subject:
         identity = await asyncio.to_thread(
             exchange, "login", Credentials(email=u["email"], password=body.password)
         )

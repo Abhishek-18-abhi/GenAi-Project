@@ -38,6 +38,8 @@ async def account(u: CurrentUser) -> dict:
                 """SELECT
                 ((SELECT coalesce(sum(size_bytes),0) FROM documents WHERE user_id=:uid)
                 +(SELECT coalesce(sum(size_bytes),0) FROM upload_intents WHERE user_id=:uid AND expires_at>now()))::bigint AS storage_bytes,
+                (SELECT count(*) FROM developer_keys WHERE owner_id=:uid AND expires_at>now()) AS active_keys,
+                (SELECT count(*) FROM workspaces WHERE owner_id=:uid) AS owned_spaces,
                 count(*) FILTER(WHERE operation LIKE 'summary%' AND created_at>=date_trunc('day',now(),'UTC')) AS summaries_today,
                 coalesce(sum(tokens),0)::bigint AS budget_tokens,coalesce(sum(micros),0)::bigint AS budget_micros
                 FROM ai_charges WHERE user_id=:uid AND created_at>=date_trunc('month',now(),'UTC')""",

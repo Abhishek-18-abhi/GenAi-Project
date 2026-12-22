@@ -21,6 +21,8 @@
       <h2>Your account and files</h2>
       <p>
         Neon Auth handles email, password and verification for the hosted app.
+        If you choose Google, Google and Neon process your sign-in. DocuMind
+        receives your verified account identifier, name and email.
         DocuMind stores your name, email, account identifier, sessions and role.
         Your browser holds a session token in session storage and a secure
         refresh cookie. Sign out on shared devices.
@@ -31,6 +33,22 @@
         conversations and citations. Vercel hosts the app and processes indexing
         jobs. During sign-in, credentials pass through the application to Neon
         Auth.
+      </p>
+      <h2>Workspaces and developer keys</h2>
+      <p>
+        Invitations are addressed to existing accounts. Workspace owners see
+        invited email addresses and acceptance status. Members see the owner's
+        name. Accepting gives read access to extracted text and filenames for
+        current and future PDFs the owner shares there. Readers can copy text.
+        Owners can stop sharing or remove readers. Readers can leave. Changes
+        affect future requests and cannot recall copies.
+      </p>
+      <p>
+        Developer keys allow access to your own ready document metadata and,
+        for page keys, extracted text. Keys are shown once. We store a keyed
+        digest, scope, label, expiration, use count and last use time. Revoke
+        keys from Profile. Deleting your account removes keys, invitations,
+        memberships and owned workspaces. Other owners keep their original files.
       </p>
       <h2>AI and translations</h2>
       <p>
@@ -58,7 +76,7 @@
         Delete individual PDFs in Library. Whole-library conversations may still
         contain earlier excerpts. To remove your account, save receipts and
         cancel pending checkout or recurring billing in Plan. Open Profile,
-        enter your current password and type DELETE. This permanently removes
+        confirm your current password or Google identity and type DELETE. This permanently removes
         your login, sessions, PDFs, extracted text, vectors, summaries, chats,
         usage and payment records from the active app database. Remaining paid
         access ends immediately.

@@ -1,0 +1,209 @@
+"""Use disposable users and records on an isolated migration 011 database."""
+
+import asyncio
+import os
+import secrets
+from uuid import uuid4
+
+import psycopg
+import pytest
+from app.api.v1 import auth
+from app.core.config import settings
+from app.core.database import engine
+from app.main import app
+from fastapi import HTTPException, Response
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+
+def test_google_binding(monkeypatch):
+    monkeypatch.setattr(settings, "neon_auth_base_url", "https://auth.example.org")
+    monkeypatch.setattr(settings, "auth_origin", "https://example.org")
+    response = Response()
+    monkeypatch.setattr(
+        auth, "exchange", lambda *_: {"url": "https://evil.example.org/"}
+    )
+    with pytest.raises(HTTPException):
+        asyncio.run(auth.google_start(response))
+    monkeypatch.setattr(
+        auth, "exchange", lambda *_: {"url": "https://auth.example.org/init"}
+    )
+    state = asyncio.run(auth.google_start(response))["state"]
+    assert state in response.headers["set-cookie"]
+    proof = auth.GoogleProof(state=state, verifier=secrets.token_urlsafe())
+
+    def finish(value):
+        request = Request(
+            {"type": "http", "headers": [(b"cookie", ("dm_oauth=" + value).encode())]}
+        )
+        return asyncio.run(auth.google_identity(proof, request, response))
+
+    identity = dict(id=str(uuid4()), email="qa@example.org", emailVerified=False)
+    monkeypatch.setattr(auth, "exchange", lambda *_: identity)
+    with pytest.raises(HTTPException):
+        finish(state)
+    identity["emailVerified"] = True
+    with pytest.raises(HTTPException):
+        finish("wrong")
+    assert finish(state) == identity
+
+
+@pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Isolated Neon only")
+def test_access(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "neon_auth_base_url", "")
+    monkeypatch.setattr(settings, "storage", tmp_path)
+    accounts = [uuid4().hex + "@example.org" for _ in range(3)]
+    password = secrets.token_urlsafe()
+    with (
+        TestClient(
+            app, base_url="https://testserver", raise_server_exceptions=False
+        ) as c,
+        psycopg.connect(
+            os.environ.get("TEST_OWNER_URL")
+            or settings.database_url.get_secret_value(),
+            autocommit=True,
+        ) as conn,
+    ):
+
+        def api(h, path, method="GET", status=200, **payload):
+            res = c.request(method, "/api/v1/" + path, headers=h, json=payload or None)
+            assert res.status_code == status, (method, path, res.status_code)
+            return res.json()
+
+        identities = {}
+        if os.getenv("TEST_OWNER_URL"):
+            # Restricted role cannot read or write local password hashes.
+            # Seed managed subjects as fixture owner and use the normal SDK exchange boundary.
+            from app.services import neon_identity
+
+            monkeypatch.setattr(
+                settings, "neon_auth_base_url", "https://auth.example.org"
+            )
+
+            def verified(action, body):
+                email = body.email if hasattr(body, "email") else body["verifier"]
+                return identities[email]
+
+            monkeypatch.setattr(neon_identity, "exchange", verified)
+            monkeypatch.setattr(auth, "exchange", verified)
+
+        def signup(email):
+            if os.getenv("TEST_OWNER_URL"):
+                subject = uuid4()
+                conn.execute(
+                    """INSERT INTO neon_auth."user"(id,email,name,"emailVerified","createdAt","updatedAt")
+                    VALUES(%s,%s,'QA',true,now(),now())""",
+                    (subject, email),
+                )
+                identities[email] = dict(
+                    id=str(subject), email=email, emailVerified=True, name="QA"
+                )
+                state = secrets.token_urlsafe(32)
+                c.cookies.set("dm_oauth", state)
+                result = api(
+                    {}, "auth/google/finish", "POST", state=state, verifier=email
+                )
+                return {"Authorization": "Bearer " + result["access_token"]}
+            result = api(
+                {},
+                "auth/signup",
+                "POST",
+                201,
+                email=email,
+                name="Test",
+                password=password,
+            )
+            return {"Authorization": "Bearer " + result["access_token"]}
+
+        def doc(owner):
+            did = uuid4()
+            conn.execute(
+                "INSERT INTO documents(id,user_id,filename,storage_key,status,size_bytes,page_count) VALUES(%s,%s,'demo.pdf',%s,'ready',10,1)",
+                (did, owner, str(did)),
+            )
+            conn.execute(
+                "INSERT INTO document_pages(user_id,document_id,page_number,content) VALUES(%s,%s,1,'sample')",
+                (owner, did),
+            )
+            return str(did)
+
+        try:
+            a, b, c_user = map(signup, accounts)
+            uid, bid = [api(h, "auth/me")["id"] for h in (a, b)]
+            did, private, foreign = doc(uid), doc(uid), doc(bid)
+            wid = api(a, "workspaces", "POST", 201, name="Readers")["id"]
+            path = "workspaces/" + wid
+            docs = path + "/documents/"
+            page = docs + did + "/pages/1"
+            api(a, docs + did, "POST")
+            api(a, docs + foreign, "POST", 404)
+            api(a, path + "/members", "POST", email=accounts[1])
+            assert not api(b, "workspaces")[0]["accepted"]
+            api(b, page, status=404)
+            api(c_user, path + "/accept", "POST", 404)
+            api(b, path + "/accept", "POST")
+            assert api(b, page)["content"] == "sample"
+            assert len(api(b, path)["documents"]) == 1
+            api(b, docs + private + "/pages/1", status=404)
+            api(b, docs + did, "DELETE", 404)
+            api(b, path, "DELETE", 404)
+            key = api(a, "keys", "POST", 201, name="list")
+            head = {"X-API-Key": key["key"]}
+            route = "developer/documents"
+            assert len(api(head, route)["items"]) == 2
+            api(head, route + "/" + did + "/pages/1", status=401)
+            api(head, "auth/me", status=401)
+            api(b, "keys/" + key["id"], "DELETE", 404)
+            conn.execute(
+                "UPDATE developer_keys SET expires_at=now()-interval '1 minute' WHERE id=%s",
+                (key["id"],),
+            )
+            api(head, route, status=401)
+            api(a, "keys/" + key["id"], "DELETE")
+            api(head, route, status=401)
+            new = api(a, "keys", "POST", 201, name="pages", scope="pages", days=7)
+            head = {"X-API-Key": new["key"]}
+            assert api(head, route + "/" + did + "/pages/1")["content"] == "sample"
+            api(head, route + "/" + foreign + "/pages/1", status=404)
+            assert new["key"] not in str(api(a, "keys"))
+            api(a, docs + did, "DELETE")
+            api(b, page, status=404)
+            api(a, docs + did, "POST")
+            api(a, path + "/members/" + bid, "DELETE")
+            api(b, page, status=404)
+            if identities:
+                for email, status in ((accounts[1], 403), (accounts[0], 200)):
+                    state = secrets.token_urlsafe(32)
+                    c.cookies.set("dm_oauth", state)
+                    api(
+                        a,
+                        "auth/delete-account",
+                        "POST",
+                        status,
+                        google=dict(state=state, verifier=email),
+                        confirmation="DELETE",
+                    )
+            else:
+                api(
+                    a,
+                    "auth/delete-account",
+                    "POST",
+                    password=password,
+                    confirmation="DELETE",
+                )
+            api(head, route, status=401)
+            for name in ("workspaces", "workspace_docs", "developer_keys"):
+                assert not conn.execute(
+                    "SELECT 1 FROM " + name + " WHERE owner_id=%s", (uid,)
+                ).fetchone()
+        finally:
+            c.portal.call(engine.dispose)
+            conn.execute(
+                "DELETE FROM documents WHERE user_id IN (SELECT id FROM users WHERE email=ANY(%s))",
+                (accounts,),
+            )
+            conn.execute("DELETE FROM users WHERE email=ANY(%s)", (accounts,))
+            if identities:
+                conn.execute(
+                    'DELETE FROM neon_auth."user" WHERE email=ANY(%s)', (accounts,)
+                )

@@ -143,6 +143,7 @@ function auth(signup) {
  <label for="pass">Password</label><input type="password" id="pass" minlength="8" maxlength="128" autocomplete="${signup ? "new" : "current"}-password" placeholder="At least 8 characters" required>
  <button type="submit" class="primary">${signup ? "Create account" : "Sign in"} &nbsp; →</button>
  <button type="button" id="switch" class="plain">${signup ? "Already registered? Sign in" : "New here? Create account"}</button><button type="button" id="verify-link" class="plain">Verify an existing email</button></form></div>`;
+  googleButton($("login"),false);
   click("switch", () => auth(!signup));
   click("verify-link", () => {
     if (!$("email").reportValidity()) return;
@@ -194,18 +195,60 @@ async function verify(email) {
   });
   await send();
 }
+async function googleButton(container, erase) {
+  try {
+    const config = await api("auth/google");
+    if (!config.enabled || !container.isConnected) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = erase ? "Verify with Google instead" : "Continue with Google";
+    button.onclick = () => run(async () => {
+      const {state, url} = await api("auth/google/start", "POST");
+      sessionStorage.setItem("dm_google", JSON.stringify({state, erase}));
+      location.assign(url);
+    }, button);
+    container.append(button);
+  } catch { /* Keep email login available. */ }
+}
+
+async function boot() {
+  const query = new URLSearchParams(location.search);
+  if (!query.has("dm_state") && !query.has("neon_auth_session_verifier")) return start();
+  history.replaceState(null, "", location.pathname);
+  const pending = JSON.parse(sessionStorage.getItem("dm_google") || "null");
+  sessionStorage.removeItem("dm_google");
+  const proof = {state:query.get("dm_state"),verifier:query.get("neon_auth_session_verifier")};
+  if (!pending || !proof.verifier || pending.state !== proof.state) {
+    await start();
+    return notify("Google sign-in expired or cancelled. Please try again.");
+  }
+  if (pending.erase) {
+    await start();
+    if (me && tokens) profile(proof);
+    return;
+  }
+  try {
+    save(await api("auth/google/finish", "POST", proof, false, false));
+  } catch (e) {
+    auth(false);
+    return notify(e.message);
+  }
+  await start();
+}
+
 async function start() {
   if (!tokens) return auth(false);
   me = await api("auth/me");
   account.innerHTML = '<button id="profile" class="plain"></button>';
   $("profile").textContent = me.name;
-  click("profile", profile);
+  click("profile", () => profile());
   const links = {
     Library: library,
     Upload: upload,
     Chat: chat,
     Summaries: summaries,
     Tools: tools,
+    Workspaces: spaces,
     Plan: billing,
   };
   if (me.role === "admin") links.Admin = admin;
@@ -1122,6 +1165,7 @@ async function billing() {
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
  ${meters(u, activity)}
+ <p>Workspaces owned · ${Number(activity.owned_spaces || 0)} / 10 &nbsp; Active developer keys · ${Number(activity.active_keys || 0)}</p>
  <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
  <h2>Plans</h2>
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
@@ -1168,16 +1212,24 @@ async function billing() {
     });
   }
 }
-function profile() {
+function profile(proof = null) {
   show(
     "",
-    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><button id="logout">Sign out</button></div>
- <details><summary class="danger">Delete my account and all data</summary>
- <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="keys">Developer keys</button><button id="logout">Sign out</button></div></div>
+ <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
+ <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces, API keys and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
  <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
  <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
  <button class="danger" type="submit">Permanently delete account</button></form></details>`,
   );
+  click("keys", developerKeys);
+  if (proof) {
+    $("eraseDetails").open = true;
+    $("erasePassword").required = false;
+    $("erasePassword").hidden = true;
+    document.querySelector('label[for="erasePassword"]').textContent = "Google confirmation will be checked on submission.";
+    $("confirmDelete").focus();
+  } else googleButton($("erase"),true);
   form("erase", async () => {
     if (
       !confirm(
@@ -1188,7 +1240,7 @@ function profile() {
     const password = $("erasePassword").value;
     $("erasePassword").value = "";
     await api("auth/delete-account", "POST", {
-      password,
+      ...(proof ? {google:proof} : {password}),
       confirmation: $("confirmDelete").value,
     });
     reset();
@@ -1214,9 +1266,10 @@ async function admin() {
   async function draw(offset) {
     const { items, more } = await api("admin/costs?offset=" + offset);
     node.innerHTML = dataGrid(
-      ["Account", "Tokens", "Estimated USD", "Unsettled"],
+      ["Account", "AI requests", "Tokens", "Estimated USD", "Unsettled"],
       items.map((i) => [
         i.email,
+        i.requests,
         i.tokens,
         Number(i.estimated_usd).toFixed(6),
         i.unsettled,
@@ -1226,4 +1279,136 @@ async function admin() {
   }
   await draw(0);
 }
-run(start);
+function accessRow(parent, title, detail, actions) {
+  const row = document.createElement("section");
+  row.className = "item row";
+  row.innerHTML = `<div><strong>${esc(title)}</strong><br><small>${esc(detail)}</small></div><div class="actions"></div>`;
+  for (const [label, action] of actions) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => run(action, button);
+    row.lastElementChild.append(button);
+  }
+  parent.append(row);
+}
+
+async function developerKeys(fresh) {
+  show("", `<h1>Developer keys</h1>
+    <p>Read-only access to your own ready documents. Use the X-API-Key header on <code>/api/v1/developer/documents</code>. Keep keys on a trusted server.</p>
+    <section class="panel no-print" id="secret" hidden><strong>Save this key now. It is shown once.</strong>
+    <input readonly id="oneKey" aria-label="New developer key"><div class="actions"><button id="copyKey">Copy</button><button id="dismissKey">Hide permanently</button></div></section>
+    <form class="panel" id="makeKey"><div class="options"><div><label for="keyName">Name</label><input id="keyName" required maxlength="60"></div>
+    <div><label for="scope">Access</label><select id="scope"><option value="metadata">Document metadata</option><option value="pages">Metadata and extracted page text</option></select></div>
+    <div><label for="days">Expires after</label><select id="days"><option>7</option><option selected>30</option><option>90</option></select></div></div>
+    <button class="primary" type="submit">Create key</button></form><h2>Issued keys</h2><div id="issued"></div>`);
+  if (fresh) {
+    $("secret").hidden = false;
+    $("oneKey").value = fresh;
+
+    click("copyKey", async () => {
+      await navigator.clipboard.writeText($("oneKey").value);
+      notify("Key copied.");
+    });
+    click("dismissKey", () => $("secret").remove());
+  }
+  const issued = $("issued");
+  form("makeKey", async () => {
+    const result = await api("keys","POST",{name:$("keyName").value.trim(),scope:$("scope").value,days:Number($("days").value)});
+    if (issued.isConnected) await developerKeys(result.key);
+  });
+  for (const k of await api("keys")) {
+    accessRow(issued,k.name,`${k.scope} · ${k.calls} calls · ${k.expired?"Expired":"Expires"} ${new Date(k.expires_at).toLocaleDateString()}`,[
+      ["Revoke",async () => {
+        if (!confirm("Revoke this key immediately?")) return;
+        await api("keys/"+k.id,"DELETE");
+        await developerKeys();
+      }]
+    ]);
+  }
+  if (!issued.children.length) issued.textContent="No developer keys.";
+}
+
+async function spaces() {
+  show("Workspaces", `<h1>Workspaces</h1><p>Invite existing users to read extracted pages from selected PDFs. Your other documents and chats remain private.</p>
+    <form class="panel actions" id="createSpace"><label for="spaceName">New workspace</label><input id="spaceName" maxlength="80" required><button type="submit" class="primary">Create</button></form>
+    <h2>Your workspaces and invitations</h2><div id="spaces"></div>`);
+  const list = $("spaces");
+  form("createSpace",async () => {
+    const result = await api("workspaces","POST",{name:$("spaceName").value.trim()});
+    if (list.isConnected) await workspace(result.id);
+  });
+  for (const w of await api("workspaces")) {
+    const path = "workspaces/"+w.id;
+    const actions = w.accepted ? [["Open",() => workspace(w.id)]] : [["Accept",async () => {
+      await api(path+"/accept","POST");
+      await workspace(w.id);
+    }]];
+    if (!w.owned) actions.push([w.accepted?"Leave":"Decline",async () => {
+      if (w.accepted && !confirm("Leave this workspace?")) return;
+      await api(path+"/members/"+me.id,"DELETE");
+      await spaces();
+    }]);
+    accessRow(list,w.name,w.owned?"Owner":(w.accepted?"Reader":"Invitation")+" · "+w.owner,actions);
+  }
+  if (!list.children.length) list.textContent="Create a workspace or ask an owner to invite your registered email.";
+}
+
+async function workspace(id) {
+  const path = "workspaces/"+id, w = await api(path);
+  show("Workspaces", `<button id="spacesBack" class="plain">← Workspaces</button><h1>${esc(w.name)}</h1>
+    <div id="management"></div><h2>Shared documents</h2><div id="sharedDocs"></div><section id="readerText" hidden class="panel"></section>`);
+  click("spacesBack", spaces);
+  const list=$("sharedDocs"), reader=$("readerText");
+  let revision=0;
+  async function read(d,page) {
+    const turn=++revision;
+    reader.hidden=false;
+    reader.textContent="Reading…";
+    try {
+      const data=await api(path+"/documents/"+d.id+"/pages/"+page);
+      if (!reader.isConnected || turn!==revision) return;
+      reader.innerHTML=`<h3>${esc(data.filename)} · ${page} / ${d.page_count}</h3><div class="actions"><button id="earlier">Previous</button><button id="later">Next</button></div><article></article>`;
+      reader.querySelector("article").textContent=data.content || "No text on this page.";
+      $("earlier").disabled=page<=1;
+      $("later").disabled=page>=d.page_count;
+      click("earlier",()=>read(d,page-1));
+      click("later",()=>read(d,page+1));
+      reader.scrollIntoView({block:"start"});
+    } catch(e) { if(turn===revision) reader.textContent=e.message; }
+  }
+  for(const d of w.documents) {
+    const actions=[["Read",()=>read(d,1)]];
+    if(w.owned) actions.push(["Stop sharing",async()=>{
+      await api(path+"/documents/"+d.id,"DELETE");
+      await workspace(id);
+    }]);
+    accessRow(list,d.filename,d.page_count+" pages",actions);
+  }
+  if (!list.children.length) list.textContent="No PDFs shared yet.";
+  if (!w.owned) return;
+  const available=(await api("documents")).filter(d=>d.status==="ready"&&!w.documents.some(x=>x.id===d.id));
+  if (!list.isConnected) return;
+  $("management").innerHTML=`<form class="actions panel" id="invite"><label for="readerEmail">Reader email</label><input id="readerEmail" type="email" required><button type="submit">Invite in app</button></form>
+    <p>Invitations appear under Workspaces. Accepted readers can read every PDF you add to this workspace.</p>
+    <div id="readers"></div>
+    <form class="actions panel" id="shareDoc"><label for="sharedId">Ready PDF</label><select id="sharedId">${options(available.map(d=>[d.id,d.filename]))}</select><button type="submit" ${available.length?"":"disabled"}>Share with readers</button></form>
+    <button class="plain danger" id="removeSpace">Delete workspace</button>`;
+  for(const m of w.members) accessRow($("readers"),m.email,m.accepted?"Reader":"Pending",[
+    ["Remove",async()=>{await api(path+"/members/"+m.user_id,"DELETE");await workspace(id);}]
+  ]);
+  form("invite",async()=>{
+    await api(path+"/members","POST",{email:$("readerEmail").value.trim()});
+    await workspace(id);
+  });
+  form("shareDoc",async()=>{
+    await api(path+"/documents/"+$("sharedId").value,"POST");
+    await workspace(id);
+  });
+  click("removeSpace",async()=>{
+    if(!confirm("Remove this workspace and all reader access? Your original PDFs will be kept."))return;
+    await api(path,"DELETE");
+    await spaces();
+  });
+}
+window.addEventListener("pagehide", () => $("secret")?.remove());
+run(boot);

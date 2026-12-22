@@ -26,9 +26,11 @@ Ask a question about a PDF, then open the page that supports the answer. DocuMin
 | Library | Upload PDFs, follow indexing progress, retry failed jobs and search filenames. English OCR handles image-only pages. |
 | Chat | Ask follow-up questions, inspect citations and save a flattened page. Browser translation of English excerpts depends on device language packs. |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results and export Markdown or print to PDF. |
+| Workspaces | Invite registered readers in the browser and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
+| Developer access | Create expiring metadata or page-text keys under Profile. [Scopes and endpoints](docs/API.md#developer-keys) |
 | Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |
 | Study and comparison | Review each answer with its page. Retry missed questions in the web quiz. Compare PDFs and hide unchanged values within changed fields. Reworded passages can appear separately. |
-| Account | Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
+| Account | Sign in with Google in the hosted browser or use email. Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
 
 The default Free plan includes three PDFs and 30 questions per UTC month, with up to 20 pages and 10 MiB per file. Pro allows 100 PDFs, up to 300 pages and 50 MiB each, with a configurable fair-use limit. Paid checkout requires a configured Razorpay account.
 
@@ -93,6 +95,6 @@ node --check public/app.js
 ## Next on the roadmap
 
 1. Expand the evaluation set with paraphrases and missing attributes in whole-library searches.
-2. Add shared workspaces with per-document permissions.
-3. Add Google sign-in with explicit account linking.
-4. Introduce scoped developer API keys with revocation and usage limits.
+2. Add workspace search with membership checks on every request.
+3. Bring workspace and developer-key controls to the Streamlit client.
+4. Add activity history for workspace owners.

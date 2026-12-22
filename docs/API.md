@@ -39,6 +39,21 @@ Read one JSON object per line. Keep the conversation ID, append each `delta` and
 
 When a cited hosted answer includes `translate_from: "en"`, keep the original text and translate only the prose on supported devices. Preserve source numbers as clickable links. Missing-evidence messages are already localized. The language menu supports English, Hindi, Gujarati, Marathi, Tamil, Bengali, Telugu, Kannada, Spanish, French, German and Portuguese. Provider and device capabilities vary.
 
+## Shared workspaces
+
+Use the normal user session for these routes under `/api/v1`. Create a workspace with `POST /workspaces` and a JSON `name`. List owned spaces and invitations with `GET /workspaces`. The owner can invite up to 20 existing users with `POST /workspaces/{id}/members` and an `email`. Invitations are in-app only. A reader accepts with `POST /workspaces/{id}/accept`. The reader or owner can remove membership with `DELETE /workspaces/{id}/members/{user_id}`.
+
+Owners share or unshare ready files using POST or DELETE on `/workspaces/{id}/documents/{document_id}`. Read the list via `GET /workspaces/{id}` and extracted text via `GET /workspaces/{id}/documents/{document_id}/pages/{number}`. Page numbering starts at one. Owners can delete a workspace without deleting source files. Limits are ten owned workspaces and 100 shared documents per workspace.
+
+## Developer keys
+
+Use Profile in the web client or `POST /keys` with a normal user session and JSON such as `{"name":"Reports","scope":"metadata","days":30}`. Valid lifetimes are 7, 30 or 90 days. Up to ten keys are retained per account including expired keys. Save the secret once in a private server environment. `GET /keys` returns usage metadata. Revoke with `DELETE /keys/{id}`.
+
+Pass the secret only in `X-API-Key` to the following GET endpoints. These routes share 30 calls per minute per account. No key authorizes interactive sessions, AI calls, file writes, shared documents or account changes.
+
+- `/api/v1/developer/documents?offset=0` lists the owner's ready PDFs, 50 per page. Both scopes can list metadata.
+- `/api/v1/developer/documents/{id}/pages/{number}` returns extracted text for one page with `pages` scope.
+
 ## Tool requests
 
 Send `action` and `document_id` to `POST /api/v1/tools`. Use `extract` for rows and spreadsheet-safe CSV, `study` for cards and quiz choices, or `compare` with a distinct `other_id`. Set `fields_only` to `true` to skip free-text passages before the row limit for any of the three actions. The default is `false`. Check `partial` before treating results as complete.

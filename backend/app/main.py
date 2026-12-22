@@ -19,7 +19,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 from starlette.exceptions import HTTPException
 
-from .api.v1 import admin, auth, billing, chat, documents, summaries, tools
+from .api.v1 import access, admin, auth, billing, chat, documents, summaries, tools
 from .core.config import settings
 from .core.database import actor, db
 from .llm.factory import gateway_token
@@ -156,5 +156,5 @@ async def health() -> dict:
         )
 
 
-for module in [auth, documents, chat, summaries, tools, billing, admin]:
+for module in [access, auth, documents, chat, summaries, tools, billing, admin]:
     app.include_router(module.router, prefix="/api/v1")

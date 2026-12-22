@@ -2,7 +2,7 @@
 
 [Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
 
-The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **010**.
+The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **011**.
 
 ## Local development
 
@@ -52,7 +52,7 @@ For managed authentication, the Node SDK helper signs up or signs in with email,
 2. For an existing database, take a restorable backup, check the current migration and drain in-flight uploads before changing the schema. Test on an isolated branch first. Keep the existing role and passwords when upgrading.
 3. For a fresh database, provision a login named `documind_web` with a private password, no ownership, no elevated role memberships and no row-security bypass. Create it **before** migrations so conditional grants apply. The migration owner needs access to managed user and credential metadata for `dm_session_ok` and permission to remove the matching managed user and verification rows for `dm_erase`.
 4. Run `python -m alembic -c backend/alembic.ini upgrade head` with the direct migration connection. An empty database receives Free, Pro and inactive Team plans. Upgrade through revision 010 before activating scheduled recovery.
-5. Review the following runtime grants as the owner for a fresh deployment. Migrations 005, 006, 009 and 010 add the job, accounting and function grants if the role already exists. The explicit grants below also cover provisioning the role later. Use the pooled restricted URL for the web app.
+5. Review the following runtime grants as the owner for a fresh deployment. Migrations 005, 006, 009, 010 and 011 add the job, accounting and function grants if the role already exists. The explicit grants below also cover provisioning the role later. Use the pooled restricted URL for the web app.
 
 ```sql
 GRANT CONNECT ON DATABASE documind TO documind_web;
@@ -67,12 +67,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.upload_intents, public.limit_windows, public.ai_charges,
   public.payment_events TO documind_web;
 GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_web;
+GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members,
+  public.workspace_docs, public.developer_keys TO documind_web;
+GRANT UPDATE (accepted) ON public.workspace_members TO documind_web;
+GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int), public.dm_key(text,boolean) TO documind_web;
 GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz),
   public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications()
   TO documind_web;
 ```
 
 Keep direct writes to `neon_auth`, password hashes, user deletion and role changes outside the web login. The API handles password confirmation. The deletion function checks the current tenant, session and identity before removing records in a transaction. Keep database credentials private. Test the restricted role with two accounts because table owners bypass normal row policies.
+
+Apply revision 011 before deploying the workspace UI. It leaves existing PDFs private and requires no data backfill. Keep it installed when rolling back the app. Downgrading 011 deletes workspace memberships and API keys. Rotating `JWT_SECRET` also invalidates issued API keys.
+
+For browser Google sign-in, enable Google under Neon Auth providers, register the exact HTTPS app origin, and configure the callback requested by Neon in the provider console if using custom credentials. The application callback is the root of `DOCUMIND_ORIGIN`. Keep verifier, OAuth initialization URL, cookies and state out of logs. Use an isolated account to check the handoff, return to the library, sign out and sign back in. Email login remains available.
 
 ## Vercel release
 
@@ -112,7 +120,7 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 
 ## Release checks
 
-- `GET /health` should return database `documind` and migration `010`. The home page and `/privacy.html` should return 200. Signed-out requests to `GET /api/v1/admin/costs` and `GET /api/v1/billing/receipts` should return 401.
+- `GET /health` should return database `documind` and migration `011`. The home page and `/privacy.html` should return 200. Signed-out requests to `GET /api/v1/admin/costs` and `GET /api/v1/billing/receipts` should return 401.
 - On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Upload the [handbook](docs/handbook.pdf), watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
 - Confirm a second account cannot access the first account's PDF, citations, tools or receipts. Download a test receipt. Delete a disposable account and check that its sessions, messages, originals, chunks and vectors disappear while the other account still works.
 - Run the [offline checks](README.md#run-and-test). For the database tests, use a disposable migrated Neon branch with managed auth tables, a direct owner connection, a fresh JWT secret, `LLM_PROVIDER=local` and `EMBEDDING_BACKEND=onnx`. Set `TEST_NEON=1` and `TEST_PHASE_A=1` only in that test process. Run `python -m pytest -q` from `backend`. These tests create and delete temporary identities. They simulate the managed SDK exchange and do not exercise real email or card payments.

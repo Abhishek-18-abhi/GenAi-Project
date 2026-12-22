@@ -40,7 +40,7 @@ async def costs(u: CurrentUser, offset: int = Query(default=0, ge=0)) -> dict:
         rows = await s.rows(
             """SELECT u.id,u.email,coalesce(sum(a.tokens),0)::bigint AS tokens,
         coalesce(sum(a.micros),0)/1000000.0 AS estimated_usd,
-        count(*) FILTER(WHERE a.state IN ('reserved','uncertain')) AS unsettled
+        count(a.id) AS requests,count(*) FILTER(WHERE a.state IN ('reserved','uncertain')) AS unsettled
         FROM users u LEFT JOIN ai_charges a ON a.user_id=u.id
         AND a.created_at>=date_trunc('month',now(),'UTC')
         GROUP BY u.id,u.email ORDER BY estimated_usd DESC,tokens DESC,u.id

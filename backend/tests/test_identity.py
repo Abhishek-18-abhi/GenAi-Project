@@ -15,6 +15,9 @@ fake = """
 const user = {id:"test", name:"QA", email:"qa@example.org", emailVerified:true};
 globalThis.fetch = async req => {
   const path = new URL(req.url).pathname;
+  if(path.endsWith("/sign-in/social")) return Response.json({url:"https://auth.example.org/init",redirect:false});
+  if(path.endsWith("/get-session") && new URL(req.url).searchParams.get("neon_auth_session_verifier")==="test-verifier")
+    return Response.json({user,session:{userId:user.id,id:"test",expiresAt:"2099-01-01T00:00:00Z"}});
   if(path.endsWith("/sign-in/email")){
     if (failure) return Response.json({code:failure, message:"rejected"}, {status:401,statusText:"Unauthorized"});
     return Response.json({token:"synthetic",user},{headers:{"Set-Cookie":"session=synthetic; HttpOnly"}});
@@ -82,3 +85,37 @@ def test_denied(monkeypatch, identity, status):
             )
         )
     assert e.value.status_code == status
+
+
+@pytest.mark.parametrize("action", ["google-start", "google-finish"])
+def test_google_adapter(action):
+    proc = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "const failure=null;"
+            + fake
+            + "await import("
+            + json.dumps(script.as_uri())
+            + ");",
+        ],
+        input=json.dumps(
+            dict(
+                baseURL="https://auth.example.org",
+                origin="https://example.org",
+                action=action,
+                credentials=dict(state="test", verifier="test-verifier"),
+            )
+        ),
+        text=True,
+        capture_output=True,
+        timeout=20,
+        check=True,
+    )
+    result = json.loads(proc.stdout)
+    if action == "google-start":
+        assert result["url"] == "https://auth.example.org/init"
+    else:
+        assert result["id"] == "test" and result["emailVerified"]
+    assert "test-verifier" not in proc.stdout
