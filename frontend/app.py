@@ -11,7 +11,7 @@ st.html(
 )
 with st.sidebar:
     st.markdown(
-        '<div class="brand"><span>◩</span> DocuMind <small>AI</small></div>',
+        '<div class="brand"><span>▤</span> DocuMind <small>AI</small></div>',
         unsafe_allow_html=True,
     )
 if "tokens" not in st.session_state:
@@ -19,28 +19,37 @@ if "tokens" not in st.session_state:
 else:
     me = api("GET", "auth/me")
     st.session_state.me = me
-    pages = [
+    reading = [
         st.Page(
             "pages/2_Dashboard.py", title="Library", icon=":material/library_books:"
         ),
         st.Page("pages/3_Upload.py", title="Upload", icon=":material/upload_file:"),
         st.Page("pages/4_Chat.py", title="Chat", icon=":material/forum:"),
         st.Page("pages/5_Summaries.py", title="Summaries", icon=":material/subject:"),
+    ]
+    account = [
         st.Page(
             "pages/6_Billing.py", title="Plan & usage", icon=":material/credit_card:"
         ),
-        st.Page("pages/9_Tools.py", title="Document tools", icon=":material/build:"),
+        st.Page("pages/12_Keys.py", title="Developer keys", icon=":material/key:"),
         st.Page("pages/8_Profile.py", title="Profile", icon=":material/person:"),
     ]
     if me["role"] == "admin":
-        pages.append(
+        account.append(
             st.Page("pages/7_Admin.py", title="Admin", icon=":material/monitoring:")
         )
-pages.append(
-    st.Page(
-        "pages/10_Privacy.py", title="Privacy policy", icon=":material/privacy_tip:"
-    )
+    organize = [
+        st.Page("pages/9_Tools.py", title="Document tools", icon=":material/build:"),
+        st.Page("pages/11_Workspaces.py", title="Workspaces", icon=":material/groups:"),
+    ]
+    pages = {"Read": reading, "Organize": organize, "Account": account}
+privacy = st.Page(
+    "pages/10_Privacy.py", title="Privacy policy", icon=":material/privacy_tip:"
 )
+if isinstance(pages, dict):
+    pages["Account"].append(privacy)
+else:
+    pages.append(privacy)
 page = st.navigation(pages)
 with st.sidebar:
     if "tokens" in st.session_state:

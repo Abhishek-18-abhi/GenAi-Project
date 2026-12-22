@@ -9,6 +9,7 @@
 !frontend/
 !frontend/requirements.txt
 !frontend/app.py
+!frontend/.streamlit/config.toml
 !frontend/pages/**
 !frontend/assets/**
 !frontend/components/**

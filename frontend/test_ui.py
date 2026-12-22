@@ -28,7 +28,12 @@ def test_navigation() -> None:
     }
     data = {
         "auth/signup": {"access_token": "stub", "refresh_token": "stub"},
-        "auth/me": {"name": "Example", "role": "admin", "email": "demo@example.org"},
+        "auth/me": {
+            "id": "u",
+            "name": "Example",
+            "role": "admin",
+            "email": "demo@example.org",
+        },
         "usage": {
             "usage": plan,
             "plans": [plan],
@@ -67,6 +72,23 @@ def test_navigation() -> None:
                 "page_count": 1,
             }
         ],
+        "workspaces": [
+            {"id": "w", "accepted": True, "owned": True, "name": "Lab"},
+            {
+                "id": "p",
+                "accepted": False,
+                "owned": False,
+                "name": "Club",
+                "owner": "Jo",
+            },
+        ],
+        "workspaces/w": {
+            "owned": True,
+            "members": [],
+            "documents": [{"id": "1", "filename": "Demo.pdf", "page_count": 1}],
+        },
+        "workspaces/w/documents/1/pages/1": {"content": "Example page"},
+        "keys": [],
         "chat": [],
         "admin": {"users": 1},
         "summaries/1": {"text": "Summary"},
@@ -75,7 +97,12 @@ def test_navigation() -> None:
     def api(method, url, **kwargs):
         response = requests.Response()
         response.status_code = 200
-        response._content = json.dumps(data[url.split("/api/v1/")[1]]).encode()
+        path = url.split("/api/v1/")[1]
+        body = data[path]
+        if method == "POST" and path == "keys":
+            assert kwargs["json"] == {"name": "Lab", "scope": "metadata", "days": 7}
+            body = {"key": "one-time-test-value"}
+        response._content = json.dumps(body).encode()
         return response
 
     with patch("requests.request", api):
@@ -101,9 +128,49 @@ def test_navigation() -> None:
             "8_Profile",
             "9_Tools",
             "10_Privacy",
+            "11_Workspaces",
+            "12_Keys",
         ]:
             ui.switch_page("pages/" + page + ".py").run()
             assert not ui.exception, page
+            if page == "11_Workspaces":
+                assert any(t.value == "Example page" for t in ui.text)
+                assert any(b.label == "Decline" for b in ui.button)
+                data["workspaces/w"]["owned"] = False
+                data["workspaces"][0].update(owned=False, owner="Jo")
+                ui.run()
+                assert not ui.exception
+                assert not any(
+                    b.label in {"Invite reader", "Stop sharing this PDF"}
+                    for b in ui.button
+                )
+            if page == "12_Keys":
+                ui.text_input[0].set_value("Lab")
+                next(b for b in ui.button if b.label == "Create key").click().run()
+                assert ui.code[0].value == "one-time-test-value"
+                ui.run()
+                assert not ui.exception and not ui.code
             if page == "5_Summaries":
                 next(b for b in ui.button if b.label == "Get summary").click().run()
                 assert not ui.exception
+
+
+def test_upload_parts():
+    from utils.api_client import upload_pdf
+
+    data = b"%PDF-" + bytes(3 * 1024**2)
+    step = 3 * 1024**2
+    with patch("utils.api_client.st"), patch("utils.api_client.api") as send:
+        send.side_effect = [
+            {"id": "u", "ticket": "test", "part_size": step},
+            {"received": step},
+            {"received": len(data)},
+            {"id": "pdf"},
+        ]
+        assert upload_pdf("demo.pdf", data) == {"id": "pdf"}
+        first, second = send.call_args_list[1:3]
+        assert first.args == ("POST", "documents/uploads/u/0")
+        assert second.args == ("POST", f"documents/uploads/u/{step}")
+        assert second.kwargs["headers"] == {"X-Upload-Ticket": "test"}
+        assert first.kwargs["data"] + second.kwargs["data"] == data
+        assert send.call_args.args == ("POST", "documents/uploads/u")

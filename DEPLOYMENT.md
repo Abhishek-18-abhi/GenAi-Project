@@ -1,8 +1,30 @@
 # Deploy DocuMind AI
 
-[Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
+[Course demo](#course-demo) · [Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
 
 The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **011**.
+
+## Course demo
+
+Use this setup to present Python on both sides with the existing hosted backend. Start with the [three PowerShell commands](README.md#python-course-demo). On macOS or Linux use `python3.12 -m venv .venv` and `.venv/bin/python` for both subsequent commands. Only the frontend dependencies are needed on the presentation machine.
+
+[course.py](course.py) starts [Streamlit](frontend/app.py) on loopback. It prints the API origin before sign-in. The default is `https://genai-demo-documind.vercel.app`. A process-level `API_URL` overrides this default and `--api` takes precedence over both. Use only your own trusted API origin because it receives credentials and files. Never copy production database, model or signing secrets to the client.
+
+| Scenario | Command with the virtual environment active |
+| --- | --- |
+| Hosted backend, explicitly selected | `python course.py --api https://genai-demo-documind.vercel.app` |
+| Separate development backend running as described below | `python course.py --api http://127.0.0.1:8012` |
+| Port 8502 already in use | `python course.py --port 8503` |
+
+### Presentation checklist
+
+1. Confirm the printed API origin. Open the printed Streamlit address and sign in by email. For a new account, verify the latest code and then sign in. Google-only users can use the web demo or create a separate email account for class.
+2. Follow the [sample walkthrough](README.md#try-it-with-two-sample-pdfs). Use **Refresh status** while indexing. The hosted service needs internet access and the first model request may take longer. Reuse indexed samples to conserve uploads.
+3. Open **Workspaces**, create a workspace, expand **Manage readers and shared PDFs** and share the handbook. Select page 2. No invitation is needed to preview it yourself. To verify access with a second account, invite a registered test reader and accept from that account in a separate browser session. Stop sharing and refresh the reader view.
+4. Show **Developer keys** without creating a key on a projector. Newly issued values appear once. Revoke any test key after use.
+5. Sign out and press Ctrl+C in the terminal. Closing the local server leaves hosted files intact. Delete unwanted test documents individually in **Library → More**.
+
+The launcher runs independently of the static web deployment. Directly starting Streamlit from `frontend/` still defaults to a local backend. Updating the course UI does not require changing Google callbacks, rebuilding the search index or running migrations on a database already at revision 011.
 
 ## Local development
 
@@ -30,7 +52,7 @@ Edit the ignored `.env` locally. Settings in the process environment override `.
 | `AUTH_ORIGIN` and `ORIGINS` | For local Streamlit, trust `http://localhost:8502` in Neon and use that origin. CORS origins are comma-separated. See the hosted origin settings below. |
 | `LLM_PROVIDER` | Set `local` for CPU inference. Local Python uses Qwen and Vercel uses SmolLM2. Allow disk space and time for first-use model downloads. |
 | `EMBEDDING_BACKEND` | Use `onnx` for the local ONNX adapter or `sentence-transformers`. The Vercel entry point selects quantized ONNX. |
-| `API_URL` | Streamlit process only. Defaults to `http://127.0.0.1:8012`. Omit the `/api/v1` suffix. |
+| `API_URL` | Streamlit process only. Direct Streamlit startup defaults to `http://127.0.0.1:8012`. Omit the `/api/v1` suffix. |
 
 Apply migrations from the repository root. The Windows launcher starts two background processes, reports their PIDs and skips occupied ports.
 

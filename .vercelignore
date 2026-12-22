@@ -5,6 +5,7 @@
 **/.pytest_cache
 **/*.log
 frontend/
+course.py
 backend/tests/
 backend/alembic/
 backend/requirements.txt

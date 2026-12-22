@@ -11,6 +11,9 @@ with left:
     )
 with right:
     st.header("Your workspace")
+    st.caption(
+        "Use your email and password here. Google sign-in is available in the web demo."
+    )
     mode = st.segmented_control(
         "Account",
         ["Sign in", "Create account"],
@@ -48,6 +51,15 @@ with right:
             else:
                 st.session_state.tokens = result
             st.rerun()
+    with st.expander("Verify an existing email"):
+        with st.form("resend"):
+            address = st.text_input("Account email").strip()
+            if st.form_submit_button("Send a verification code"):
+                if "@" not in address:
+                    st.warning("Enter your account email.")
+                else:
+                    api("POST", "auth/send-code", json={"email": address})
+                    st.session_state.pending_email = address
     if email := st.session_state.get("pending_email"):
         with st.form("verify"):
             otp = st.text_input("Verification code sent to " + email)

@@ -2,7 +2,29 @@
 
 Ask a question about a PDF, then open the page that supports the answer. DocuMind searches one document or your whole library, streams the answer and links each cited passage back to its source.
 
-[Open DocuMind](https://genai-demo-documind.vercel.app/) · [Deployment guide](DEPLOYMENT.md) · [API reference](docs/API.md) · [Evaluation](backend/benchmark/expanded/report.md) · [Privacy](https://genai-demo-documind.vercel.app/privacy.html)
+[Run the Python frontend](#python-course-demo) · [Open the web demo](https://genai-demo-documind.vercel.app/) · [Deployment guide](DEPLOYMENT.md) · [API reference](docs/API.md) · [Evaluation](backend/benchmark/expanded/report.md) · [Privacy](https://genai-demo-documind.vercel.app/privacy.html)
+
+## Python course demo
+
+The course version uses **Streamlit for the frontend** and **FastAPI for the backend**. Both are Python. The [Vercel demo](https://genai-demo-documind.vercel.app/) keeps the static web interface and Google sign-in. Both clients use the same API.
+
+From the repository root in Windows PowerShell, install the frontend once and start it with Python 3.12.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r frontend/requirements.txt
+.\.venv\Scripts\python.exe course.py
+```
+
+Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified email and password. On subsequent runs, use just the last command. The launcher defaults to the hosted API. Uploads persist and use your real account quota. For a separate local backend, see the [course setup](DEPLOYMENT.md#course-demo).
+
+| Your library | Page 2 of a shared PDF |
+| --- | --- |
+| [![Streamlit library with three indexed documents](docs/screenshots/streamlit-library.png)](docs/screenshots/streamlit-library.png) | [![Streamlit workspace showing the library return instructions](docs/screenshots/streamlit-workspace.png)](docs/screenshots/streamlit-workspace.png) |
+
+These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook.
+
+## Web demo
 
 ![DocuMind answers a library question and shows the supporting sentence on page 2](docs/screenshots/chat.png)
 
@@ -10,8 +32,8 @@ Ask a question about a PDF, then open the page that supports the answer. DocuMin
 
 1. Download the [library handbook](docs/handbook.pdf) and [shipment register](docs/dispatch.pdf). Both are fictional. Use non-sensitive files on the public demo.
 2. Create an account, verify your email and upload the handbook. When its status changes to **Ready**, open **Chat** and ask *Where is the after-hours return box?*
-3. Open citation **[1]**. Page 2 places the box beside the east gate. Check the highlight against the PDF. When an exact highlight is unavailable, use the quoted passage.
-4. Upload the shipment register. In **Tools**, select **Extract data**, choose `dispatch.pdf` and run the tool. Find shipment **LM-470** and verify the destination **Bhopal** before downloading JSON or CSV.
+3. Open citation **[1]**. In Streamlit, expand the reference and select **View highlighted PDF page**. Page 2 places the box beside the east gate. Check the highlight against the PDF. When an exact highlight is unavailable, use the quoted passage.
+4. Upload the shipment register. In **Document tools** (**Tools** on the web), select **Extract data**, choose `dispatch.pdf` and run the tool. Find shipment **LM-470** and verify the destination **Bhopal** before downloading JSON or CSV.
 
 | Check the original page | Inspect the table before export |
 | --- | --- |
@@ -26,8 +48,8 @@ Ask a question about a PDF, then open the page that supports the answer. DocuMin
 | Library | Upload PDFs, follow indexing progress, retry failed jobs and search filenames. English OCR handles image-only pages. |
 | Chat | Ask follow-up questions, inspect citations and save a flattened page. Browser translation of English excerpts depends on device language packs. |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results and export Markdown or print to PDF. |
-| Workspaces | Invite registered readers in the browser and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
-| Developer access | Create expiring metadata or page-text keys under Profile. [Scopes and endpoints](docs/API.md#developer-keys) |
+| Workspaces | Invite registered readers in either client and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
+| Developer access | Create expiring metadata or page-text keys in **Developer keys** or the web **Profile**. [Scopes and endpoints](docs/API.md#developer-keys) |
 | Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |
 | Study and comparison | Review each answer with its page. Retry missed questions in the web quiz. Compare PDFs and hide unchanged values within changed fields. Reworded passages can appear separately. |
 | Account | Sign in with Google in the hosted browser or use email. Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
@@ -41,9 +63,14 @@ Tools process up to 500 entries or 120,000 field and value characters per docume
 ```mermaid
 flowchart TB
     Web["Browser · public/"] -->|HTTPS| API["FastAPI · /api/v1"]
-    UI["Local Streamlit"] --> API
+    Course["Course browser · localhost"] --> UI["Python · Streamlit"]
+    UI -->|Server-side REST calls| API
+    Client["Developer client"] -->|Scoped read-only key| API
+    API -->|Workspace permissions| DB
+    Cron["Daily recovery"] -->|Overdue jobs| API
     API -->|Sign in| Bridge["Node SDK bridge"]
     Bridge --> Auth["Neon Auth · Better Auth"]
+    Auth <-->|Web sign-in| Google["Google"]
     API -->|Save PDF and job| DB[("Neon Postgres · pgvector")]
     API -->|Signed job IDs| Queue["Vercel Queue"]
     Queue -->|Node callback| Worker["FastAPI indexing worker"]
@@ -96,5 +123,4 @@ node --check public/app.js
 
 1. Expand the evaluation set with paraphrases and missing attributes in whole-library searches.
 2. Add workspace search with membership checks on every request.
-3. Bring workspace and developer-key controls to the Streamlit client.
-4. Add activity history for workspace owners.
+3. Add activity history for workspace owners.
