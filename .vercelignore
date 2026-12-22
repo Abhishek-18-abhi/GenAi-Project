@@ -12,3 +12,5 @@ node_modules/
 *.ps1
 *.md
 backend/benchmark/
+backend/benchmark-samples/
+docs/

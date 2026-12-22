@@ -1,5 +1,7 @@
 # Phase B retrieval and citations
 
+> Historical rollout notes. For a new installation or an upgrade to the current release, follow the [deployment guide](DEPLOYMENT.md).
+
 ## Release
 
 Apply Alembic revision 008 using the direct migration connection. The migration builds a concurrent GIN index over English lexemes in existing chunks. Check that the index is valid in pg_index before marking the rollout complete. The query also works during index creation. Downgrading to 007 removes only that index.

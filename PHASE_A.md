@@ -1,10 +1,12 @@
 # Phase A deployment and recovery
 
+> Historical rollout notes. For a new installation or an upgrade to the current release, follow the [deployment guide](DEPLOYMENT.md).
+
 ## Release
 
 1. Back up the database and check for old pending or processing documents. Finish old work before switching. From backend run "python -m alembic upgrade 006" with the direct migration connection. Use Python 3.12. The owner needs read access to managed user and credential metadata for dm_session_ok.
 2. Deploy with the limited documind_web role, the pooled connection and the existing Neon Auth URL and signing key. Confirm the api/index, api/identity and api/ingest functions. When moving domains, change the canonical origin in api/index.py, api/identity.mjs and api/ingest.mjs together. Keep the callback in the same trusted project.
-3. Once the new API is serving, run "python -m alembic upgrade head". Revision 007 activates transaction-local tenant checks. Confirm /health reports 007 and test with two accounts. Database owners bypass row policies. Keep owner credentials off the web service.
+3. Once the new API is serving, run "python -m alembic upgrade 007". Revision 007 activates transaction-local tenant checks. Confirm /health reports 007 and test with two accounts. Database owners bypass row policies. Keep owner credentials off the web service.
 4. For rollback to the old API, drain work and downgrade only to 006 before rolling back the application. Retain the accounting and job tables. Archive pending work before any destructive rollback.
 
 ## Ingestion

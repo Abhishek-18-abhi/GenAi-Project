@@ -6,6 +6,15 @@
 !backend/requirements.txt
 !package.json
 !package-lock.json
+!frontend/
+!frontend/requirements.txt
+!frontend/app.py
+!frontend/pages/**
+!frontend/assets/**
+!frontend/components/**
+!frontend/utils/**
+!public/
+!public/privacy.html
 **/__pycache__/
 **/.env*
 **/*.log
