@@ -24,6 +24,7 @@
       ]
     }
   },
+  "crons": [{"path": "/api/v1/internal/recover", "schedule": "17 3 * * *"}],
   "rewrites": [
     {
       "source": "/favicon.ico",

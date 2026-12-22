@@ -135,6 +135,19 @@ async def delivery(job: Delivery):
     return {"ok": True}
 
 
+@app.get("/api/v1/internal/recover", include_in_schema=False)
+async def recover(request: Request):
+    from .workers.ingestion import recover_due
+
+    secret = os.getenv("CRON_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    if len(secret) < 32 or not hmac.compare_digest(
+        auth.encode(), ("Bearer " + secret).encode()
+    ):
+        raise HTTPException(403, "Invalid scheduler credentials.")
+    return await recover_due()
+
+
 @app.get("/health")
 async def health() -> dict:
     async with db() as s:

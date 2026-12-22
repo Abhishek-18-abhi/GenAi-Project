@@ -2,7 +2,7 @@
 
 [Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
 
-The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **009**.
+The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **010**.
 
 ## Local development
 
@@ -51,8 +51,8 @@ For managed authentication, the Node SDK helper signs up or signs in with email,
 1. Create a dedicated Neon project or isolated branch and database `documind`. Enable managed Better Auth for that branch, email verification and delivery. Register the exact public HTTPS origin. Verify that a disposable user can receive mail. Use an auth branch dedicated to DocuMind because account deletion removes the managed identity.
 2. For an existing database, take a restorable backup, check the current migration and drain in-flight uploads before changing the schema. Test on an isolated branch first. Keep the existing role and passwords when upgrading.
 3. For a fresh database, provision a login named `documind_web` with a private password, no ownership, no elevated role memberships and no row-security bypass. Create it **before** migrations so conditional grants apply. The migration owner needs access to managed user and credential metadata for `dm_session_ok` and permission to remove the matching managed user and verification rows for `dm_erase`.
-4. Run `python -m alembic -c backend/alembic.ini upgrade head` with the direct migration connection. An empty database receives Free, Pro and inactive Team plans. Existing deployments on revision 008 need 009 before the new budget and account routes serve requests.
-5. Review the following runtime grants as the owner for a fresh deployment. Migrations 005, 006 and 009 add the job, accounting and function grants if the role already exists. The explicit grants below also cover provisioning the role later. Use the pooled restricted URL for the web app.
+4. Run `python -m alembic -c backend/alembic.ini upgrade head` with the direct migration connection. An empty database receives Free, Pro and inactive Team plans. Upgrade through revision 010 before activating scheduled recovery.
+5. Review the following runtime grants as the owner for a fresh deployment. Migrations 005, 006, 009 and 010 add the job, accounting and function grants if the role already exists. The explicit grants below also cover provisioning the role later. Use the pooled restricted URL for the web app.
 
 ```sql
 GRANT CONNECT ON DATABASE documind TO documind_web;
@@ -68,7 +68,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.payment_events TO documind_web;
 GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_web;
 GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz),
-  public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text)
+  public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications()
   TO documind_web;
 ```
 
@@ -77,9 +77,9 @@ Keep direct writes to `neon_auth`, password hashes, user deletion and role chang
 ## Vercel release
 
 1. Import the repository root. Keep [vercel.json](vercel.json) in control of the static output directory, Node installation, Python bundle, queue subscription and rewrites. Root [requirements.txt](requirements.txt) is the hosted Python dependency list. The larger development requirements stay in `backend/`.
-2. **Check the domain before deploying a fork.** The current origin is `https://genai-demo-documind.vercel.app`. Replace it together in [api/index.py](api/index.py), [api/identity.mjs](api/identity.mjs) and [api/ingest.mjs](api/ingest.mjs) for another domain. The Python entry point overrides both origin variables on Vercel. A preview hostname alone does not isolate authentication or queue callbacks. For full staging, use a separate project, branch, signing secret and matching callback origin.
+2. Set `DOCUMIND_ORIGIN` to your canonical production HTTPS origin with no path. The Python and Node functions use this setting, falling back to Vercel's project production URL or deployment URL. Previews use only their own `VERCEL_URL`. Register that origin with Neon before testing auth. Use separate preview credentials and signing keys. Protected previews may block server callbacks, so use a dedicated staging project and domain for an end-to-end check.
 3. Set the pooled `DATABASE_URL`, `NEON_AUTH_BASE_URL`, `JWT_SECRET` and `LLM_PROVIDER=local` in the target environment. Verify that all three functions use the same signing secret. Keep `BILLING_ENABLED=false` until checkout and webhook tests pass. Do not publish `.env` files or copy credentials into `public/`.
-4. Confirm the `documind-ingest` queue trigger in [vercel.json](vercel.json) matches the [Python producer](backend/app/workers/ingestion.py). A signed Node callback forwards work to `/api/v1/internal/index`. The static UI, `api/index.py`, `api/identity.mjs` and `api/ingest.mjs` must all be present.
+4. Generate a separate random `CRON_SECRET` of at least 32 characters and store it as a sensitive production variable. The daily recovery job rejects unauthenticated calls. Confirm the `documind-ingest` queue trigger in [vercel.json](vercel.json) matches the [Python producer](backend/app/workers/ingestion.py). A signed Node callback forwards work to `/api/v1/internal/index`. The static UI, `api/index.py`, `api/identity.mjs` and `api/ingest.mjs` must all be present.
 5. For the linked GitHub repository, pushing `main` triggers a production build. To check a build first, use the linked Vercel CLI from the repository root. The following creates an unpromoted production build with **production settings**. Limit this check to public pages, health and signed-out requests.
 
 ```sh
@@ -91,13 +91,13 @@ Use the returned URL with `vercel inspect` and `vercel curl /health --deployment
 
 ### Files and job recovery
 
-The browser uploads files over 4 MiB as ordered 3 MiB parts using a short-lived upload ticket. Postgres stores the original PDF and job. The worker processes up to eight pages per checkpoint. If queue notification fails and nobody revisits the library, a job can stay pending. [Worker recovery and quotas](PHASE_A.md#ingestion) explains retry limits, leases and reservation refunds.
+The browser uploads files over 4 MiB as ordered 3 MiB parts using a short-lived upload ticket. Postgres stores the original PDF and job. The worker processes up to eight pages per checkpoint. Each delivery reuses the PDF across up to four independent checkpoints. A daily Vercel Cron request to `/api/v1/internal/recover` during the 03:00 UTC hour republishes up to 48 overdue jobs. Opening the library also retries missed notifications. Check scheduler logs for failures and backlog. Larger deployments should schedule more frequent sweeps on a suitable plan. [Worker recovery and quotas](PHASE_A.md#ingestion) explains retry limits, leases and reservation refunds.
 
 ### Models and billing
 
 The [provider factory](backend/app/llm/factory.py) accepts `local`, `gateway`, `openai`, `anthropic` and `gemini`. Use the Vercel OIDC token for Gateway or the matching backend API key for direct providers. Set `LLM_MODEL` only to override the default. Cloud prompts may include PDF text, recent messages and questions. Set `USD_PER_MILLION_TOKENS` to cover the most expensive token class and configure a provider-side spending limit. Cloud requests fail closed with a zero price ceiling. `GLOBAL_MONTHLY_TOKENS` and `GLOBAL_MONTHLY_CENTS` cap the service. [Plan limits and reservations](PHASE_A.md#limits)
 
-For Razorpay, configure the plan ID, key ID, key secret, separate webhook secret, exact amount in minor units and currency from [.env.example](.env.example). Register `/api/v1/billing/webhook` on the public HTTPS domain for `subscription.charged`, `subscription.cancelled`, `subscription.completed` and `subscription.expired`. Test a matching captured payment, duplicate delivery, rejected signature and cancellation in test mode before enabling paid checkout. Only a verified matching charge activates Pro. Downloads are payment receipts, not tax invoices.
+For Razorpay, configure the plan ID, key ID, key secret, separate webhook secret, exact amount in minor units and currency from [.env.example](.env.example). Register `/api/v1/billing/webhook` on the public HTTPS domain for `subscription.charged`, `subscription.cancelled`, `subscription.completed` and `subscription.expired`. Test a matching captured payment, duplicate delivery, rejected signature and cancellation in test mode before enabling paid checkout. Only a verified matching charge activates Pro. Failed checkout attempts release local placeholders. An unlinked placeholder older than two minutes expires on the next plan check, checkout or account erasure. If the payment provider accepted a request but the response was lost, reconcile the external subscription in Razorpay before retrying. Real provider IDs are never timed out locally. Downloads are payment receipts, not tax invoices.
 
 ## Docker Compose
 
@@ -112,7 +112,7 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 
 ## Release checks
 
-- `GET /health` should return database `documind` and migration `009`. The home page and `/privacy.html` should return 200. Signed-out requests to `GET /api/v1/admin/costs` and `GET /api/v1/billing/receipts` should return 401.
+- `GET /health` should return database `documind` and migration `010`. The home page and `/privacy.html` should return 200. Signed-out requests to `GET /api/v1/admin/costs` and `GET /api/v1/billing/receipts` should return 401.
 - On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Upload the [handbook](docs/handbook.pdf), watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
 - Confirm a second account cannot access the first account's PDF, citations, tools or receipts. Download a test receipt. Delete a disposable account and check that its sessions, messages, originals, chunks and vectors disappear while the other account still works.
 - Run the [offline checks](README.md#run-and-test). For the database tests, use a disposable migrated Neon branch with managed auth tables, a direct owner connection, a fresh JWT secret, `LLM_PROVIDER=local` and `EMBEDDING_BACKEND=onnx`. Set `TEST_NEON=1` and `TEST_PHASE_A=1` only in that test process. Run `python -m pytest -q` from `backend`. These tests create and delete temporary identities. They simulate the managed SDK exchange and do not exercise real email or card payments.
@@ -123,8 +123,8 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 | --- | --- |
 | Authentication unavailable | Confirm the same Auth branch, trusted origin and signing secret in the Python and Node functions. Check the verification email flow. |
 | Upload stays pending | Reopen Library to recover a missed queue notification. Inspect the queue subscription and callback domain. For local deployments check the poller's database access. |
-| New AI calls fail | Check migration 009, model availability, reservations, the configured price ceiling and plan limits. Never log raw prompts or tokens. |
+| New AI calls fail | Check migrations 009 and 010, model availability, reservations, the configured price ceiling and plan limits. Never log raw prompts or tokens. |
 | Unexpected access errors | Verify `documind_web` grants and tenant context. Keep row policies enabled. |
-| Release regression | Restore the last known working application deployment first. Revision 009 is additive. Leave its tables in place while investigating. Downgrading 009 drops anonymous spend totals and cannot restore deleted accounts. |
+| Release regression | Restore the last known working application deployment first. Revision 010 adds a function that older releases can ignore. Leave its tables in place while investigating. Downgrading 009 drops anonymous spend totals and cannot restore deleted accounts. |
 
 The [Phase A notes](PHASE_A.md) describe an earlier migration sequence. Use the current release checks above for this revision.

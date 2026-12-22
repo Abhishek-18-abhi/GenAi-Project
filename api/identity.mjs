@@ -1,3 +1,4 @@
+import { deploymentOrigin } from "../backend/app/origin.mjs";
 // Private FastAPI-to-SDK exchange. The SDK helper uses a process-local cookie jar.
 import { execFile } from "node:child_process";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -20,7 +21,7 @@ export default async function handler(req, res) {
   const message = {
     action,
     credentials,
-    origin: "https://genai-demo-documind.vercel.app",
+    origin: deploymentOrigin(),
     baseURL: process.env.NEON_AUTH_BASE_URL,
   };
   await new Promise((resolve) => {

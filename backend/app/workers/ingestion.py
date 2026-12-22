@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import logging
 import os
+import time
 from uuid import UUID, uuid4
 
 from ..core.config import settings
@@ -60,6 +61,27 @@ async def dispatch(uid):
             log.warning("Queue notification failed (%s)", type(err).__name__)
 
 
+async def recover_due():
+    """Republish a bounded set even if no user has returned to the library."""
+    if not os.getenv("VERCEL"):
+        return {"published": 0, "failed": 0}
+    async with db() as s:
+        rows = await s.rows("SELECT * FROM dm_claim_notifications()")
+    gate = asyncio.Semaphore(4)
+
+    async def publish(row):
+        async with gate:
+            try:
+                await wake(row["user_id"], row["document_id"])
+                return 1
+            except Exception as exc:
+                log.warning("Scheduled notification failed (%s)", type(exc).__name__)
+                return 0
+
+    count = sum(await asyncio.gather(*(publish(row) for row in rows)))
+    return {"published": count, "failed": len(rows) - count}
+
+
 async def fail(s, job, message):
     uid, did = job["user_id"], job["document_id"]
     keys = dict(uid=uid, did=did)
@@ -93,7 +115,7 @@ def process(data, job):
     return pages, parts, vectors, chars, done
 
 
-async def step(uid: UUID, did: UUID) -> int | None:
+async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
     keys = dict(uid=uid, did=did)
     lease = uuid4()
     async with db(uid) as s:
@@ -123,13 +145,21 @@ async def step(uid: UUID, did: UUID) -> int | None:
             **keys,
         )
     try:
-        async with db(uid) as s:
-            blob = await s.one(
-                "SELECT content FROM document_blobs WHERE document_id=:did AND user_id=:uid",
-                **keys,
-            )
+        # A delivery-local cache never crosses an owner or checksum boundary.
+        key = (uid, did, job["checksum"])
+        if cached is None or key not in cached:
+            async with db(uid) as s:
+                blob = await s.one(
+                    "SELECT content FROM document_blobs WHERE document_id=:did AND user_id=:uid",
+                    **keys,
+                )
+            data = blob["content"]
+            if cached is not None:
+                cached[key] = data
+        else:
+            data = cached[key]
         pages, parts, vectors, chars, done = await asyncio.wait_for(
-            asyncio.to_thread(process, blob["content"], job), 210
+            asyncio.to_thread(process, data, job), 210
         )
         async with db(uid) as s:
             if not await s.one(
@@ -193,7 +223,15 @@ async def consume(payload: dict[str, str]):
     uid, did = UUID(payload["uid"]), UUID(payload["did"])
     if not hmac.compare_digest(signature(uid, did), payload["sig"]):
         return
-    delay = await step(uid, did)
+    # Each step independently leases and commits. Allow 210s for a slow
+    # final batch plus time to publish before the callback deadline.
+    started = time.monotonic()
+    cache = {}
+    for _ in range(4):
+        delay = await step(uid, did, cache)
+        if delay != 0 or time.monotonic() - started >= 20:
+            break
+    cache.clear()
     if delay is not None:
         await wake(uid, did, delay)
     else:
@@ -201,7 +239,7 @@ async def consume(payload: dict[str, str]):
         async with db(uid) as s:
             row = await s.one(
                 """SELECT greatest(1,ceil(extract(epoch FROM
-            (coalesce(expires_at,available_at)-now())))::int AS wait FROM ingestion_jobs
+            (coalesce(expires_at,available_at)-now()))))::int AS wait FROM ingestion_jobs
             WHERE document_id=:did AND user_id=:uid AND state IN ('pending','processing')""",
                 uid=uid,
                 did=did,

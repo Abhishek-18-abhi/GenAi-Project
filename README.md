@@ -55,7 +55,7 @@ flowchart TB
     API <-->|Checkout and signed webhooks| Pay["Razorpay · optional"]
 ```
 
-- **Indexing** commits PDF bytes and job state before responding. The [worker](backend/app/workers/ingestion.py) checkpoints batches and retries interrupted work. Local development uses a database poller. [Recovery notes](PHASE_A.md)
+- **Indexing** commits PDF bytes and job state before responding. The [worker](backend/app/workers/ingestion.py) checkpoints batches and retries interrupted work. Local development uses a database poller. [Recovery and stress results](docs/RELIABILITY.md)
 - **Retrieval** combines vector and keyword results with reciprocal rank fusion. The [reranker](backend/app/services/ranking.py) checks focused passages and rejects weak matches. If nothing qualifies, chat returns a missing-evidence response. [Search and OCR details](PHASE_B.md)
 - **Generation** uses quantized BGE and a CPU SmolLM2 decoder on the hosted local setting. A cold start may download model files. The hosted chat adapter can fall back to labeled extracts. Local development uses Qwen by default with `LLM_PROVIDER=local`. [Provider selection](backend/app/llm/factory.py)
 - **Isolation** combines owner-scoped queries with Postgres row policies for document data. The API issues revocable sessions after a verified identity exchange. Deletion removes the account, stored PDFs, vectors and conversations from the active database. Anonymous monthly service totals remain.

@@ -13,6 +13,19 @@ from ..core.config import settings as cfg
 from ..core.database import db
 
 
+async def release_unlinked(s, uid, reservation=None):
+    """Only retire internal placeholders. Never expire a real provider subscription here."""
+    await s.rows(
+        """UPDATE subscriptions SET status='ended'
+        WHERE user_id=:uid AND status='pending' AND provider='razorpay'
+        AND external_id ~ '^pending_[0-9a-f]{32}$' AND checkout_url IS NULL
+        AND ((CAST(:reservation AS text) IS NULL AND created_at<now()-interval '2 minutes')
+        OR external_id=:reservation)""",
+        uid=uid,
+        reservation=reservation,
+    )
+
+
 class Billing(Protocol):
     async def checkout(self, uid: UUID) -> dict: ...
     async def cancel(self, external: str, end: bool) -> dict: ...

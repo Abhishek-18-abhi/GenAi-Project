@@ -1,3 +1,4 @@
+import { deploymentOrigin } from "../backend/app/origin.mjs";
 // Explicit queue trigger for the mixed Node and Python deployment.
 import { QueueClient } from "@vercel/queue";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -12,7 +13,7 @@ export default queue.handleNodeCallback(async (job) => {
     throw new Error("Invalid job signature");
   const timestamp = Math.floor(Date.now() / 1000);
   const proof = createHmac("sha256", key).update("delivery:" + timestamp + ":" + sig).digest("hex");
-  const response = await fetch("https://genai-demo-documind.vercel.app/api/v1/internal/index", {
+  const response = await fetch(deploymentOrigin() + "/api/v1/internal/index", {
     method: "POST",
     redirect: "error",
     headers: { "Content-Type": "application/json" },

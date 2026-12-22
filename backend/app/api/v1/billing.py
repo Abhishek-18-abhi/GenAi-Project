@@ -1,6 +1,9 @@
 """Billing and personal usage routes."""
 
 import hashlib
+import logging
+import re
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -8,13 +11,15 @@ from fastapi import APIRouter, HTTPException, Request
 from ...core.config import settings as cfg
 from ...core.database import Repository, db
 from ...core.security import CurrentUser
-from ...services.billing_service import gateway, process
+from ...services.billing_service import gateway, process, release_unlinked
+from ...services.limits import limit
 from ...services.usage_service import usage
 
 router = APIRouter()
 
 
 async def current(s: Repository, uid: UUID) -> dict:
+    await release_unlinked(s, uid)
     return await s.one(
         """SELECT status,external_id,checkout_url,period_end FROM subscriptions
         WHERE user_id=:uid AND status IN ('active','pending','canceling')""",
@@ -62,6 +67,7 @@ async def checkout(u: CurrentUser) -> dict:
     ):
         raise HTTPException(503, "Paid upgrades are currently disabled.")
     uid = u["id"]
+    await limit("checkout", str(uid), 4)
     reservation = "pending_" + uuid4().hex
     async with db() as s:
         await usage(s, uid)
@@ -79,17 +85,45 @@ async def checkout(u: CurrentUser) -> dict:
             eid=reservation,
         ):
             raise HTTPException(409, "Plan unavailable.")
-    result = await gateway.checkout(uid)
-    async with db() as s:
-        await s.rows(
-            """UPDATE subscriptions SET external_id=:eid,checkout_url=:url
-        WHERE user_id=:uid AND external_id=:reservation AND status='pending'""",
-            uid=uid,
-            reservation=reservation,
-            eid=result["id"],
-            url=result["short_url"],
-        )
-    return {"url": result["short_url"]}
+    try:
+        result = await gateway.checkout(uid)
+        eid, url = result["id"], result["short_url"]
+        parsed = urlsplit(url)
+        if (
+            not re.fullmatch(r"sub_[A-Za-z0-9]+", eid)
+            or parsed.scheme != "https"
+            or not parsed.hostname
+        ):
+            raise ValueError
+    except Exception as exc:
+        # No link has been disclosed. A crash before cleanup is handled by the TTL.
+        async with db() as s:
+            await release_unlinked(s, uid, reservation)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(502, "Checkout unavailable. Please try again.") from None
+    try:
+        async with db() as s:
+            linked = await s.one(
+                """UPDATE subscriptions SET external_id=:eid,checkout_url=:url
+                WHERE user_id=:uid AND external_id=:reservation AND status='pending'
+                RETURNING id""",
+                uid=uid,
+                reservation=reservation,
+                eid=eid,
+                url=url,
+            )
+    except Exception:
+        # A commit failure can have an unknown outcome. Leave the reservation
+        # in place until the next read checks whether the link was persisted.
+        logging.getLogger(__name__).warning("Checkout persistence needs reconciliation")
+        raise HTTPException(
+            503, "Reopen Plan in two minutes to check checkout status."
+        ) from None
+    if not linked:
+        await gateway.cancel(eid, False)
+        raise HTTPException(409, "Checkout expired. Please try again.")
+    return {"url": url}
 
 
 @router.post("/billing/cancel")

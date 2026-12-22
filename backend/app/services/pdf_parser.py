@@ -5,9 +5,21 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from threading import BoundedSemaphore
+
+parser_slots = BoundedSemaphore(2)
 
 
 def parse_range(data: bytes, start: int, count: int = 8, options: dict | None = None):
+    if not parser_slots.acquire(timeout=15):
+        raise TimeoutError("PDF parser busy")
+    try:
+        return _parse_range(data, start, count, options)
+    finally:
+        parser_slots.release()
+
+
+def _parse_range(data, start, count, options):
     if not data.startswith(b"%PDF-") or len(data) > 50 * 1024**2:
         raise ValueError("Invalid PDF")
     env = {

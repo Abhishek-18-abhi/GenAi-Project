@@ -1,10 +1,12 @@
 """Recursive map-reduce with page markers and a bounded input size."""
 
 import asyncio
+import json
 import re
 
 from ..llm.base import LLMProvider, Usage
 from .chunker import split
+from .untrusted import screened
 
 FORMATS = {
     "executive": "an executive brief for decision makers. Lead with the main outcome, then key figures, risks and next steps only where stated",
@@ -83,6 +85,9 @@ def reading_guide(pages, mode):
 async def summarize(
     pages: list[dict], mode: str, llm: LLMProvider, stats: Usage
 ) -> str:
+    pages = [dict(r, content=screened(r["content"])) for r in pages]
+    if not any(r["content"].strip() for r in pages):
+        return "No usable text remained after document safety checks."
     if mode in ("executive", "beginner") and getattr(llm, "extractive_chat", False):
         return await asyncio.to_thread(reading_guide, pages, mode)
 
@@ -91,7 +96,11 @@ async def summarize(
             [
                 piece
                 async for piece in llm.stream(
-                    SYSTEM + " Write " + style + ".", value, stats
+                    SYSTEM + " Write " + style + ".",
+                    json.dumps(
+                        {"untrusted_notes": screened(value)}, ensure_ascii=False
+                    ),
+                    stats,
                 )
             ]
         )

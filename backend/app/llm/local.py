@@ -132,7 +132,12 @@ class Hosted(Local):
             prompt = f"Passages:\n{extracts}\nQuestion: {data['question']}\nQuote the sentence that answers the question. Use only exact words from the passages."
             backup = extracts
         else:
-            sentences = re.split(r"(?<=[.!?])\s+", prompt)
+            source = (
+                json.loads(prompt)["untrusted_notes"]
+                if prompt.startswith('{"untrusted_notes":')
+                else prompt
+            )
+            sentences = re.split(r"(?<=[.!?])\s+", source)
             limit = 3 if "concise" in system else 8
             backup = "Document excerpts\n" + "\n".join(
                 "• " + s[:400] for s in sentences[:limit]

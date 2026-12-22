@@ -13,6 +13,7 @@ from ...core.config import settings
 from ...core.database import Repository, db
 from ...core.security import CurrentUser, decode, tokens
 from ...schemas.requests import Address, Credentials, Refresh, Signup, Verification
+from ...services.billing_service import release_unlinked
 from ...services.limits import limit
 from ...services.neon_identity import authenticate, exchange
 from ...services.storage import storage
@@ -221,6 +222,7 @@ async def erase(body: Erasure, u: CurrentUser, response: Response) -> dict:
             raise HTTPException(403, "Unable to confirm your password.") from None
     async with db() as s:
         await s.one("SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=uid)
+        await release_unlinked(s, uid)
         docs = await s.rows("SELECT id FROM documents WHERE user_id=:uid", uid=uid)
         result = await s.one(
             "SELECT dm_erase(:uid,:sid,:subject) AS status",

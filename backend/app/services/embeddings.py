@@ -4,11 +4,14 @@ import itertools
 import os
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
 import numpy as np
 
 from ..core.config import settings
+
+inference_lock = Lock()
 
 
 class Embeddings(Protocol):
@@ -66,7 +69,7 @@ class OnnxBGE:
             output.append(
                 self.session.run(
                     None, {x.name: data[x.name] for x in self.session.get_inputs()}
-                )[0][:, 0]
+                )[0][:, 0].copy()
             )
         return np.concatenate(output)
 
@@ -89,7 +92,9 @@ def embed(texts: list[str], query: bool = False) -> list[list[float]]:
             text = "Represent this sentence for searching relevant passages: " + text
         windows.extend(text[i : i + 1400] for i in range(0, len(text), 1400))
         ends.append(len(windows))
-    raw = provider().encode(windows)
+    # Avoid concurrent cold loads and ONNX activation spikes.
+    with inference_lock:
+        raw = provider().encode(windows)
     result = []
     for a, b in itertools.pairwise(ends):
         v = raw[a:b].mean(axis=0)

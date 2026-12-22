@@ -120,6 +120,7 @@ async def enqueue(uid, name, data, intent=None):
 
 @router.post("", status_code=202)
 async def upload(file: UploadFile, u: CurrentUser) -> dict:
+    await limit("upload-start", str(u["id"]), 8)
     name = file.filename or ""
     valid(name)
     if file.content_type not in ("application/pdf", "application/octet-stream"):
@@ -143,6 +144,7 @@ def ticket(uid, iid):
 
 @router.post("/uploads")
 async def begin(body: Intent, u: CurrentUser):
+    await limit("upload-start", str(u["id"]), 8)
     valid(body.name)
     uid, iid = u["id"], uuid4()
     async with db() as s:
@@ -219,6 +221,7 @@ async def abort(iid: UUID, u: CurrentUser):
 @router.post("/{did}/resume")
 async def resume(did: UUID, u: CurrentUser):
     # Bounded recovery for a lost notification. The transaction still owns the lease.
+    await limit("resume", str(u["id"]), 10)
     await step(u["id"], did)
     await dispatch(u["id"])
     return {"ok": True}
@@ -243,6 +246,7 @@ async def cancel(did: UUID, u: CurrentUser):
 async def retry(did: UUID, u: CurrentUser):
     uid = u["id"]
     keys = dict(uid=uid, did=did)
+    await limit("retry", str(uid), 5)
     async with db() as s:
         plan = await usage(s, uid)
         row = await s.one(
