@@ -27,9 +27,17 @@ with st.expander("Answer preferences"):
             "French",
             "German",
             "Tamil",
+            "Bengali",
+            "Telugu",
+            "Kannada",
+            "Portuguese",
         ],
     )
     beginner = st.toggle("Explain like I’m a beginner")
+if st.session_state.pop("translation_notice", False):
+    st.info(
+        "The hosted quote model returns original excerpts. On-device translation is available in supported web browsers."
+    )
 messages = api("GET", "chat/" + cid) if cid else []
 
 
@@ -123,6 +131,8 @@ if question:
                 if "delta" in item:
                     text += item["delta"]
                     box.text(text)
+                if item.get("translate_from"):
+                    st.session_state.translation_notice = True
                 if "followups" in item:
                     st.session_state["follow_" + cid] = item["followups"]
         st.session_state.selected = cid

@@ -28,6 +28,10 @@ ABSENT = {
     "Tamil": "ஆவணத்தில் இந்தத் தகவல் கிடைக்கவில்லை.",
     "German": "Ich konnte diese Information im Dokument nicht finden.",
     "French": "Je n’ai pas trouvé cette information dans le document.",
+    "Bengali": "আমি নথিতে এই তথ্যটি খুঁজে পাইনি।",
+    "Telugu": "ఈ సమాచారం పత్రంలో కనుగొనబడలేదు.",
+    "Kannada": "ಈ ಮಾಹಿತಿ ದಾಖಲೆಯಲ್ಲಿ ಸಿಗಲಿಲ್ಲ.",
+    "Portuguese": "Não encontrei essa informação no documento.",
     "Spanish": "No encontré esa información en el documento.",
 }
 

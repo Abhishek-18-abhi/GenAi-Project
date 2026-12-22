@@ -19,9 +19,10 @@ class Task(BaseModel):
     action: Literal["extract", "study", "compare"]
     document_id: UUID
     other_id: UUID | None = None
+    fields_only: bool = False
 
 
-async def read(uid, did):
+async def read(uid, did, fields_only=False):
     async with db() as s:
         pages = await s.rows(
             """WITH pages AS (
@@ -38,7 +39,7 @@ async def read(uid, did):
         )
     if not pages:
         raise HTTPException(404, "Document unavailable.")
-    rows, partial = await asyncio.to_thread(extract, pages)
+    rows, partial = await asyncio.to_thread(extract, pages, fields_only)
     return rows, partial or sum(len(p["content"]) for p in pages) < pages[0]["total"]
 
 
@@ -50,9 +51,9 @@ async def tools(body: Task, u: CurrentUser) -> dict:
     ):
         raise HTTPException(422, "Choose two different documents.")
     await limit("tools", str(uid), 20)
-    rows, partial = await read(uid, body.document_id)
+    rows, partial = await read(uid, body.document_id, body.fields_only)
     if body.action == "compare":
-        other, cut = await read(uid, body.other_id)
+        other, cut = await read(uid, body.other_id, body.fields_only)
         return {"items": compare(rows, other), "partial": partial or cut}
     if body.action == "study":
         return {"items": study(rows), "partial": partial}

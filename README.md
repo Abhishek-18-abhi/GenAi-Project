@@ -26,7 +26,8 @@ Ask a question about a PDF, then open the page that supports the answer. DocuMin
 | Library | Upload PDFs, follow indexing progress, retry failed jobs and search filenames. English OCR handles image-only pages. |
 | Chat | Ask follow-up questions, inspect citations and save a flattened page. Browser translation of English excerpts depends on device language packs. |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results and export Markdown or print to PDF. |
-| Study and comparison | Generate up to 20 flashcards and a scored quiz. Compare matching labels and passages side by side. Reworded passages can appear separately. |
+| Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |
+| Study and comparison | Review each answer with its page. Retry missed questions in the web quiz. Compare PDFs and hide unchanged values within changed fields. Reworded passages can appear separately. |
 | Account | Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
 
 The default Free plan includes three PDFs and 30 questions per UTC month, with up to 20 pages and 10 MiB per file. Pro allows 100 PDFs, up to 300 pages and 50 MiB each, with a configurable fair-use limit. Paid checkout requires a configured Razorpay account.
@@ -72,7 +73,7 @@ The [104-question evaluation](backend/benchmark/expanded/report.md) compares two
 | Expected evidence in answer text | 74.4% | 59.0% | 64.3% | 50.0% |
 | Correct missing-evidence responses | 73.1% | 80.8% | 71.4% | 64.3% |
 
-The newer release found more correct pages. On fresh examples, it declined 9 of 14 unsupported questions, down from 10. Some answers stopped before the key detail even when the citation contained it. The answer text check also penalizes valid paraphrases. Review the [scoring rules](backend/benchmark/README.md), [offline comparison](backend/benchmark/expanded/comparison.html) and [earlier six-PDF results](backend/benchmark/results/report.md).
+These snapshots predate the Phase D fix for line breaks in cited answers. The newer release found more correct pages. On fresh examples, it declined 9 of 14 unsupported questions, down from 10. Some answers stopped before the key detail even when the citation contained it. The answer text check also penalizes valid paraphrases. Review the [scoring rules](backend/benchmark/README.md), [offline comparison](backend/benchmark/expanded/comparison.html) and [earlier six-PDF results](backend/benchmark/results/report.md).
 
 ## Run and test
 

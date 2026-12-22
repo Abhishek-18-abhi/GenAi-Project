@@ -36,15 +36,22 @@ def reading_guide(pages, mode):
     groups = [[] for _ in sections]
     seen = set()
     for page in pages:
-        for line in re.split(r"(?<=[.!?])\s+|\n+", page["content"]):
+        # Join soft wraps inside prose. Keep table records and field labels distinct.
+        content = re.sub(
+            r"(?<![.!?])(?<!\n)\n(?!\n|[^\n]* :: |[^:\n]{1,60}:)(?=[a-z0-9])",
+            " ",
+            page["content"],
+        )
+        for line in re.split(r"(?<=[.!?])\s+|\n+", content):
             sentence = " ".join(line.split())
-            if not sentence or sentence in seen:
+            if not sentence or sentence.casefold() in seen:
                 continue
             text = sentence.casefold()
             category = 0
             if beginner:
                 if re.search(
-                    r"\b(means|refers to|defined as|stands for|is a|is an)\b", text
+                    r"\b(means|refers to|defined as|stands for|is a|is an|describes|also called)\b",
+                    text,
                 ):
                     category = 1
                 elif re.search(r"\b(example|such as|including|for instance)\b", text):
@@ -52,20 +59,20 @@ def reading_guide(pages, mode):
                 elif len(groups[0]) >= 2:
                     category = 3
             elif re.search(
-                r"\b(risks?|delay\w*|shortage\w*|constraints?|loss\w*|challenges?)\b",
+                r"\b(risks?|delay\w*|shortage\w*|deadline\w*|overdue|restrictions?|constraints?|loss\w*|challenges?)\b",
                 text,
             ):
                 category = 2
             elif re.search(
-                r"\b(approved|decided|plan\w*|next|recommend\w*|schedule\w*|will)\b",
+                r"\b(approved|decided|must|action required|due by|plan\w*|next|recommend\w*|schedule\w*|will)\b",
                 text,
             ):
                 category = 3
-            elif re.search(r"\d", text):
+            elif re.search(r"\d|\b(?:million|billion|percent|doubled|halved)\b", text):
                 category = 1
             if len(groups[category]) >= 3:
                 continue
-            seen.add(sentence)
+            seen.add(sentence.casefold())
             quote = sentence[:360] + ("…" if len(sentence) > 360 else "")
             groups[category].append(f"• {quote} [Page {page['page_number']}]")
     parts = [

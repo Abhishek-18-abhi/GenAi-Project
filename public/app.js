@@ -531,8 +531,12 @@ const translationCodes = {
   French: "fr",
   German: "de",
   Tamil: "ta",
+  Bengali: "bn",
+  Telugu: "te",
+  Kannada: "kn",
+  Portuguese: "pt",
 };
-async function translateQuote(el, text, language) {
+async function translateQuote(el, text, language, refs = []) {
   const targetLanguage = translationCodes[language];
   const box = document.createElement("div");
   box.className = "translation";
@@ -557,14 +561,14 @@ async function translateQuote(el, text, language) {
           });
         },
       });
-      let result = "";
-      for (const part of text.split(/(\[\d{1,2}\])/g)) {
-        result +=
-          !part.trim() || /^\[\d{1,2}\]$/.test(part)
-            ? part
-            : " " + (await translator.translate(part.trim())) + " ";
+      const result = document.createDocumentFragment();
+      for (const part of text.split(/(\[\d{1,2}\]|\n)/g)) {
+        const ref = refs.find((r) => "[" + r.number + "]" === part);
+        if (ref?.chunk_id && ref.document_id) result.append(cite(ref, part));
+        else if (!part.trim() || /^\[\d{1,2}\]$/.test(part)) result.append(part);
+        else result.append(" " + (await translator.translate(part.trim())) + " ");
       }
-      box.textContent = language + " · " + result.trim();
+      box.replaceChildren(language + " · ", result);
       box.lang = targetLanguage;
     } catch (error) {
       if (error.name === "TimeoutError") {
@@ -613,24 +617,15 @@ async function chat(
  <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
  <div><label for="thread">Conversation</label><select id="thread">${options([["", "New conversation"], ...threads.map((t) => [t.id, t.title])], cid)}</select></div>
  <div><label for="lang">Answer language</label><select id="lang">${options(
-   [
-     "English",
-     "Hindi",
-     "Gujarati",
-     "Marathi",
-     "Spanish",
-     "French",
-     "German",
-     "Tamil",
-   ].map((l) => [l, l]),
+   ["English", ...Object.keys(translationCodes)].map((l) => [l, l]),
    lang,
  )}</select></div></div>
  <label class="no-print"><input type="checkbox" id="easy" ${simple ? "checked" : ""}> Explain like I’m a beginner</label>
  <div id="turns"></div><div class="actions" id="suggest"></div>
  <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`,
   );
-  $("doc").onchange = (e) => run(() => chat(e.target.value));
-  $("thread").onchange = (e) => run(() => chat(did, e.target.value));
+  $("doc").onchange = (e) => run(() => chat(e.target.value, "", [], $("lang").value, $("easy").checked));
+  $("thread").onchange = (e) => run(() => chat(did, e.target.value, [], $("lang").value, $("easy").checked));
   let report = "";
   for (const m of messages) {
     const el = document.createElement("article");
@@ -665,7 +660,7 @@ async function chat(
     }
     if (m.role === "assistant") {
       if (translateLatest && m === messages.at(-1))
-        translateQuote(el, m.content, lang);
+        translateQuote(el, m.content, lang, refs);
       else if ("Translator" in window) {
         const bar = document.createElement("div"),
           pick = document.createElement("select");
@@ -679,7 +674,7 @@ async function chat(
         el.append(bar);
         pick.onchange = () => {
           el.querySelector(".translation")?.remove();
-          if (pick.value) translateQuote(el, m.content, pick.value);
+          if (pick.value) translateQuote(el, m.content, pick.value, refs);
         };
       }
     }
@@ -772,9 +767,23 @@ async function summaries(did) {
     `<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(
       docs.map((d) => [d.id, d.filename]),
       did,
-    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option><option value="executive">Executive brief</option><option value="beginner">Beginner guide</option></select></div></div><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
+    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option><option value="executive">Executive brief</option><option value="beginner">Beginner guide</option></select></div></div><p id="modeHelp" hidden></p><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
   );
+  let version = 0;
+  $("mode").onchange = () => {
+    version++;
+    const help = {
+      executive: "Look for key figures, risks and next steps stated in the PDF.",
+      beginner: "Start with the main idea, definitions and examples from the PDF.",
+    }[$("mode").value];
+    $("modeHelp").hidden = !help;
+    $("modeHelp").textContent = help || "";
+    $("summary").hidden = true;
+    $("exports").replaceChildren();
+  };
+  $("doc").onchange = $("mode").onchange;
   form("summarize", async () => {
+    const current = ++version;
     const el = $("summary");
     el.hidden = false;
     el.textContent = "Reading your document…";
@@ -783,9 +792,11 @@ async function summaries(did) {
       const { text } = await api("summaries/" + $("doc").value, "POST", {
         mode: $("mode").value,
       });
+      if (current !== version) return;
       el.textContent = text;
       if (el.isConnected) exports(text);
     } catch (e) {
+      if (current !== version) return;
       el.textContent = e.message;
       limitPrompt(e);
     }
@@ -798,7 +809,7 @@ async function tools() {
     "Tools",
     '<h1>Document tools</h1><form id="tool" class="panel"><div class="options"><div><label for="action">Tool</label><select id="action"><option value="extract">Extract data</option><option value="study">Flashcards &amp; quiz</option><option value="compare">Compare PDFs</option></select></div><div><label for="first">Source PDF</label><select id="first">' +
       options(choices) +
-      '</select></div><div id="secondBox" hidden><label for="second">Compare with</label><select id="second"></select></div></div><p id="hint"></p><button type="submit" class="primary" id="build">Run tool</button></form><section id="result" aria-live="polite"></section>',
+      '</select></div><div id="secondBox" hidden><label for="second">Compare with</label><select id="second"></select></div></div><label><input type="checkbox" id="fieldsOnly"> Only labeled fields and table cells</label><p id="hint"></p><button type="submit" class="primary" id="build">Run tool</button></form><section id="result" aria-live="polite"></section>',
   );
   const action = $("action"),
     first = $("first"),
@@ -827,7 +838,7 @@ async function tools() {
             "Match field names and passages side by side. Reworded passages appear separately.",
         }[action.value];
   }
-  first.onchange = second.onchange = action.onchange = update;
+  first.onchange = second.onchange = action.onchange = $("fieldsOnly").onchange = update;
   update();
   form("tool", async () => {
     const current = ++version,
@@ -837,6 +848,7 @@ async function tools() {
       const data = await api("tools", "POST", {
         document_id: first.value,
         action: kind,
+        fields_only: $("fieldsOnly").checked,
         other_id: kind === "compare" ? second.value : null,
       });
       if (!result.isConnected || current !== version) return;
@@ -907,7 +919,7 @@ async function tools() {
                 ")",
             ]),
           ) +
-          "</select>";
+          '</select><label><input id="deltaOnly" type="checkbox"> Hide unchanged values in changed fields</label>';
         const draw = () =>
           table(
             [
@@ -921,9 +933,12 @@ async function tools() {
                 (i) =>
                   $("filter").value === "All" || i.status === $("filter").value,
               )
-              .map((i) => [i.status, i.field, side(i.left), side(i.right)]),
+              .map((i) => {
+                const delta = $("deltaOnly").checked && i.status === "Changed";
+                return [i.status, i.field, side(delta ? i.removed : i.left), side(delta ? i.added : i.right)];
+              }),
           );
-        $("filter").onchange = draw;
+        $("filter").onchange = $("deltaOnly").onchange = draw;
         draw();
       }
     } catch (e) {
@@ -936,16 +951,23 @@ function practice(cards) {
   const out = $("output");
   $("controls").innerHTML =
     '<button id="flash">Flashcards</button><button id="quiz">Take quiz</button>';
-  function start(quiz) {
+  function start(quiz, deck = cards) {
+    const missed = [];
     let index = 0,
       score = 0;
     function draw() {
-      const c = cards[index];
+      const c = deck[index];
       if (!c) {
         out.innerHTML =
           "<h2>" +
-          (quiz ? "Score " + score + " / " + cards.length : "Deck complete") +
+          (quiz ? "Score " + score + " / " + deck.length : "Deck complete") +
           "</h2>";
+        if (missed.length) {
+          const retry = document.createElement("button");
+          retry.textContent = "Retry missed questions (" + missed.length + ")";
+          retry.onclick = () => start(true, missed);
+          out.append(retry);
+        }
         return;
       }
       out.innerHTML =
@@ -954,7 +976,7 @@ function practice(cards) {
         " " +
         (index + 1) +
         " of " +
-        cards.length +
+        deck.length +
         " · Page " +
         c.page +
         "</small><h2>" +
@@ -963,9 +985,15 @@ function practice(cards) {
       function reveal(value) {
         const correct = value === c.answer;
         if (correct) score++;
+        else if (quiz) missed.push(c);
         $("answers").replaceChildren();
         $("feedback").textContent =
           (quiz ? (correct ? "Correct · " : "Answer · ") : "") + c.answer;
+        if (c.evidence) {
+          const passage = document.createElement("blockquote");
+          passage.textContent = c.evidence + " (p. " + c.page + ")";
+          $("feedback").after(passage);
+        }
         $("advance").hidden = false;
         $("advance").focus();
       }

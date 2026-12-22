@@ -127,7 +127,14 @@ class Hosted(Local):
         passages = []
         if prompt.startswith('{"excerpts":'):
             data = json.loads(prompt)
-            passages = data["excerpts"][:3]
+            # The chat validator consumes whole citation lines. A PDF soft
+            # wrap must never turn the remainder into an uncited answer.
+            passages = [
+                dict(
+                    p, text=re.sub(r"\[(\d+)\]", r"［\1］", " ".join(p["text"].split()))
+                )
+                for p in data["excerpts"][:3]
+            ]
             extracts = "\n".join(p["source"] + " " + p["text"][:900] for p in passages)
             prompt = f"Passages:\n{extracts}\nQuestion: {data['question']}\nQuote the sentence that answers the question. Use only exact words from the passages."
             backup = extracts
@@ -183,5 +190,7 @@ def grounded_quote(text: str, passages: list[dict]) -> str:
         return ""
     for passage in passages:
         if clean in " ".join(passage["text"].split()):
-            return clean + " " + passage["source"]
+            # The decoder sometimes emits only the heading or half a sentence.
+            # Return the bounded source window so qualifiers and values survive.
+            return " ".join(passage["text"].split()) + " " + passage["source"]
     return ""

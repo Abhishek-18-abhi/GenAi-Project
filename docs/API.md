@@ -37,8 +37,14 @@ Send `POST /api/v1/chat` with a bearer access token and a JSON body. Omitting `d
 
 Read one JSON object per line. Keep the conversation ID, append each `delta` and render `citations` and `followups` when they arrive. Handle an `error` event even after HTTP 200. Treat passages and generated text as untrusted plain text. Match a bracketed number only to a citation returned by the server.
 
+When a cited hosted answer includes `translate_from: "en"`, keep the original text and translate only the prose on supported devices. Preserve source numbers as clickable links. Missing-evidence messages are already localized. The language menu supports English, Hindi, Gujarati, Marathi, Tamil, Bengali, Telugu, Kannada, Spanish, French, German and Portuguese. Provider and device capabilities vary.
+
 ## Tool requests
 
-Send `action` and `document_id` to `POST /api/v1/tools`. Use `extract` for rows and spreadsheet-safe CSV, `study` for cards and quiz choices, or `compare` with a distinct `other_id`. Check `partial` before treating results as complete. Receipts and account costs use offset pagination with `more` indicating another page. Increase `offset` by 20 for receipts and 50 for costs.
+Send `action` and `document_id` to `POST /api/v1/tools`. Use `extract` for rows and spreadsheet-safe CSV, `study` for cards and quiz choices, or `compare` with a distinct `other_id`. Set `fields_only` to `true` to skip free-text passages before the row limit for any of the three actions. The default is `false`. Check `partial` before treating results as complete.
+
+Study cards return `evidence` and `page` for review. Changed fields include `removed` and `added` rows alongside the original `left` and `right` lists. Each repeated occurrence cancels one identical value on the other side. Comparison is directional, with `document_id` on the left.
+
+Receipts and account costs use offset pagination with `more` indicating another page. Increase `offset` by 20 for receipts and 50 for costs.
 
 [Backend routes](../backend/app/api/v1/) · [Request schemas](../backend/app/schemas/requests.py) · [Deployment](../DEPLOYMENT.md)

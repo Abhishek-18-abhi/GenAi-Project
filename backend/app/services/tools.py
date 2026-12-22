@@ -4,7 +4,10 @@ import csv
 import io
 import random
 import re
-from collections import defaultdict
+import unicodedata
+from collections import Counter, defaultdict
+
+from .untrusted import screened
 
 MAX_ROWS = 500
 
@@ -34,7 +37,12 @@ def facts(pages):
                             }
                     continue
             match = re.fullmatch(r"([^:=]{1,80}?)\s*(?::(?!/)|=)\s*(.+)", line)
-            if match and any(c.isalpha() for c in match[1]):
+            # A clock inside prose ("Arrive at 09:30") is not a field.
+            if (
+                match
+                and any(c.isalpha() for c in match[1])
+                and not re.search(r"\d:\d", line[: match.start(2) + 1])
+            ):
                 yield {
                     "page": page,
                     "row": n,
@@ -52,10 +60,12 @@ def facts(pages):
                     }
 
 
-def extract(pages):
+def extract(pages, fields_only=False):
     rows = []
     size = 0
     for item in facts(pages):
+        if fields_only and item["field"] == "Passage":
+            continue
         size += len(item["field"]) + len(item["value"])
         if len(rows) >= MAX_ROWS or size > 120000:
             return rows, True
@@ -65,9 +75,9 @@ def extract(pages):
 
 def spreadsheet(rows):
     def safe(v):
-        if isinstance(v, str) and v.lstrip(" \t\r\n\ufeff").startswith(
-            ("=", "+", "-", "@", "＝", "＋", "－", "＠")
-        ):
+        if isinstance(v, str) and unicodedata.normalize("NFKC", v).lstrip(
+            " \t\r\n\ufeff\u200b"
+        ).startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
             return "'" + v
         return v
 
@@ -81,9 +91,19 @@ def spreadsheet(rows):
 
 def study(rows):
     pool = {}
+    evidence = {}
+
+    def numeric(value):
+        return bool(re.search(r"\d", value))
+
     for r in rows:
         field, answer = r["field"], r["value"]
-        if len(field) > 120 or len(answer) > 350:
+        if (
+            len(field) > 120
+            or len(answer) > 350
+            or screened(field) != field
+            or screened(answer) != answer
+        ):
             continue
         if field == "Passage":
             words = list(re.finditer(r"\b(?:\d+(?:[.,]\d+)*|[^\W\d_]{5,})\b", answer))
@@ -94,7 +114,10 @@ def study(rows):
             answer = word[0]
         else:
             prompt = f"What value is listed for {field}?"
+        if answer.casefold() in prompt.casefold() and len(answer) > 2:
+            continue
         key = (r["page"], prompt)
+        evidence[key] = r["value"] if field == "Passage" else f"{field} — {answer}"
         if key in pool and pool[key] != answer:
             pool[key] = None
         else:
@@ -110,10 +133,21 @@ def study(rows):
             if v.casefold() != answer.casefold()
             and v.casefold() not in prompt.casefold()
         }
-        choices = [answer] + rng.sample(list(others.values()), min(3, len(others)))
+
+        # Prefer distractors of the same type so numbers do not stand out.
+
+        similar = [v for v in others.values() if numeric(v) == numeric(answer)]
+        candidates = similar or list(others.values())
+        choices = [answer] + rng.sample(candidates, min(3, len(candidates)))
         rng.shuffle(choices)
         cards.append(
-            {"page": page, "prompt": prompt, "answer": answer, "choices": choices}
+            {
+                "page": page,
+                "prompt": prompt,
+                "answer": answer,
+                "choices": choices,
+                "evidence": evidence[(page, prompt)],
+            }
         )
     return cards
 
@@ -134,9 +168,18 @@ def compare(left, right):
             status = "Same"
         else:
             status = "Changed"
-        result.append(
-            {"field": (a or b)[0]["field"], "left": a, "right": b, "status": status}
-        )
+        entry = {"field": (a or b)[0]["field"], "left": a, "right": b, "status": status}
+        if status == "Changed":
+            # Preserve duplicates. One unchanged occurrence cancels just one peer.
+            for name, source, peer in (("removed", a, b), ("added", b, a)):
+                unchanged = Counter(r["value"] for r in peer)
+                entry[name] = []
+                for r in source:
+                    if unchanged[r["value"]]:
+                        unchanged[r["value"]] -= 1
+                    else:
+                        entry[name].append(r)
+        result.append(entry)
     return sorted(
         result,
         key=lambda x: ["Changed", "Left only", "Right only", "Same"].index(x["status"]),

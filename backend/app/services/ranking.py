@@ -123,6 +123,23 @@ def attribute_supported(question, passage):
     """A subject match is insufficient when the requested field is absent."""
     query = concepts(question)
     evidence = concepts(passage)
+    # A start time alone does not establish elapsed time.
+    if re.search(
+        r"\b(duration|how long\b.*?\b(?:last|take|valid|remain|dry|wait|expire|stay|used))\b",
+        question,
+        re.I,
+    ):
+        if not (
+            re.search(
+                r"\b(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|secs?|mins?|hrs?|overnight|until|indefinitely|duration)\b|\b\d+(?:s|m|h|d)\b",
+                passage,
+                re.I,
+            )
+            or re.search(
+                r"\b(?:from|between)\b.+?\b(?:to|until|and)\b", passage, re.I | re.S
+            )
+        ):
+            return False
     if query & {"price", "cost", "fee", "premium"} and not (
         evidence
         & {

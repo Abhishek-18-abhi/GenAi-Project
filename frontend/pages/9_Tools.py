@@ -27,7 +27,13 @@ if action == "compare":
         st.stop()
     other = st.selectbox("Compare with", list(docs), format_func=docs.get)
 
-task = {"action": action, "document_id": did, "other_id": other}
+fields_only = st.checkbox("Only labeled fields and table cells")
+task = {
+    "fields_only": fields_only,
+    "action": action,
+    "document_id": did,
+    "other_id": other,
+}
 if st.button("Run tool", type="primary"):
     st.session_state.tool_result = (task, api("POST", "tools", json=task))
     st.session_state.deck = st.session_state.get("deck", 0) + 1
@@ -56,15 +62,18 @@ elif action == "compare":
         return " / ".join(f"{r['value']} (p. {r['page']})" for r in rows)
 
     st.caption("Fields match by label. Reworded passages appear separately.")
+    status = st.selectbox("Show", ["All", "Changed", "Left only", "Right only", "Same"])
+    delta = st.checkbox("Hide unchanged values in changed fields")
     st.dataframe(
         [
             {
                 "match": r["status"],
                 "field": r["field"],
-                "left": side(r["left"]),
-                "right": side(r["right"]),
+                "left": side(r.get("removed", r["left"]) if delta else r["left"]),
+                "right": side(r.get("added", r["right"]) if delta else r["right"]),
             }
             for r in items
+            if status == "All" or r["status"] == status
         ]
     )
 elif st.toggle("Take quiz"):
@@ -94,10 +103,14 @@ elif st.toggle("Take quiz"):
                 if a.strip().casefold() == c["answer"].casefold():
                     correct += 1
                 else:
-                    st.text(f"Question {i + 1} · {c['answer']}")
+                    st.text(f"Question {i + 1} · Page {c['page']} · {c['answer']}")
+                    if c.get("evidence"):
+                        st.text(c["evidence"])
             st.subheader(f"Score {correct} / {len(items)}")
 else:
     for i, c in enumerate(items):
         st.text(c["prompt"])
         with st.expander(f"Reveal answer {i + 1} · Page {c['page']}"):
             st.text(c["answer"])
+            if c.get("evidence"):
+                st.text(c["evidence"])

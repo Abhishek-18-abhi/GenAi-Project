@@ -13,6 +13,10 @@ modes = {
     "sections": "By section",
 }
 mode = st.radio("Format", list(modes), format_func=modes.get, horizontal=True)
+if mode == "executive":
+    st.caption("Key figures, risks and next steps stated in the PDF.")
+elif mode == "beginner":
+    st.caption("Main ideas, definitions and examples from the PDF.")
 key = f"{did}_{mode}"
 if st.button("Get summary", type="primary"):
     with st.spinner("Reading the document…"):

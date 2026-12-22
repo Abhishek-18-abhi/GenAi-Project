@@ -81,6 +81,9 @@ def test_live(monkeypatch) -> None:
             assert req("GET", "documents", headers=b) == []
             req("POST", "tools", 404, headers=b, json=task)
             assert "Orchid" in req("POST", "tools", headers=h, json=task)["csv"]
+            assert not req(
+                "POST", "tools", headers=h, json=dict(task, fields_only=True)
+            )["items"]
             assert req("POST", "tools", headers=h, json=dict(task, action="study"))[
                 "items"
             ]
