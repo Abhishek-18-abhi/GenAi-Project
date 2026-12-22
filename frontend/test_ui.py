@@ -89,7 +89,8 @@ def test_navigation() -> None:
         },
         "workspaces/w/documents/1/pages/1": {"content": "Example page"},
         "keys": [],
-        "chat": [],
+        "chat": [{"id": "c", "title": "Test conversation", "document_id": None}],
+        "chat/c": [{"role": "user", "content": "What is this?", "citations": []}],
         "admin": {"users": 1},
         "summaries/1": {"text": "Summary"},
     }
@@ -99,6 +100,11 @@ def test_navigation() -> None:
         response.status_code = 200
         path = url.split("/api/v1/")[1]
         body = data[path]
+        if method == "DELETE" and path == "chat/c":
+            data["chat"] = []
+            body = {"ok": True}
+        if path == "summaries/1" and kwargs["json"].get("regenerate"):
+            body = {"text": "Updated summary"}
         if method == "POST" and path == "keys":
             assert kwargs["json"] == {"name": "Lab", "scope": "metadata", "days": 7}
             body = {"key": "one-time-test-value"}
@@ -150,8 +156,30 @@ def test_navigation() -> None:
                 assert ui.code[0].value == "one-time-test-value"
                 ui.run()
                 assert not ui.exception and not ui.code
+            if page == "4_Chat":
+                next(
+                    v for v in ui.selectbox if v.label.startswith("Question language")
+                ).set_value("Spanish").run()
+                assert not ui.exception and any(
+                    t.label.startswith("English search") for t in ui.text_input
+                )
+                next(v for v in ui.selectbox if v.label == "Conversation").set_value(
+                    "c"
+                ).run()
+                assert not ui.exception
+                next(
+                    v for v in ui.checkbox if v.label.startswith("Permanently delete")
+                ).check().run()
+                next(
+                    b for b in ui.button if b.label == "Delete conversation"
+                ).click().run()
+                assert not ui.exception and data["chat"] == []
             if page == "5_Summaries":
                 next(b for b in ui.button if b.label == "Get summary").click().run()
+                next(
+                    b for b in ui.button if b.label == "Regenerate summary"
+                ).click().run()
+                assert any(t.value == "Updated summary" for t in ui.text)
                 assert not ui.exception
 
 

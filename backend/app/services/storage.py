@@ -1,4 +1,4 @@
-"""Storage keys are server-generated UUIDs."""
+"""Legacy files use server-generated UUIDs. New uploads go into document_blobs."""
 
 from pathlib import Path
 from typing import Protocol
@@ -8,7 +8,6 @@ from ..core.config import settings
 
 
 class Storage(Protocol):
-    def put(self, key: UUID, data: bytes) -> None: ...
     def read(self, key: UUID) -> bytes: ...
     def delete(self, key: UUID) -> None: ...
 
@@ -16,10 +15,6 @@ class Storage(Protocol):
 class Disk:
     def path(self, key: UUID) -> Path:
         return settings.storage / f"{key}.pdf"
-
-    def put(self, key: UUID, data: bytes) -> None:
-        settings.storage.mkdir(parents=True, exist_ok=True)
-        self.path(key).write_bytes(data)
 
     def read(self, key: UUID) -> bytes:
         return self.path(key).read_bytes()

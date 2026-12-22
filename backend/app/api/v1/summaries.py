@@ -18,18 +18,21 @@ router = APIRouter(prefix="/summaries")
 
 @router.post("/{did}")
 async def summary(did: UUID, body: Summary, u: CurrentUser) -> dict:
-    cache_key = (
-        f"{body.mode}:v2" if body.mode in ("executive", "beginner") else body.mode
-    )
+
     keys = {"uid": u["id"], "did": did}
     async with db() as s:
         doc = await s.one(
-            "SELECT summaries FROM documents WHERE id=:did AND user_id=:uid AND status='ready'",
+            "SELECT summaries,page_count FROM documents WHERE id=:did AND user_id=:uid AND status='ready'",
             **keys,
         )
         if not doc:
             raise HTTPException(404, "Document unavailable.")
-        if cached := (doc["summaries"] or {}).get(cache_key):
+        cache_key = body.mode
+        if body.mode in ("executive", "beginner"):
+            cache_key += ":v3"
+        elif body.mode == "sections" or doc["page_count"] > 20:
+            cache_key += ":v2"
+        if not body.regenerate and (cached := (doc["summaries"] or {}).get(cache_key)):
             return {"text": cached}
         pages = await s.rows(
             "SELECT page_number,content FROM document_pages WHERE user_id=:uid AND document_id=:did ORDER BY page_number",

@@ -348,11 +348,19 @@ progress {
   .panel {
     padding: 16px;
   }
+  header #account:has(button) {
+    display: block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  header nav {
+    order: 3;
+  }
 }
 @media print {
   header,
   nav,
-  button,
+  button:not(.citation),
   form,
   .options,
   .no-print,
@@ -371,6 +379,13 @@ progress {
   }
   details {
     display: block;
+  }
+  .citation {
+    display: inline;
+    border: none;
+  }
+  details .citation {
+    display: none;
   }
 }
 
@@ -459,15 +474,6 @@ details .citation {
     padding: 5px;
   }
 }
-@media print {
-  .citation {
-    display: inline;
-    border: none;
-  }
-  details .citation {
-    display: none;
-  }
-}
 
 .translation {
   margin-top: 1rem;
@@ -554,14 +560,4 @@ footer {
 }
 #notice button {
   margin-left: 10px;
-}
-@media (max-width: 760px) {
-  header #account:has(button) {
-    display: block;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-  header nav {
-    order: 3;
-  }
 }

@@ -36,6 +36,7 @@ class Budget(LLMProvider):
         super().__init__(inner.model)
         self.inner = inner
         self.extractive_chat = getattr(inner, "extractive_chat", False)
+        self.extractive_guides = getattr(inner, "extractive_guides", False)
         self.uid = uid
         self.operation = operation
         self.id = uuid4()

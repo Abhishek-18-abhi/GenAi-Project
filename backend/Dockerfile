@@ -7,8 +7,9 @@ WORKDIR /srv
 COPY --from=sdk /usr/local/bin/node /usr/local/bin/node
 COPY --from=sdk /sdk/node_modules node_modules
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt .
+COPY backend/requirements.txt backend/
+RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/app app
 COPY backend/alembic alembic
 COPY backend/alembic.ini .

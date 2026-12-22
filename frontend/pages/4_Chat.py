@@ -12,27 +12,51 @@ chats = {c["id"]: c["title"] for c in api("GET", "chat") if c["document_id"] == 
 chats = {None: "New conversation", **chats}
 with right:
     key = f"chat_{did}"
+    if st.session_state.pop("clear_chat", None) == key:
+        st.session_state.pop(key, None)
     if selected := st.session_state.pop("selected", None):
         st.session_state[key] = selected
     cid = st.selectbox("Conversation", list(chats), format_func=chats.get, key=key)
+if cid:
+    with st.expander("Delete conversation"):
+        confirm = st.checkbox(
+            "Permanently delete this conversation and its messages",
+            key="confirm_" + cid,
+        )
+        if st.button("Delete conversation", disabled=not confirm, key="delete_" + cid):
+            api("DELETE", "chat/" + cid)
+            st.session_state.pop("follow_" + cid, None)
+            st.session_state["clear_chat"] = key
+            st.rerun()
 with st.expander("Answer preferences"):
-    lang = st.selectbox(
-        "Language",
-        [
-            "English",
-            "Hindi",
-            "Gujarati",
-            "Marathi",
-            "Spanish",
-            "French",
-            "German",
-            "Tamil",
-            "Bengali",
-            "Telugu",
-            "Kannada",
-            "Portuguese",
-        ],
+    languages = [
+        "English",
+        "Hindi",
+        "Gujarati",
+        "Marathi",
+        "Spanish",
+        "French",
+        "German",
+        "Tamil",
+        "Bengali",
+        "Telugu",
+        "Kannada",
+        "Portuguese",
+    ]
+    lang = st.selectbox("Language", languages)
+    source_lang = st.selectbox(
+        "Question language for English PDFs", ["Original", *languages[1:]]
     )
+    translation = None
+    if source_lang != "Original":
+        translation = (
+            st.text_input(
+                "English search translation (optional)",
+                max_chars=1200,
+                key="search_" + str(st.session_state.get("search_turn", 0)),
+            ).strip()
+            or None
+        )
     beginner = st.toggle("Explain like I’m a beginner")
 if st.session_state.pop("translation_notice", False):
     st.info(
@@ -58,11 +82,11 @@ for message_index, message in enumerate(messages):
                 if ref.get("chunk_id") and ref.get("document_id"):
                     key = f"{cid}-{message_index}-{ref['number']}"
                     if st.toggle("View highlighted PDF page", key="show-" + key):
-                        params = dict(
-                            chunk_id=ref["chunk_id"],
-                            offset=ref["offset"],
-                            length=len(ref["snippet"]),
-                        )
+                        params = {
+                            "chunk_id": ref["chunk_id"],
+                            "offset": ref["offset"],
+                            "length": len(ref["snippet"]),
+                        }
                         path = f"documents/{ref['document_id']}/pages/{ref['page']}"
                         with api("GET", path, params=params, stream=True) as page:
                             if page.headers.get("X-Highlighted") != "1":
@@ -97,6 +121,7 @@ if messages and not question:
     ):
         if st.button(suggestion):
             question = suggestion
+            source_lang, translation = "Original", None
 if question:
     with st.chat_message("user"):
         render(question)
@@ -112,6 +137,8 @@ if question:
                 "document_id": did,
                 "conversation_id": cid,
                 "language": lang,
+                "question_language": source_lang,
+                "search_translation": translation,
                 "beginner": beginner,
             },
             stream=True,
@@ -136,4 +163,5 @@ if question:
                 if "followups" in item:
                     st.session_state["follow_" + cid] = item["followups"]
         st.session_state.selected = cid
+        st.session_state["search_turn"] = st.session_state.get("search_turn", 0) + 1
         st.rerun()

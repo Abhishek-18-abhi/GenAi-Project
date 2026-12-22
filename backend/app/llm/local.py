@@ -107,6 +107,8 @@ gate = asyncio.Semaphore(1)
 
 
 class Local(LLMProvider):
+    extractive_guides = True
+
     async def stream(
         self, system: str, prompt: str, usage: Usage
     ) -> AsyncIterator[str]:

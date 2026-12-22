@@ -14,7 +14,7 @@ from ...llm.base import Usage
 from ...llm.factory import provider
 from ...schemas.requests import Question
 from ...services.budget import generation
-from ...services.rag_pipeline import answer, retrieve, sources
+from ...services.rag_pipeline import answer, followups, retrieve, search_text, sources
 from ...services.usage_service import check, meter, usage
 
 router = APIRouter(prefix="/chat")
@@ -38,6 +38,20 @@ async def history(cid: UUID, u: CurrentUser) -> list[dict]:
             uid=u["id"],
             cid=cid,
         )
+
+
+@router.delete("/{cid}")
+async def delete_chat(cid: UUID, u: CurrentUser) -> dict:
+    # messages.conversation_id cascades in the same transaction.
+    async with db() as s:
+        deleted = await s.one(
+            "DELETE FROM conversations WHERE id=:cid AND user_id=:uid RETURNING id",
+            cid=cid,
+            uid=u["id"],
+        )
+        if not deleted:
+            raise HTTPException(404, "Chat unavailable.")
+    return {"ok": True}
 
 
 def event(**data) -> str:
@@ -64,7 +78,36 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
         ):
             raise HTTPException(404, "Chat unavailable.")
         check(await usage(s, uid))
-    rows = await retrieve(uid, body)
+        previous = (
+            await s.rows(
+                """SELECT role,left(content,400) AS content FROM messages WHERE user_id=:uid
+            AND conversation_id=:cid ORDER BY created_at DESC,role LIMIT 4""",
+                uid=uid,
+                cid=cid,
+            )
+            if cid
+            else []
+        )
+    query = body
+    stats = Usage()
+    if body.question_language != "Original":
+        try:
+            async with generation(llm, uid, "translate") as model:
+                english = await search_text(body, model, stats)
+        except HTTPException:
+            raise
+        except ValueError:
+            raise HTTPException(
+                422,
+                "Could not translate the question. Supply a one-line English translation with the same numbers or search in the original language.",
+            ) from None
+        except Exception:  # noqa: BLE001 - avoid exposing provider credentials
+            raise HTTPException(
+                502,
+                "Translation service unavailable. Retry or supply an English translation.",
+            ) from None
+        query = body.model_copy(update={"question": english})
+    rows = await retrieve(uid, query, previous)
     async with db() as s:
         plan = await usage(s, uid)
         check(plan)
@@ -79,20 +122,16 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                     title=body.question[:70],
                 )
             )["id"]
-        previous = await s.rows(
-            """SELECT role,left(content,400) AS content FROM messages WHERE user_id=:uid
-            AND conversation_id=:cid ORDER BY created_at DESC,role LIMIT 4""",
-            uid=uid,
-            cid=cid,
-        )
 
     async def generate() -> AsyncIterator[str]:
-        stats = Usage()
         reply = ""
         try:
             yield event(conversation_id=cid)
             async with generation(llm, uid, "chat") as model:
-                async for piece in answer(model, body, rows, previous[::-1], stats):
+                answer_request = query if model.extractive_chat else body
+                async for piece in answer(
+                    model, answer_request, rows, previous[::-1], stats
+                ):
                     reply += piece
                     yield event(delta=piece)
             if not reply.strip():
@@ -134,12 +173,7 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
             and getattr(llm, "extractive_chat", False)
             else None,
             citations=refs,
-            followups=[
-                "What evidence supports this answer?",
-                "Explain the main idea in simpler terms.",
-            ]
-            if refs
-            else ["What is the main topic of this document?"],
+            followups=followups(refs),
         )
 
     return StreamingResponse(

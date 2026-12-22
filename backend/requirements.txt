@@ -1,18 +1,4 @@
-fastapi>=0.115,<1
+-r ../requirements.txt
 uvicorn>=0.32
-sqlalchemy[asyncio]>=2.0,<2.1
 alembic>=1.14
-psycopg[binary]>=3.2
-pydantic-settings>=2.7,<3
-email-validator>=2.2
-argon2-cffi>=23
-pyjwt>=2.10,<3
-python-multipart>=0.0.20
-slowapi==0.1.9
-vercel-queue==0.11.5
-pymupdf>=1.25,<2
-pdfminer.six>=20260107
 sentence-transformers>=3.4,<6
-httpx>=0.28,<1
-httpx-sse>=0.4
-onnxruntime>=1.20

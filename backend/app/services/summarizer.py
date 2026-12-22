@@ -6,6 +6,7 @@ import re
 
 from ..llm.base import LLMProvider, Usage
 from .chunker import split
+from .digest import digest, sentences
 from .untrusted import screened
 
 FORMATS = {
@@ -36,19 +37,14 @@ def reading_guide(pages, mode):
     groups = [[] for _ in sections]
     seen = set()
     for page in pages:
-        # Join soft wraps inside prose. Keep table records and field labels distinct.
-        content = re.sub(
-            r"(?<![.!?])(?<!\n)\n(?!\n|[^\n]* :: |[^:\n]{1,60}:)(?=[a-z0-9])",
-            " ",
-            page["content"],
-        )
-        for line in re.split(r"(?<=[.!?])\s+|\n+", content):
-            sentence = " ".join(line.split())
+        for sentence in sentences(page["content"]):
             if not sentence or sentence.casefold() in seen:
                 continue
             text = sentence.casefold()
             category = 0
-            if beginner:
+            if re.search(r"\b(only if|unless|except|provided that|subject to)\b", text):
+                category = 3 if beginner else 2
+            elif beginner:
                 if re.search(
                     r"\b(means|refers to|defined as|stands for|is a|is an|describes|also called)\b",
                     text,
@@ -56,7 +52,7 @@ def reading_guide(pages, mode):
                     category = 1
                 elif re.search(r"\b(example|such as|including|for instance)\b", text):
                     category = 2
-                elif len(groups[0]) >= 2:
+                elif len(groups[0]) >= 3:
                     category = 3
             elif re.search(
                 r"\b(risks?|delay\w*|shortage\w*|deadline\w*|overdue|restrictions?|constraints?|loss\w*|challenges?)\b",
@@ -70,7 +66,7 @@ def reading_guide(pages, mode):
                 category = 3
             elif re.search(r"\d|\b(?:million|billion|percent|doubled|halved)\b", text):
                 category = 1
-            if len(groups[category]) >= 3:
+            if len(groups[category]) >= 5:
                 continue
             seen.add(sentence.casefold())
             quote = sentence[:360] + ("…" if len(sentence) > 360 else "")
@@ -92,10 +88,21 @@ def reading_guide(pages, mode):
 async def summarize(
     pages: list[dict], mode: str, llm: LLMProvider, stats: Usage
 ) -> str:
+    if (
+        pages
+        and getattr(llm, "extractive_guides", False)
+        and mode in ("short", "detailed", "bullets", "sections")
+        and (
+            mode == "sections"
+            or len(pages) > 20
+            or sum(len(p["content"]) for p in pages) > 12000
+        )
+    ):
+        return await asyncio.to_thread(digest, pages, mode)
     pages = [dict(r, content=screened(r["content"])) for r in pages]
     if not any(r["content"].strip() for r in pages):
         return "No usable text remained after document safety checks."
-    if mode in ("executive", "beginner") and getattr(llm, "extractive_chat", False):
+    if mode in ("executive", "beginner") and getattr(llm, "extractive_guides", False):
         return await asyncio.to_thread(reading_guide, pages, mode)
 
     async def run(value: str, style: str) -> str:

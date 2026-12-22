@@ -1,0 +1,215 @@
+"""Run with Python Playwright against the real static files and a synthetic API."""
+
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pymupdf
+from playwright.sync_api import expect, sync_playwright
+
+PUBLIC = Path(__file__).resolve().parents[1] / "public"
+BASE = "https://documind.test"
+
+
+def check(browser):
+    page = browser.new_page()
+    updated = "### Borrowing rules\n- **Updated** loan period is 21 days.\n<em>Plain text</em>"
+    calls = []
+    questions = []
+    threads = [{"id": "a", "title": "First question", "document_id": None}]
+
+    def serve(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if path in ["/", "/style.css", "/app.js", "/favicon.svg"]:
+            route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
+            return
+        name = path.removeprefix("/api/v1/")
+        fixtures = {
+            "auth/me": {"role": "admin", "name": "Sample"},
+            "admin": {"users": 1},
+            "admin/costs": {"items": [], "more": False},
+            "usage": {
+                "usage": {
+                    "documents_processed": 1,
+                    "pages_processed": 1,
+                    "monthly_documents": 3,
+                    "questions_asked": 1,
+                }
+            },
+            "documents": [
+                {
+                    "id": "sample",
+                    "filename": "Sample.pdf",
+                    "status": "ready",
+                    "page_count": 1,
+                    "created_at": "2026-01-01",
+                }
+            ],
+            "chat": threads,
+            "chat/a": [
+                {"role": "user", "content": "First question", "citations": []},
+                {
+                    "role": "assistant",
+                    "content": "Beside the gate [1].",
+                    "citations": [
+                        {
+                            "document": "Sample.pdf",
+                            "document_id": "sample",
+                            "chunk_id": "chunk",
+                            "page": 1,
+                            "number": 1,
+                            "offset": 5,
+                            "snippet": "The box is beside the gate.",
+                        }
+                    ],
+                },
+            ],
+        }
+        if name == "chat/a" and req.method == "DELETE":
+            threads.clear()
+            route.fulfill(json={"ok": True})
+        elif name == "documents/sample/pages/1":
+            assert parse_qs(urlsplit(req.url).query) == {
+                "format": ["image"],
+                "chunk_id": ["chunk"],
+                "offset": ["5"],
+                "length": ["27"],
+            }
+            with pymupdf.open() as pdf:
+                p = pdf.new_page()
+                p.insert_text((36, 50), "The box is beside the gate.")
+                p.add_highlight_annot(p.search_for("The box is beside the gate."))
+                route.fulfill(
+                    body=p.get_pixmap().tobytes(),
+                    content_type="image/png",
+                    headers={"X-Highlighted": "1", "X-Page-Count": "1"},
+                )
+        elif name == "chat" and req.method == "POST":
+            questions.append(req.post_data_json)
+            route.fulfill(
+                body='{"delta":"Beside the gate [1]."}\n{"followups":["Which gate?"]}\n',
+                content_type="application/x-ndjson",
+            )
+        elif name == "summaries/sample":
+            calls.append(req.post_data_json)
+            if len(calls) == 3:
+                route.fulfill(
+                    status=429, json={"detail": "Daily summary limit reached."}
+                )
+            else:
+                route.fulfill(
+                    json={"text": updated if calls[-1]["regenerate"] else "Original"}
+                )
+        elif name in fixtures:
+            route.fulfill(json=fixtures[name])
+        else:
+            route.abort()
+
+    page.route("**/*", serve)
+    page.add_init_script("""
+    sessionStorage.setItem('session',JSON.stringify({access_token:'fixture'}));
+    const fetchReal=window.fetch;
+    window.fetch=async (...args)=>{
+      const response=await fetchReal(...args);
+      if(args[0].endsWith('/documents') && !window.releaseDocs)
+        await new Promise(resolve=>window.releaseDocs=resolve);
+      return response;
+    }""")
+    page.goto(BASE)
+    page.wait_for_function("!!window.releaseDocs")
+
+    def nav(name):
+        page.locator("nav").get_by_text(name, exact=True).click()
+
+    def verify_exports(expected):
+        with page.expect_download() as download:
+            page.click("#md")
+        assert expected in download.value.path().read_text(encoding="utf8")
+        page.evaluate(
+            "window.print=()=>{ window.requestedPrint=true };window.requestedPrint=false"
+        )
+        page.click("#pdf")
+        assert page.evaluate("window.requestedPrint")
+        page.emulate_media(media="print")
+        printed = page.pdf()
+        page.emulate_media(media="screen")
+        with pymupdf.open(stream=printed, filetype="pdf") as pdf:
+            content = " ".join(" ".join(p.get_text() for p in pdf).split())
+            assert expected in content and "Question language" not in content
+            assert "Upload Chat Summaries Tools" not in content
+        page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+
+        return printed
+
+    nav("Admin")
+    expect(page.locator("#costs")).to_be_attached()
+    page.evaluate("window.releaseDocs()")
+    # Wait for the stale fetch and the next browser paint.
+    page.evaluate(
+        "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
+    )
+    expect(page.locator("h1")).to_have_text("Service overview")
+    nav("Chat")
+    page.select_option("#thread", "a")
+    page.locator("article .citation").first.click()
+    expect(page.locator("#page-number")).to_have_text("1 / 1")
+    page.wait_for_function("document.getElementById('page-image').naturalWidth > 0")
+    page.click("#dismiss")
+    verify_exports("The box is beside the gate.")
+    assert not page.locator("article details").evaluate("item=>item.open")
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("#deleteChat")
+    assert threads
+    page.once("dialog", lambda d: d.accept())
+    page.click("#deleteChat")
+    expect(page.locator("#deleteChat")).to_have_count(0)
+    assert not threads
+    page.get_by_text("Search English PDFs in another language").click()
+    page.select_option("#sourceLang", "Spanish")
+    page.fill("#translation", "Where is the box?")
+    page.fill("#question", "¿Dónde está la caja?")
+    page.click("#ask button")
+    expect(page.locator("#suggest")).to_contain_text("Which gate?")
+    assert questions[-1]["search_translation"] == "Where is the box?"
+    assert questions[-1]["question_language"] == "Spanish"
+    assert questions[-1]["question"] == "¿Dónde está la caja?"
+    expect(page.locator("#translation")).to_have_value("")
+    page.locator("#suggest button").first.click()
+    expect(page.locator("#sourceLang")).to_have_value("Original")
+    nav("Summaries")
+    page.click("#summarize button[type=submit]")
+    expect(page.locator("#summary")).to_have_text("Original")
+    for _ in range(2):
+        page.once("dialog", lambda d: d.accept())
+        page.click("#regenerate")
+        expect(page.locator("#summary h3")).to_have_text("Borrowing rules")
+        expect(page.locator("#summary strong")).to_have_text("Updated")
+        expect(page.locator("#summary em")).to_have_count(0)
+        expect(page.locator("#summary")).to_contain_text("<em>Plain text</em>")
+    expect(page.locator("#notice")).to_contain_text("Daily summary limit reached.")
+    assert [c["regenerate"] for c in calls] == [False, True, True]
+    with page.expect_download() as result:
+        page.click("#md")
+    assert result.value.path().read_text(encoding="utf8") == updated
+    if os.getenv("QA_SUMMARY_PROOF"):
+        page.screenshot(path=os.environ["QA_SUMMARY_PROOF"], full_page=True)
+    verify_exports("Updated")
+    if os.getenv("QA_REPLAY_DIR"):
+        replay = Path(os.environ["QA_REPLAY_DIR"])
+        updated = (replay / "summary.md").read_text(encoding="utf8")
+        page.once("dialog", lambda d: d.accept())
+        page.click("#regenerate")
+        expect(page.locator("#summary")).to_have_text(updated)
+        (replay / "summary-recheck.pdf").write_bytes(verify_exports(updated[:25]))
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.getenv("PLAYWRIGHT_CHANNEL") or None)
+        check(browser)
+        browser.close()
+    print(
+        "PASS navigation race, chat deletion, cross-language search, citations, exports and summary refresh"
+    )

@@ -36,8 +36,24 @@ class Question(BaseModel):
     document_id: UUID | None = None
     conversation_id: UUID | None = None
     language: str = Field(default="English", pattern="^[A-Za-z ]{2,32}$")
+    question_language: Literal[
+        "Original",
+        "Hindi",
+        "Gujarati",
+        "Marathi",
+        "Spanish",
+        "French",
+        "German",
+        "Tamil",
+        "Bengali",
+        "Telugu",
+        "Kannada",
+        "Portuguese",
+    ] = "Original"
+    search_translation: str | None = Field(default=None, min_length=1, max_length=1200)
     beginner: bool = False
 
 
 class Summary(BaseModel):
+    regenerate: bool = False
     mode: Literal["short", "detailed", "bullets", "sections", "executive", "beginner"]

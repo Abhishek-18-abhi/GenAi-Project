@@ -4,6 +4,8 @@ Ask a question about a PDF, then open the page that supports the answer. DocuMin
 
 [Run the Python frontend](#python-course-demo) · [Open the web demo](https://genai-demo-documind.vercel.app/) · [Deployment guide](DEPLOYMENT.md) · [API reference](docs/API.md) · [Evaluation](backend/benchmark/expanded/report.md) · [Privacy](https://genai-demo-documind.vercel.app/privacy.html)
 
+[QA results and remaining actions](docs/QA-RELEASE.md) · [Repeat the recorded browser journey](qa/README.md)
+
 ## Python course demo
 
 The course version uses **Streamlit for the frontend** and **FastAPI for the backend**. Both are Python. The [Vercel demo](https://genai-demo-documind.vercel.app/) keeps the static web interface and Google sign-in. Both clients use the same API.
@@ -26,7 +28,9 @@ These screenshots show the running Streamlit client in Chrome with fictional acc
 
 ## Web demo
 
-![DocuMind answers a library question and shows the supporting sentence on page 2](docs/screenshots/chat.png)
+![The handbook answer cites page 2 and offers follow-up questions](docs/screenshots/qa-chat.png)
+
+This Chrome capture shows the local web client using a synthetic reader, FastAPI, an isolated Neon database and a real CPU model. The public deployment may differ until this revision ships.
 
 ## Try it with two sample PDFs
 
@@ -39,15 +43,15 @@ These screenshots show the running Streamlit client in Chrome with fictional acc
 | --- | --- |
 | [![Highlighted return-box location](docs/screenshots/source.png)](docs/screenshots/source.png) | [![Shipment fields, values and page numbers](docs/screenshots/extract.png)](docs/screenshots/extract.png) |
 
-[View the document library](docs/screenshots/library.png). These Chrome screenshots show the real web client with a demo account fixture, a [recorded benchmark answer](backend/benchmark/results/cases.json) and data extracted from the included samples.
+[View the document library](docs/screenshots/library.png). The two images above and linked library view use a demo account fixture, a [recorded benchmark answer](backend/benchmark/results/cases.json) and data extracted from the included samples.
 
 ## What you can do
 
 | Area | Capabilities |
 | --- | --- |
 | Library | Upload PDFs, follow indexing progress, retry failed jobs and search filenames. English OCR handles image-only pages. |
-| Chat | Ask follow-up questions, inspect citations and save a flattened page. Browser translation of English excerpts depends on device language packs. |
-| Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results and export Markdown or print to PDF. |
+| Chat | Ask follow-up questions, inspect citations, save a flattened page or delete a conversation while keeping the PDF. Choose a question language for English PDFs separately from the answer language. Browser translation depends on device language packs. See [search and summary limits](docs/API.md#cross-language-search). |
+| Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results, regenerate within your allowance and export Markdown or PDF. Local models use page-linked excerpts for executive and beginner guides, chapter summaries and long documents. |
 | Workspaces | Invite registered readers in either client and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
 | Developer access | Create expiring metadata or page-text keys in **Developer keys** or the web **Profile**. [Scopes and endpoints](docs/API.md#developer-keys) |
 | Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |
@@ -77,7 +81,11 @@ flowchart TB
     Worker --> Parse["PDF text, tables and English OCR"]
     Parse --> Embed["BGE embeddings"]
     Embed -->|Pages, chunks and vectors| DB
-    API --> Search["Cosine and full-text search"]
+    API --> Query["Original question or English search translation"]
+    Query --> Search["Cosine and full-text search"]
+    DB -->|Ordered pages| Digest["Screened page and chapter summaries"]
+    Digest -->|Cache by document and mode| DB
+    API -->|Read or regenerate| Digest
     Search <--> DB
     Search --> Rank["Rank fusion, reranking and evidence check"]
     Rank -->|Supported excerpts| Model["Local or hosted model provider"]
@@ -89,6 +97,19 @@ flowchart TB
 - **Retrieval** combines vector and keyword results with reciprocal rank fusion. The [reranker](backend/app/services/ranking.py) checks focused passages and rejects weak matches. If nothing qualifies, chat returns a missing-evidence response. [Search and OCR details](PHASE_B.md)
 - **Generation** uses quantized BGE and a CPU SmolLM2 decoder on the hosted local setting. A cold start may download model files. The hosted chat adapter can fall back to labeled extracts. Local development uses Qwen by default with `LLM_PROVIDER=local`. [Provider selection](backend/app/llm/factory.py)
 - **Isolation** combines owner-scoped queries with Postgres row policies for document data. The API issues revocable sessions after a verified identity exchange. Deletion removes the account, stored PDFs, vectors and conversations from the active database. Anonymous monthly service totals remain.
+
+## API overview
+
+Paths are relative to `/api/v1`. See the [request guide](docs/API.md) for bodies, citations, limits and key scopes or open [local API docs](http://127.0.0.1:8012/docs) with FastAPI running.
+
+| Area | Representative requests |
+| --- | --- |
+| Identity | `POST /auth/signup`, `POST /auth/verify-email`, `POST /auth/login`, `GET /auth/me` |
+| PDFs | `POST /documents`, `GET /documents`, `GET /documents/{id}/pages/{number}`, `DELETE /documents/{id}` |
+| Answers and history | `POST /chat` streams newline-delimited JSON. Use `GET /chat`, `GET /chat/{id}` and `DELETE /chat/{id}` for history. |
+| Summaries and tools | `POST /summaries/{id}` and `POST /tools` |
+| Sharing and keys | `GET /workspaces`, `POST /workspaces`, `POST /keys`, `GET /developer/documents` |
+| Plans and administration | `GET /usage`, `GET /billing/receipts` and admin-only `GET /admin/costs` |
 
 ## Recorded retrieval results
 
@@ -117,7 +138,21 @@ cd ../frontend
 python -m pytest test_ui.py -q
 cd ..
 node --check public/app.js
+node --test backend/tests/origin.test.mjs
 ```
+
+See the [QA fixes and test commands](docs/QA-FIXES.md) for the regression suite, cleanup rationale and language limitations.
+
+### Browser checks
+
+After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_tests.py` from the root. The launcher creates a disposable schema-only Neon branch, checks the public demo, then runs the signed-in journey locally. Each run writes an HTML report, screenshots, downloads, a timing log and a WebM under `qa-output/` by default.
+
+## Deploy the web app
+
+1. Follow [local setup](DEPLOYMENT.md#local-development) to install Python and Node dependencies. Copy [.env.example](.env.example) only for a new environment.
+2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner URL for a fresh database. This QA update adds no migration beyond `011`.
+3. Import the repository root into Vercel. Configure the pooled URL, managed Auth URL, origin, independent session and cron secrets, model settings and queue trigger using the [Vercel release guide](DEPLOYMENT.md#vercel-release). Keep billing disabled during setup.
+4. Check staging with separate credentials. Verify `GET /health` returns revision `011` and test an upload, a cited answer and a summary. Follow the [release checks](DEPLOYMENT.md#release-checks) before promoting. Streamlit runs separately.
 
 ## Next on the roadmap
 

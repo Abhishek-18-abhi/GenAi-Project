@@ -139,6 +139,46 @@ def test_live(monkeypatch) -> None:
                     "text"
                 ]
             )
+            if not os.getenv("TEST_MODEL"):
+                # The normal read hits the cache even when the provider fails.
+                class Offline(Mock):
+                    def stream(self, system, prompt, usage):
+                        raise RuntimeError("provider offline")
+
+                monkeypatch.setattr(summaries, "provider", Offline)
+                cached = req(
+                    "POST", "summaries/" + did, headers=h, json={"mode": "short"}
+                )
+                req(
+                    "POST",
+                    "summaries/" + did,
+                    502,
+                    headers=h,
+                    json={"mode": "short", "regenerate": True},
+                )
+                assert (
+                    req("POST", "summaries/" + did, headers=h, json={"mode": "short"})
+                    == cached
+                )
+                monkeypatch.setattr(summaries, "provider", Mock)
+                assert (
+                    req(
+                        "POST",
+                        "summaries/" + did,
+                        headers=h,
+                        json={"mode": "short", "regenerate": True},
+                    )
+                    == cached
+                )
+            req("DELETE", "chat/" + cid, 404, headers=b)
+            assert req("GET", "chat/" + cid, headers=h)
+            req("DELETE", "chat/" + cid, headers=h)
+            assert not req("GET", "chat/" + cid, headers=h)
+            assert any(d["id"] == did for d in req("GET", "documents", headers=h))
+            # Leave a separate thread in place for the PDF cascade check below.
+            second = client.post("/api/v1/chat", headers=h, json=question)
+            cid = json.loads(next(second.iter_lines()))["conversation_id"]
+            assert req("GET", "chat/" + cid, headers=h)
             # Whole-library search must find OCR and structured rows without joining other owners.
             from test_phase_b import scan, table
 

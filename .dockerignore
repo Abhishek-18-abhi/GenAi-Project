@@ -4,6 +4,7 @@
 !backend/alembic/**
 !backend/alembic.ini
 !backend/requirements.txt
+!requirements.txt
 !package.json
 !package-lock.json
 !frontend/

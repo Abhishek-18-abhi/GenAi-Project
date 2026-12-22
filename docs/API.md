@@ -6,17 +6,19 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 |---|---|---|
 | POST | /auth/signup, /auth/send-code, /auth/verify-email, /auth/login, /auth/refresh, /auth/logout | Session lifecycle |
 | GET | /auth/me | Protected profile |
+| GET | /auth/google | Google sign-in availability |
+| POST | /auth/google/start, /auth/google/finish | Start and complete browser sign-in |
 | GET, POST | /documents | Search via q or upload multipart file |
 | PATCH, DELETE | /documents/{id} | Rename or remove and cascade |
 | GET, POST | /chat | List conversations or stream an answer |
-| GET | /chat/{id} | Ordered history and citations |
+| GET, DELETE | /chat/{id} | Read history or permanently delete your conversation and its messages. The original PDF stays in the library. |
 | GET | /documents/{id}/pages/{number} | Owner-only rendered PDF page. Optional chunk_id, offset, length and format=image or pdf |
 | POST | /documents/uploads | Reserve a multipart upload and receive its ticket |
 | POST | /documents/uploads/{id}/{offset}, /documents/uploads/{id} | Append an ordered part or finalize the upload |
 | DELETE | /documents/uploads/{id} | Abandon a staged upload |
 | POST | /documents/{id}/resume, /documents/{id}/cancel, /documents/{id}/retry | Recover, stop or restart indexing |
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
-| POST | /summaries/{id} | short, detailed, bullets, sections, executive or beginner |
+| POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
 | GET | /admin, /admin/costs | Admin totals and current UTC month estimates by account |
 | GET | /billing/receipts | Personal receipts for captured payments |
@@ -53,6 +55,31 @@ Pass the secret only in `X-API-Key` to the following GET endpoints. These routes
 
 - `/api/v1/developer/documents?offset=0` lists the owner's ready PDFs, 50 per page. Both scopes can list metadata.
 - `/api/v1/developer/documents/{id}/pages/{number}` returns extracted text for one page with `pages` scope.
+
+## Cross-language search
+
+In Chat, open **Search English PDFs in another language**. In Streamlit, open **Answer preferences**. Choose the question language separately from the desired answer language. Leave question language at its default for same-language search. Retrieval still uses the English BGE index.
+
+For example, send this request to `POST /api/v1/chat` with [the sample handbook](handbook.pdf) in the library.
+
+```json
+{
+  "question": "¿Dónde está el buzón de devoluciones fuera de horario?",
+  "question_language": "Spanish",
+  "language": "Spanish"
+}
+```
+
+- `question_language` defaults to `Original`. To search English documents, use one of the non-English languages listed above. Chat history retains the original question.
+- An optional `search_translation` supplies the English search phrase. Preserve numbers and codes like LM-470. The browser first uses an existing device language pack if available and no manual translation was supplied.
+- With no supplied translation, a generative provider translates just the question. This consumes the normal token budget. The hosted quote-only model needs a browser or manual translation. HTTP 422 means the translation was unavailable or invalid.
+- The local CPU model can show a translation of the highest-ranked excerpt with its original wording. Check the source for precise meaning. A translation with altered numbers or unexpected citation labels falls back to the original. Unsupported questions still use the relevance threshold. Translations can miss a synonym or name, and questions that depend on a previous turn can lose context across languages.
+
+## Long summaries
+
+The local CPU providers group screened facts by page and section, then choose representative passages across the document. This applies to `sections` at any length and to `short`, `detailed` and `bullets` above 20 pages or 12,000 extracted characters. The limits are four, 24 and ten passages respectively. These are extractive summaries. Other providers retain recursive generated summaries.
+
+Use explicit headings such as `Chapter IV`, `Section 2` or `3.1 Findings`. With no recognized headings, section summaries group by page for short PDFs and by five-page ranges for longer ones. Very large results show a partial-summary notice at the 60,000-character output boundary. Dense documents of 20 pages or fewer may still show an older cached result until you select Regenerate. Regeneration counts against the daily allowance.
 
 ## Tool requests
 

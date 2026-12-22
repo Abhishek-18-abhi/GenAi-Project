@@ -11,6 +11,7 @@ const esc = (v) =>
         c
       ],
   );
+let viewVersion = 0;
 let me,
   tokens = JSON.parse(sessionStorage.getItem("session") || "null"),
   timer,
@@ -39,6 +40,7 @@ function limitPrompt(error) {
     run(billing);
   };
   $("notice").append(link);
+  return true;
 }
 function save(pair) {
   tokens = pair;
@@ -118,8 +120,7 @@ async function run(fn, button) {
   try {
     await fn();
   } catch (e) {
-    notify(e.message);
-    limitPrompt(e);
+    if (!limitPrompt(e)) notify(e.message);
   } finally {
     if (button) button.disabled = false;
   }
@@ -134,6 +135,7 @@ function form(id, fn) {
   };
 }
 function auth(signup) {
+  viewVersion++;
   main.innerHTML = `<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
  <h1>Ask a question.<br><em>Find the page.</em></h1><p>Read across documents, trace answers to their sources and keep the key points close.</p>
  <svg viewBox="0 0 430 197" aria-hidden="true"><g transform="translate(60 30) rotate(-9 94 80)"><rect width="180" height="210" rx="10" fill="#86bb9b"/><rect x="14" y="10" width="180" height="210" rx="10" fill="#f7f7e7"/><path stroke="#bdd7c4" stroke-width="6" d="M37 43h80M37 72h130M37 88h118M37 104h120M37 120h125M37 136h87"/><path stroke="#b9e778" stroke-width="11" d="M37 88h105"/></g><rect x="177" y="65" width="235" height="99" rx="15" fill="#e9f5e7"/><text x="198" y="96" font-size="13" font-weight="700" fill="#235547">SOURCE · PAGE 12</text><path stroke="#739d8e" stroke-width="5" d="M199 116h173M199 131h124"/><path d="M326 12q0 27 25 27-25 0-25 27 0-27-25-27 25 0 25-27" fill="#caed95"/></svg></section>
@@ -262,6 +264,7 @@ async function start() {
   await library();
 }
 function show(title, html) {
+  viewVersion++;
   for (const b of nav.children)
     b.classList.toggle("active", b.textContent === title);
   main.innerHTML = html;
@@ -280,8 +283,12 @@ function stats(items) {
   );
 }
 async function library() {
+  const view = ++viewVersion;
   const { usage: u } = await api("usage");
-  docs = await api("documents");
+  if (view !== viewVersion) return;
+  const files = await api("documents");
+  if (view !== viewVersion) return;
+  docs = files;
   show(
     "Library",
     `<div class="row"><h1>Document library</h1><button id="add" class="primary">＋ Upload PDF</button></div>
@@ -348,15 +355,16 @@ async function library() {
   $("search").oninput = draw;
   draw();
   const list = $("list");
+  const active = viewVersion;
   const pending = () =>
     docs.some((d) => d.managed && ["pending", "processing"].includes(d.status));
   async function poll() {
-    if (!list.isConnected) return;
+    if (!list.isConnected || active !== viewVersion) return;
     try {
       const stalled = docs.find((d) => d.stalled);
       if (stalled) await api("documents/" + stalled.id + "/resume", "POST");
       const next = await api("documents");
-      if (!list.isConnected) return;
+      if (!list.isConnected || active !== viewVersion) return;
       docs = next;
       if (!pending()) return await library();
       draw();
@@ -368,7 +376,9 @@ async function library() {
   if (pending()) setTimeout(poll, 3500);
 }
 async function upload() {
+  const view = ++viewVersion;
   const { usage: u } = await api("usage");
+  if (view !== viewVersion) return;
   show(
     "Upload",
     `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Choose an unlocked PDF. English scans are read with OCR.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
@@ -437,8 +447,10 @@ function options(items, id) {
     )
     .join("");
 }
-async function sources() {
-  docs = (await api("documents")).filter((d) => d.status === "ready");
+async function sources(view) {
+  const files = await api("documents");
+  if (view !== viewVersion) return false;
+  docs = files.filter((d) => d.status === "ready");
   if (!docs.length) {
     show(
       "",
@@ -460,7 +472,11 @@ function exports(text) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
   click("pdf", () => {
-    document.querySelectorAll("details").forEach((e) => (e.open = true));
+    const collapsed = document.querySelectorAll("#turns article details:not([open])");
+    collapsed.forEach((item) => (item.open = true));
+    window.addEventListener("afterprint", () => {
+      collapsed.forEach((item) => (item.open = false));
+    }, { once: true });
     print();
   });
 }
@@ -579,6 +595,24 @@ const translationCodes = {
   Kannada: "kn",
   Portuguese: "pt",
 };
+async function searchTranslation(question, language) {
+  if (language === "Original") return null;
+  const supplied = $("translation").value.trim();
+  if (supplied) return supplied;
+  const pair = { sourceLanguage: translationCodes[language], targetLanguage: "en" };
+  let translator;
+  try {
+    if (await globalThis.Translator?.availability(pair) === "available") {
+      translator = await Translator.create(pair);
+      return await translator.translate(question);
+    }
+  } catch {
+    // The backend can translate using a metered generative provider.
+  } finally {
+    translator?.destroy();
+  }
+  return null;
+}
 async function translateQuote(el, text, language, refs = []) {
   const targetLanguage = translationCodes[language];
   const box = document.createElement("div");
@@ -648,25 +682,43 @@ async function chat(
   lang = "English",
   simple = false,
   translateLatest = false,
+  sourceLang = "Original",
 ) {
-  if (!(await sources())) return;
+  const view = ++viewVersion;
+  if (!(await sources(view))) return;
   const threads = (await api("chat")).filter(
     (t) => (t.document_id || "") === did,
   );
+  if (view !== viewVersion) return;
   const messages = cid ? await api("chat/" + cid) : [];
+  if (view !== viewVersion) return;
   show(
     "Chat",
-    `<div class="row"><h1>Ask your library</h1><div class="actions" id="exports"></div></div>
+    `<div class="row"><h1>Ask your library</h1><div class="actions"><div class="actions" id="exports"></div>${cid ? '<button class="danger" id="deleteChat">Delete chat</button>' : ""}</div></div>
  <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
  <div><label for="thread">Conversation</label><select id="thread">${options([["", "New conversation"], ...threads.map((t) => [t.id, t.title])], cid)}</select></div>
  <div><label for="lang">Answer language</label><select id="lang">${options(
    ["English", ...Object.keys(translationCodes)].map((l) => [l, l]),
    lang,
  )}</select></div></div>
+ <details class="no-print" ${sourceLang !== "Original" ? "open" : ""}><summary>Search English PDFs in another language</summary>
+ <label for="sourceLang">Question language</label><select id="sourceLang">${options([["Original", "Use original question"], ...Object.keys(translationCodes).map(l => [l, l])], sourceLang)}</select>
+ <div id="translationBox"><label for="translation">English search translation (optional)</label><input id="translation" maxlength="1200" placeholder="Leave blank for automatic translation"></div></details>
  <label class="no-print"><input type="checkbox" id="easy" ${simple ? "checked" : ""}> Explain like I’m a beginner</label>
  <div id="turns"></div><div class="actions" id="suggest"></div>
  <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`,
   );
+  $("sourceLang").onchange = () => {
+    $("translationBox").hidden = $("sourceLang").value === "Original";
+    $("translation").value = "";
+  };
+  $("sourceLang").onchange();
+  if (cid) click("deleteChat", async () => {
+    const button = $("deleteChat");
+    if (!confirm("Permanently delete this conversation and its messages? The PDF will stay in your library.")) return;
+    await api("chat/" + cid, "DELETE");
+    if (button.isConnected) await chat(did, "", [], lang, simple);
+  });
   $("doc").onchange = (e) => run(() => chat(e.target.value, "", [], $("lang").value, $("easy").checked));
   $("thread").onchange = (e) => run(() => chat(did, e.target.value, [], $("lang").value, $("easy").checked));
   let report = "";
@@ -733,6 +785,8 @@ async function chat(
     const b = document.createElement("button");
     b.textContent = text;
     b.onclick = () => {
+      $("sourceLang").value = "Original";
+      $("sourceLang").onchange();
       $("question").value = text;
       $("question").focus();
     };
@@ -742,6 +796,7 @@ async function chat(
     const question = $("question").value.trim();
     if (!question) return;
     const language = $("lang").value,
+      questionLanguage = $("sourceLang").value,
       beginner = $("easy").checked;
     $("turns").insertAdjacentHTML(
       "beforeend",
@@ -763,6 +818,8 @@ async function chat(
           document_id: did || null,
           conversation_id: cid || null,
           question,
+          question_language: questionLanguage,
+          search_translation: await searchTranslation(question, questionLanguage),
           language,
           beginner,
         },
@@ -794,7 +851,7 @@ async function chat(
       }
       if (!text) throw Error("The model returned an empty response.");
       if (answer.isConnected) {
-        await chat(did, next, suggestions, language, beginner, translateLatest);
+        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage);
         $("ask")?.scrollIntoView({ block: "end" });
       }
     } catch (err) {
@@ -803,17 +860,38 @@ async function chat(
     }
   });
 }
+function displaySummary(el, text) {
+  // Render headings, emphasis and bullets only. PDF-derived HTML stays inert.
+  el.replaceChildren();
+  for (const line of text.split(/\r?\n/)) {
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    const block = document.createElement(heading ? "h3" : "div");
+    const body = heading ? heading[1] : line.replace(/^\s*[-*]\s+/, "• ");
+    if (!body) block.append(document.createElement("br"));
+    for (const part of body.split(/(\*\*[^*]+\*\*)/g)) {
+      if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) {
+        const bold = document.createElement("strong");
+        bold.textContent = part.slice(2, -2);
+        block.append(bold);
+      } else block.append(part);
+    }
+    el.append(block);
+  }
+}
 async function summaries(did) {
-  if (!(await sources())) return;
+  const view = ++viewVersion;
+  if (!(await sources(view))) return;
   show(
     "Summaries",
     `<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(
       docs.map((d) => [d.id, d.filename]),
       did,
-    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option><option value="executive">Executive brief</option><option value="beginner">Beginner guide</option></select></div></div><p id="modeHelp" hidden></p><br><button type="submit" class="primary">Get summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
+    )}</select></div><div><label for="mode">Format</label><select id="mode"><option value="short">Short overview</option><option value="detailed">Detailed</option><option value="bullets">Key points</option><option value="sections">By section</option><option value="executive">Executive brief</option><option value="beginner">Beginner guide</option></select></div></div><p id="modeHelp" hidden></p><br><button type="submit" class="primary">Get summary</button> <button type="button" id="regenerate" hidden>Regenerate summary</button></form><div class="actions" id="exports"></div><article id="summary" hidden></article>`,
   );
   let version = 0;
+  let rawSummary = "";
   $("mode").onchange = () => {
+    rawSummary = "";
     version++;
     const help = {
       executive: "Look for key figures, risks and next steps stated in the PDF.",
@@ -822,31 +900,48 @@ async function summaries(did) {
     $("modeHelp").hidden = !help;
     $("modeHelp").textContent = help || "";
     $("summary").hidden = true;
+    $("regenerate").hidden = true;
     $("exports").replaceChildren();
   };
   $("doc").onchange = $("mode").onchange;
-  form("summarize", async () => {
+  form("summarize", () => generateSummary(false));
+  click("regenerate", () => {
+    if (confirm("Regenerate this summary? This counts toward your daily allowance.")) return generateSummary(true);
+  });
+  async function generateSummary(regenerate) {
     const current = ++version;
     const el = $("summary");
+    const refresh = $("regenerate");
+    const previous = refresh.hidden ? "" : rawSummary;
+    const controls = [...$("summarize").querySelectorAll("button")];
+    controls.forEach(b => b.disabled = true);
     el.hidden = false;
     el.textContent = "Reading your document…";
     $("exports").replaceChildren();
     try {
       const { text } = await api("summaries/" + $("doc").value, "POST", {
         mode: $("mode").value,
+        regenerate,
       });
-      if (current !== version) return;
-      el.textContent = text;
-      if (el.isConnected) exports(text);
+      if (current !== version || !el.isConnected) return;
+      rawSummary = text;
+      displaySummary(el, text);
+      refresh.hidden = false;
+      exports(text);
     } catch (e) {
-      if (current !== version) return;
-      el.textContent = e.message;
-      limitPrompt(e);
+      if (current !== version || !el.isConnected) return;
+      if (previous) displaySummary(el, previous);
+      else el.textContent = e.message;
+      if (previous) exports(previous);
+      throw e;
+    } finally {
+      controls.forEach(b => b.disabled = false);
     }
-  });
+  }
 }
 async function tools() {
-  if (!(await sources())) return;
+  const view = ++viewVersion;
+  if (!(await sources(view))) return;
   const choices = docs.map((d) => [d.id, d.filename]);
   show(
     "Tools",
@@ -1153,6 +1248,7 @@ function meters(u, a) {
   );
 }
 async function billing() {
+  const view = ++viewVersion;
   const {
     usage: u,
     plans,
@@ -1161,6 +1257,7 @@ async function billing() {
     activity,
     history,
   } = await api("usage");
+  if (view !== viewVersion) return;
   show(
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
@@ -1255,7 +1352,9 @@ function profile(proof = null) {
   });
 }
 async function admin() {
+  const view = ++viewVersion;
   const data = await api("admin");
+  if (view !== viewVersion) return;
   show(
     "Admin",
     "<h1>Service overview</h1>" +
@@ -1354,7 +1453,9 @@ async function spaces() {
 }
 
 async function workspace(id) {
+  const view = ++viewVersion;
   const path = "workspaces/"+id, w = await api(path);
+  if (view !== viewVersion) return;
   show("Workspaces", `<button id="spacesBack" class="plain">← Workspaces</button><h1>${esc(w.name)}</h1>
     <div id="management"></div><h2>Shared documents</h2><div id="sharedDocs"></div><section id="readerText" hidden class="panel"></section>`);
   click("spacesBack", spaces);
