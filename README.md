@@ -2,7 +2,7 @@
 
 Ask a question about a PDF, then open the page that supports the answer. DocuMind searches one document or your whole library, streams the answer and links each cited passage back to its source.
 
-[Open DocuMind](https://genai-demo-documind.vercel.app/) · [Deployment guide](DEPLOYMENT.md) · [API reference](docs/API.md) · [Evaluation](backend/benchmark/results/report.md) · [Privacy](https://genai-demo-documind.vercel.app/privacy.html)
+[Open DocuMind](https://genai-demo-documind.vercel.app/) · [Deployment guide](DEPLOYMENT.md) · [API reference](docs/API.md) · [Evaluation](backend/benchmark/expanded/report.md) · [Privacy](https://genai-demo-documind.vercel.app/privacy.html)
 
 ![DocuMind answers a library question and shows the supporting sentence on page 2](docs/screenshots/chat.png)
 
@@ -62,16 +62,17 @@ flowchart TB
 
 ## Recorded retrieval results
 
-The [benchmark](backend/benchmark/README.md) compares two pinned Git revisions on six synthetic PDFs. It includes prose, ruled tables, English scans and 12 unanswerable questions.
+The [104-question evaluation](backend/benchmark/expanded/report.md) compares two hybrid retrieval releases on 13 synthetic English PDFs. The holdout includes 56 questions written after both releases were frozen.
 
-| Metric | Earlier pipeline | Hybrid pipeline |
-| --- | ---: | ---: |
-| Correct document and page at rank 1 | 30/36 (83.3%) | 35/36 (97.2%) |
-| Accurate citations | 30/93 (32.3%) | 34/38 (89.5%) |
-| Questions with a correct citation | 30/36 (83.3%) | 34/36 (94.4%) |
-| Correct missing-evidence responses | 2/12 (16.7%) | 9/12 (75.0%) |
+| Metric | All · 7efe3c3 | All · 03caea4 | Holdout · 7efe3c3 | Holdout · 03caea4 |
+| --- | ---: | ---: | ---: | ---: |
+| Correct document and page at rank 1 | 91.0% | 94.9% | 85.7% | 90.5% |
+| Citation accuracy | 85.9% | 89.9% | 82.5% | 81.4% |
+| Questions with a correct citation | 85.9% | 91.0% | 78.6% | 83.3% |
+| Expected evidence in answer text | 74.4% | 59.0% | 64.3% | 50.0% |
+| Correct missing-evidence responses | 73.1% | 80.8% | 71.4% | 64.3% |
 
-The hybrid pipeline returned fewer citations. Three unsupported questions still received related excerpts. These figures describe the recorded English test set only. Download the [offline comparison](backend/benchmark/results/comparison.html) and open it locally to inspect individual answers.
+The newer release found more correct pages. On fresh examples, it declined 9 of 14 unsupported questions, down from 10. Some answers stopped before the key detail even when the citation contained it. The answer text check also penalizes valid paraphrases. Review the [scoring rules](backend/benchmark/README.md), [offline comparison](backend/benchmark/expanded/comparison.html) and [earlier six-PDF results](backend/benchmark/results/report.md).
 
 ## Run and test
 

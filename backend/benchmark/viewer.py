@@ -16,12 +16,15 @@ def panel(run, name):
         f"<li><b>{fmt(r['document'], r['page'])}</b><br>{escape(r['snippet'])}</li>"
         for r in run["citations"]
     )
-    return f"""<section><h3>{name}</h3><small>Retrieved in order</small><p>{pages}</p>
+    warning = ""
+    if run.get("score", {}).get("covered") and run["score"].get("visible") is False:
+        warning = '<p class="bad">Check answer text — a cited detail is absent.</p>'
+    return f"""<section><h3>{name}</h3>{warning}<small>Retrieved in order</small><p>{pages}</p>
     <small>Answer</small><pre>{escape(run["answer"])}</pre>
     <small>Cited passages</small><ul>{refs or "<li>None</li>"}</ul></section>"""
 
 
-def render(rows):
+def table_rows(rows):
     totals = {}
     cards = []
     for version in ("before", "after"):
@@ -35,6 +38,24 @@ def render(rows):
         cards.append(
             f"<tr><th>{label}</th><td>{display(before)}</td><td>{display(after)}</td><td>{delta}</td></tr>"
         )
+    return "".join(cards)
+
+
+def render(rows, revisions=None):
+    before_label, after_label = ("Phase A", "Phase B")
+    if revisions:
+        before_label += " · " + escape(revisions["before"][:7])
+        after_label += " · " + escape(revisions["after"][:7])
+    documents = len({r["case"]["document"] for r in rows})
+    positives = sum(bool(r["case"]["page"]) for r in rows)
+    summary = f"{documents} synthetic PDFs · {positives} answerable and {len(rows) - positives} unanswerable questions"
+    cards = ['<tbody data-set="">' + table_rows(rows) + "</tbody>"]
+    for split in ("Development", "Holdout"):
+        subset = [r for r in rows if r["case"].get("split") == split]
+        if subset:
+            cards.append(
+                f'<tbody hidden data-set="{split}">' + table_rows(subset) + "</tbody>"
+            )
     cases = []
     for record in rows:
         c = record["case"]
@@ -64,11 +85,21 @@ def render(rows):
             (False, False): "Both missed",
         }[tuple(status)]
         scope = "Library" if c["library"] else "Document"
-        cases.append(f"""<details data-result="{result}" data-kind="{escape(c["kind"])}"><summary><span class="badge {"ok" if status[1] else "bad"}">{result}</span>
-        <span>{escape(c["question"])}</span><small>{scope} · {escape(c["kind"])}</small></summary>
+        cases.append(f"""<details data-split="{escape(c.get("split", ""))}" data-result="{result}" data-kind="{escape(c["kind"])}"><summary><span class="badge {"ok" if status[1] else "bad"}">{result}</span>
+        <span>{escape(c["question"])}</span><small>{escape(c.get("split", ""))} {scope} · {escape(c["kind"])}</small></summary>
         <div class="expected">Expected &nbsp; {expected}</div>
-        <div class="compare">{panel(record["before"], "Phase A")}{panel(record["after"], "Phase B")}</div></details>""")
-    return PAGE.replace("<!--table-->", "".join(cards)).replace(
+        <div class="compare">{panel(record["before"], before_label)}{panel(record["after"], after_label)}</div></details>""")
+    page = (
+        PAGE.replace("<!--summary-->", summary)
+        .replace("<!--before-->", before_label)
+        .replace("<!--after-->", after_label)
+    )
+    if any("split" in r["case"] for r in rows):
+        page = page.replace(
+            "<!--split-->",
+            '<label class="tools">Evaluation set <select id="split" aria-label="Evaluation set"><option value="">Both sets</option><option>Holdout</option><option>Development</option></select></label>',
+        )
+    return page.replace("<!--table-->", "".join(cards)).replace(
         "<!--cases-->", "".join(cases)
     )
 
@@ -89,19 +120,21 @@ summary small{margin-left:auto;font-weight:400;white-space:nowrap}summary:after{
 pre{font:inherit;white-space:pre-wrap;background:#f6f8f5;padding:12px;border-radius:9px;margin:4px 0 14px}ul{font-size:14px;padding-left:18px}li{margin-bottom:8px}
 @media(max-width:700px){main{padding:18px 10px}.compare{grid-template-columns:1fr}summary{flex-wrap:wrap;gap:8px}summary small{margin-left:0}summary:after{margin-left:auto}}
 </style></head><body><main><header><small>DOCUMIND AI &nbsp; / &nbsp; PHASE C</small><h1>Retrieval evaluation</h1>
-Six synthetic PDFs · 36 answerable and 12 unanswerable questions</header>
-<div class="scroll"><table><thead><tr><th>Metric</th><th>Phase A</th><th>Phase B</th><th>Change</th></tr></thead><tbody><!--table--></tbody></table></div>
-<p>Hits require the right file and page. Citation accuracy counts individual references with the expected evidence. Coverage counts questions with at least one supporting reference. Changes are in percentage points.</p>
-<h2>Inspect the answers</h2><p>Pass means the answer has supporting citations and no extra unsupported citations, or correctly declines a missing answer. This checks evidence, not the accuracy of every generated sentence.</p>
+<!--summary--></header>
+<!--split--><div class="scroll"><table><thead><tr><th>Metric</th><th><!--before--></th><th><!--after--></th><th>Change</th></tr></thead><!--table--></table></div>
+<p>Hits require the right file and page. Citation accuracy counts individual references with the expected evidence. Coverage counts questions with at least one supporting reference. Answer evidence match checks for all required fragments in the displayed answer, even if the citation is wrong. Paraphrases can fail this literal check. Changes are in percentage points.</p>
+<h2>Inspect the answers</h2><p>Pass means the answer has supporting citations and no extra unsupported citations, or correctly declines a missing answer. The evaluation set controls both scores and cases. Search and outcome filters narrow the case list only.</p>
 <div class="tools"><input id="search" type="search" placeholder="Search questions and answers" aria-label="Search questions and answers">
 <select id="result" aria-label="Outcome"><option value="">All outcomes</option><option>Improved</option><option>Regression</option><option>Both missed</option><option>Both passed</option></select>
 <select id="kind" aria-label="Question type"><option value="">All types</option><option>prose</option><option>table</option><option>scan</option><option>missing</option></select><span id="count" role="status"></span></div>
 <!--cases--></main><script>
 const byId=id=>document.getElementById(id);
 function filter(){
+ const split=byId("split")?.value || "";
+ for(const body of document.querySelectorAll("tbody"))body.hidden=body.dataset.set!==split;
  let count=0;
  for(const d of document.querySelectorAll('details')){
- d.hidden=['kind','result'].some(k=>byId(k).value && d.dataset[k]!==byId(k).value)||!d.textContent.toLowerCase().includes(byId("search").value.trim().toLowerCase());
+ d.hidden=['kind','result','split'].some(k=>byId(k)?.value && d.dataset[k]!==byId(k).value)||!d.textContent.toLowerCase().includes(byId("search").value.trim().toLowerCase());
  if(!d.hidden)count++;
  }
  byId("count").textContent=count+" shown";

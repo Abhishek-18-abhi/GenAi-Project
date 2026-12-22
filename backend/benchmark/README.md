@@ -1,5 +1,29 @@
 # DocuMind evaluation
 
+## Expanded comparison
+
+[Read the 104-question report](expanded/report.md), [inspect the answer traces](expanded/cases.json) or download the [offline viewer](expanded/comparison.html). Choose **Holdout** for examples written after both implementations were frozen. Use **Regression** to see cases that lost citation support or stopped declining a missing answer.
+
+Both snapshots already use hybrid search, RRF, BGE reranking, table parsing and English OCR. This run compares [7efe3c3](https://github.com/Abhishek-18-abhi/GenAi-Project/commit/7efe3c3d3ad32bee555ce32ef649c8bfc8bb35a9) with [03caea4](https://github.com/Abhishek-18-abhi/GenAi-Project/commit/03caea4c176375e7ee85166b476617fdf6c8e082). Changes include evidence windows, attribute checks, OCR handling and validation of streamed citation labels.
+
+The original 48 development questions share a library with [56 new questions](holdout.py) on seven fictional PDFs about a planetarium, orchard, ferry, print shop, museum, artist residency and choir. The holdout includes 22 prose questions, 10 table lookups, 10 scans and 14 missing facts. Each set is evenly divided between document and library scope. Searching all 13 documents introduces new distractors, so even development results can differ from a six-document run. The examples share the original page templates and English language, which limits generalization.
+
+Use the environment and database instructions below, then run from `backend` with a full checkout containing both revisions.
+
+    python -m pytest tests/test_benchmark.py -q
+    python -m benchmark.run --expanded
+
+The CLI runs both archived applications in separate interpreters, prints overall and split metrics, and writes the Markdown, JSON and offline HTML under `expanded/`. It leaves `results/` unchanged. The recorded expanded run used two concurrent workers with independent temporary tables on a test branch and local model weights. No customer documents or production credentials are needed.
+
+### Findings to investigate
+
+- On the holdout, correct first pages rose from 36 to 38 out of 42, while correct abstentions fell from 10 to 9 out of 14. The small sample makes a single extra mistake worth 7.1 percentage points.
+- For `handbook-1-1` the cited text contains the 21-day period, but the newer response ends at “The standard loan”. The hosted extract fallback can put a citation at the start of a multiline passage. The newer line filter discards continuation lines without a citation. Test complete quote boundaries before changing relevance thresholds.
+- For `planetarium-negative-0` both releases return the show start time when asked about duration. A shared topic alone does not establish the requested fact. Add independent questions about closely related attributes when assessing a fix.
+- Holdout results now serve as regression examples. Use new unseen documents for any future generalization claim.
+
+## Original comparison
+
 [Read the comparison](results/report.md) or download [the self-contained HTML viewer](results/comparison.html) and open it in your browser. Expand a question to compare the ranked pages, answer, and citations. [The raw results](results/cases.json) include the answer key and scores.
 
 ## Reading the recorded run
@@ -26,7 +50,8 @@ Only the database connection factory is replaced to keep each run inside a singl
 - **Retrieval hit@1 and hit@5** count answerable questions where the expected document and page appear within the first one or five returned results after filtering. Empty results are misses.
 - **Citation accuracy** is precision over all returned citations. Each must match the document and page and contain every required evidence fragment, ignoring case and whitespace and respecting word boundaries. For example, the identifier and value are both required for a table lookup. Extra citations to unrelated pages count against precision. Citations on unanswerable questions also count against it.
 - **Citation coverage** counts answerable questions with at least one correct citation. This guards against increasing precision by returning fewer references.
-- **Not-found accuracy** counts the 12 negative controls that return the application's exact missing-evidence response without citations.
+- **Answer evidence match** in the expanded report checks for every required evidence fragment in the answer text after removing numeric citation labels. A truncated answer can fail despite a correct citation. This diagnostic can also miss valid paraphrases, alternative number formats and answers that omit an identifier already in the question. A literal match alone cannot rule out a contradiction.
+- **Not-found accuracy** counts the negative controls that return the application's exact missing-evidence response without citations.
 - **False abstentions** count answerable questions receiving that same missing-evidence response without citations.
 - The interactive viewer labels an answerable case as passing if it has at least one correct citation and no incorrect citations. Missing-answer cases pass only for a correct abstention. This stricter per-question check differs from citation precision.
 

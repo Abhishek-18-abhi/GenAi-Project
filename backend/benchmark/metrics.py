@@ -12,7 +12,11 @@ def supports(case, ref):
         or ref["page"] != case["page"]
     ):
         return False
-    snippet = " ".join(ref["snippet"].casefold().split())
+    return matches(case, ref["snippet"])
+
+
+def matches(case, text):
+    snippet = " ".join(text.casefold().split())
     return all(
         re.search(r"(?<!\w)" + re.escape(term.casefold()) + r"(?!\w)", snippet)
         for term in case["evidence"]
@@ -25,7 +29,11 @@ def score(case, result):
     ranks = result["retrieved"]
     refs = result["citations"]
     correct = sum(supports(case, r) for r in refs)
+    # Strip reference numbers so a citation like [2] cannot supply the answer "2".
+    answer = re.sub(r"\[\d+\]", "", result.get("answer", ""))
+    visible = positive and matches(case, answer)
     return dict(
+        visible=visible,
         top1=positive and expected in ranks[:1],
         top5=positive and expected in ranks[:5],
         correct=correct,
@@ -49,6 +57,7 @@ def aggregate(rows):
             sum(r["cited"] for r in rows),
         ),
         "Citation coverage": (sum(r["covered"] for r in rows), len(positives)),
+        "Answer evidence match": (sum(r["visible"] for r in positives), len(positives)),
         "Not-found accuracy": (sum(r["abstained"] for r in negatives), len(negatives)),
         "False abstentions (lower is better)": (
             sum(r["abstained"] for r in positives),
@@ -67,13 +76,30 @@ def display(pair):
     return f"{n}/{d} ({percent(pair):.1f}%)" if d else "N/A"
 
 
-def report(work: Path, out: Path):
+def comparison(records):
+    totals = {
+        v: aggregate([r[v]["score"] for r in records]) for v in ("before", "after")
+    }
+    lines = [
+        "| Metric | Before | After | Change (percentage points) |",
+        "|---|---:|---:|---:|",
+    ]
+    for label, base in totals["before"].items():
+        now = totals["after"][label]
+        delta = f"{percent(now) - percent(base):+.1f}" if base[1] and now[1] else "N/A"
+        lines.append(f"| {label} | {display(base)} | {display(now)} | {delta} |")
+    return lines
+
+
+def report(work: Path, out: Path, *, revisions=None, holdout=None):
     cases = json.loads((work / "pdf" / "questions.json").read_text(encoding="utf8"))
     ids = [c["id"] for c in cases]
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate question")
     records = [dict(case=c) for c in cases]
-    totals = {}
+    if holdout:
+        for c in cases:
+            c["split"] = "Holdout" if c["document"] in holdout else "Development"
     for version in ("before", "after"):
         results = [
             json.loads(line)
@@ -85,19 +111,31 @@ def report(work: Path, out: Path):
             raise ValueError("Incomplete or misaligned results")
         for record, result in zip(records, results, strict=True):
             record[version] = dict(result, score=score(record["case"], result))
-        totals[version] = aggregate([r[version]["score"] for r in records])
+    before, after = (
+        (revisions["before"][:7], revisions["after"][:7])
+        if revisions
+        else ("64ffb45", "30136f9")
+    )
     lines = [
         "# DocuMind retrieval evaluation",
         "",
-        f"{len(cases)} questions across {len(set(c['document'] for c in cases))} synthetic PDFs. Phase A (64ffb45) compared with Phase B (30136f9).",
+        f"{len(cases)} questions across {len(set(c['document'] for c in cases))} synthetic PDFs. Phase A ({before}) compared with Phase B ({after}).",
         "",
-        "| Metric | Before | After | Change (percentage points) |",
-        "|---|---:|---:|---:|",
+        *comparison(records),
     ]
-    for label, base in totals["before"].items():
-        now = totals["after"][label]
-        delta = f"{percent(now) - percent(base):+.1f}" if base[1] and now[1] else "N/A"
-        lines.append(f"| {label} | {display(base)} | {display(now)} | {delta} |")
+    if holdout:
+        lines += [
+            "",
+            "Library searches use all 13 documents. The holdout was written after both revisions were frozen. Its questions measure generalization to fresh synthetic examples. The development questions informed the retrieval changes. Citation scoring checks quoted evidence and page identity. Answer evidence match checks the displayed text for all expected fragments after removing citation numbers. Valid paraphrases can fail this check. Neither measure establishes the truth of every claim.",
+        ]
+        for split in ("Holdout", "Development"):
+            subset = [r for r in records if r["case"]["split"] == split]
+            lines += [
+                "",
+                f"## {split} · {len(subset)} questions",
+                "",
+                *comparison(subset),
+            ]
     lines += [
         "",
         "## Results by question type",
@@ -128,6 +166,8 @@ def report(work: Path, out: Path):
                 )
             if not r["covered"]:
                 errors.append("no supporting citation")
+            if not r["visible"] and r["covered"]:
+                errors.append("cited evidence missing from answer text")
             if r["abstained"]:
                 errors.append("false abstention")
         elif not r["abstained"]:
@@ -148,4 +188,4 @@ def report(work: Path, out: Path):
         json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf8"
     )
     (out / "report.md").write_text("\n".join(lines), encoding="utf8")
-    print("\n".join(lines[:12]))
+    print("\n".join(lines[: lines.index("## Results by question type")]))

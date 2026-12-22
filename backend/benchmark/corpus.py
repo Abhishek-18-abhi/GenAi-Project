@@ -202,8 +202,8 @@ BOOKS = {
 }
 
 
-def cases():
-    for name, book in BOOKS.items():
+def cases(books=BOOKS):
+    for name, book in books.items():
         for i, (kind, _, _, *questions) in enumerate(book[:-1], 1):
             for j, (question, expected) in enumerate(questions):
                 yield dict(
@@ -253,9 +253,9 @@ def draw(page, kind, title, body):
         )
 
 
-def generate(root: Path):
+def generate(root: Path, books=BOOKS):
     root.mkdir(parents=True, exist_ok=True)
-    for name, book in BOOKS.items():
+    for name, book in books.items():
         with pdf.open() as doc:
             for kind, title, body, *_ in book[:-1]:
                 page = doc.new_page()
@@ -274,5 +274,5 @@ def generate(root: Path):
                     draw(page, kind, title, body)
             doc.save(root / (name + ".pdf"), deflate=True, no_new_id=True)
     (root / "questions.json").write_text(
-        json.dumps(list(cases()), indent=2) + "\n", encoding="utf8"
+        json.dumps(list(cases(books)), indent=2) + "\n", encoding="utf8"
     )
