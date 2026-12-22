@@ -220,3 +220,28 @@ def test_untrusted_evidence():
         )
 
     asyncio.run(run())
+
+
+def test_alternate_parser_reads_only_requested_page():
+    import subprocess
+    import sys
+
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((40, 70), "First page only")
+        doc.new_page().insert_text((40, 70), "Second page only")
+        data = doc.tobytes()
+    # Import the parser in a child because it sets Linux process limits.
+    output = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from app.services.pdf_child import alternate_text; print(alternate_text(sys.stdin.buffer.read(),1))",
+        ],
+        input=data,
+        capture_output=True,
+        check=True,
+        timeout=24,
+    )
+    assert output.stdout.strip() == b"Second page only"

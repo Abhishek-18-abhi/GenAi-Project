@@ -9,7 +9,7 @@ python-multipart>=0.0.20
 slowapi==0.1.9
 vercel-queue==0.11.5
 pymupdf>=1.25,<2
-pdfplumber>=0.11
+pdfminer.six>=20260107
 httpx>=0.28,<1
 httpx-sse>=0.4
 numpy>=1.26

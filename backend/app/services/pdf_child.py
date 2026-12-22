@@ -102,6 +102,13 @@ def formatted(page, text):
     return "\n".join(value for _, _, value in sorted(blocks))
 
 
+def alternate_text(data, index):
+    # Text-only fallback. No image codecs or raster extraction dependencies.
+    from pdfminer.high_level import extract_text
+
+    return extract_text(io.BytesIO(data), page_numbers=[index], maxpages=1).strip()
+
+
 def extract(doc, start, count, data):
     if not start:
         return len(doc)
@@ -112,10 +119,7 @@ def extract(doc, start, count, data):
         if text and layer is None:
             text = formatted(page, text)
         elif not text and page.get_contents():
-            import pdfplumber
-
-            with pdfplumber.open(io.BytesIO(data), pages=[index + 1]) as alt:
-                text = alt.pages[0].extract_text() or ""
+            text = alternate_text(data, index)
         if len(text) > 80000:
             raise ValueError
         pages.append(text.replace(chr(0), "").strip())
