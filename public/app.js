@@ -693,13 +693,38 @@ async function chat(
     sources(view), api("chat"), cid ? api("chat/" + cid) : [],
   ]);
   if (!ready) return;
-  const threads = allThreads.filter((t) => (t.document_id || "") === did);
   if (view !== viewVersion) return;
+  const selected = allThreads.find(t => t.id === cid);
+  const icons = {
+    edit: "M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z",
+    chat: "M21 11a9 9 0 0 1-9 9H3l2-4a9 9 0 1 1 16-5z",
+    menu: "M3 6h18M3 12h18M3 18h18",
+    send: "M12 20V4M5 11l7-7 7 7",
+  };
+  const icon = key => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
   show(
     "Chat",
-    `<div class="row"><h1>Ask your library</h1><div class="actions"><div class="actions" id="exports"></div>${cid ? '<button id="renameChat">Rename chat</button><button class="danger" id="deleteChat">Delete chat</button>' : ""}</div></div>
- <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
- <div><label for="thread">Conversation</label><select id="thread">${options([["", "New conversation"], ...threads.map((t) => [t.id, t.title])], cid)}</select></div>
+    `<div class="chat-layout">
+    <aside class="history no-print" id="history">
+      <div class="row"><strong>Chats</strong><button id="closeHistory" aria-label="Close chats">×</button></div>
+      <button class="primary" id="newChat">＋ New chat</button>
+      <input type="search" placeholder="Search chats" aria-label="Search chats" id="findChat">
+      <h2>Recent conversations</h2><div id="recent"></div>
+    </aside>
+    <section class="chat-room">
+    <div class="chat-top">
+      <button id="openHistory" aria-expanded="false" aria-controls="history">${icon("menu")} Chats</button>
+      <h1 id="chatTitle">${esc(selected?.title || "New chat")}</h1>
+      ${cid ? `<button id="renameChat">${icon("edit")} Rename</button>` : ""}
+      <div class="actions" id="exports"></div>
+      ${cid ? '<button class="danger" id="deleteChat">Delete chat</button>' : ""}
+    </div>
+    <dialog class="no-print" id="renameDialog" aria-labelledby="renameHeading">
+      <form id="renameForm"><h2 id="renameHeading">Rename chat</h2>
+      <label for="titleInput">Chat name</label><input required maxlength="70" id="titleInput" autocomplete="off">
+      <div class="actions"><button type="button" id="cancelRename">Cancel</button><button type="submit" class="primary">Save name</button></div></form>
+    </dialog>
+    <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
  <div><label for="lang">Answer language</label><select id="lang">${options(
    ["English", ...Object.keys(translationCodes)].map((l) => [l, l]),
    lang,
@@ -709,7 +734,7 @@ async function chat(
  <div id="translationBox"><label for="translation">English search translation (optional)</label><input id="translation" maxlength="1200" placeholder="Leave blank for automatic translation"></div></details>
  <label class="no-print"><input type="checkbox" id="easy" ${simple ? "checked" : ""}> Explain like I’m a beginner</label>
  <div id="turns"></div><div class="actions" id="suggest"></div>
- <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`,
+ <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary" aria-label="Send" title="Send">${icon("send")}</button></form></section></div>`,
   );
   if (draftInput) {
     $("question").value = draftInput.value;
@@ -721,14 +746,68 @@ async function chat(
     $("translation").value = "";
   };
   $("sourceLang").onchange();
-  if (cid) click("renameChat", async () => {
-    const button = $("renameChat");
-    const title = prompt("Conversation title (1–70 characters)", $("thread").selectedOptions[0].textContent)?.trim();
-    if (title === undefined) return;
-    if (!title || [...title].length > 70) throw new Error("Use 1–70 characters for the title.");
-    await api("chat/" + cid, "PATCH", { title });
-    if (button.isConnected) await chat(did, cid, [], $("lang").value, $("easy").checked);
+  const historyPanel = $("history");
+  function toggleHistory(open) {
+    historyPanel.classList.toggle("expanded", open);
+    $("openHistory").setAttribute("aria-expanded", String(open));
+    (open ? $("findChat") : $("openHistory")).focus();
+  }
+  $("openHistory").onclick = () => toggleHistory(true);
+  $("closeHistory").onclick = () => toggleHistory(false);
+  historyPanel.onkeydown = e => { if (e.key === "Escape") toggleHistory(false); };
+  click("newChat", () => chat(did, "", [], $("lang").value, $("easy").checked));
+  const dialog = $("renameDialog");
+  let editing;
+  function rename(thread) {
+    editing = thread;
+    $("titleInput").value = thread.title;
+    dialog.showModal();
+    $("titleInput").select();
+  }
+  $("cancelRename").onclick = () => dialog.close();
+  $("titleInput").oninput = e => e.target.setCustomValidity("");
+  form("renameForm", async () => {
+    const title = $("titleInput").value.trim();
+    if (!title) {
+      $("titleInput").setCustomValidity("Enter a chat name.");
+      $("titleInput").reportValidity();
+      return;
+    }
+    const thread = editing;
+    await api("chat/" + thread.id, "PATCH", { title });
+    if (!dialog.isConnected) return;
+    thread.title = title;
+    if (thread.id === cid) $("chatTitle").textContent = title;
+    dialog.close();
+    $("findChat").value = "";
+    renderHistory();
   });
+  const names = new Map(docs.map(d => [d.id, d.filename]));
+  function renderHistory() {
+    const list = $("recent");
+    list.replaceChildren();
+    const search = $("findChat").value.trim().toLowerCase();
+    const counts = new Map();
+    for (const thread of allThreads) {
+      const source = thread.document_id ? names.get(thread.document_id) || "PDF" : "All documents";
+      const key = JSON.stringify([thread.title, thread.document_id]);
+      const index = (counts.get(key) || 0) + 1;
+      counts.set(key, index);
+      if (!(thread.title + " " + source).toLowerCase().includes(search)) continue;
+      const row = document.createElement("div");
+      row.className = "thread-row" + (thread.id === cid ? " current" : "");
+      row.innerHTML = `<button class="open-thread">${icon("chat")}<span><strong>${esc(thread.title)}</strong><small>${esc(source)}${index > 1 ? " · " + index : ""}</small></span></button><button class="edit-thread" title="Rename chat" aria-label="Rename chat">${icon("edit")}</button>`;
+      const open = row.firstElementChild;
+      open.title = thread.title;
+      open.onclick = () => run(() => chat(thread.document_id || "", thread.id, [], $("lang").value, $("easy").checked), open);
+      row.lastElementChild.onclick = () => rename(thread);
+      list.append(row);
+    }
+    if (!list.children.length) list.textContent = search ? "No matching chats" : "Your saved chats will appear here.";
+  }
+  $("findChat").oninput = renderHistory;
+  renderHistory();
+  if (selected) $("renameChat").onclick = () => rename(selected);
   if (cid) click("deleteChat", async () => {
     const button = $("deleteChat");
     if (!confirm("Permanently delete this conversation and its messages? The PDF will stay in your library.")) return;
@@ -736,7 +815,6 @@ async function chat(
     if (button.isConnected) await chat(did, "", [], lang, simple);
   });
   $("doc").onchange = (e) => run(() => chat(e.target.value, "", [], $("lang").value, $("easy").checked));
-  $("thread").onchange = (e) => run(() => chat(did, e.target.value, [], $("lang").value, $("easy").checked));
   let report = "";
   for (const m of messages) {
     const el = document.createElement("article");
@@ -794,7 +872,7 @@ async function chat(
   if (messages.length) exports(report);
   else
     $("turns").innerHTML =
-      '<div class="empty"><h3>What would you like to know?</h3>Ask about a finding, a number or an argument.</div>';
+      '<div class="empty"><img src="/favicon.svg" alt="" width="48" height="48"><h3>What would you like to know?</h3>Ask a question and follow the citations back to your PDF.</div>';
   for (const text of follow.length
     ? follow
     : ["What are the main ideas?", "Which facts are most important?"]) {

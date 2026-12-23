@@ -561,3 +561,64 @@ footer {
 #notice button {
   margin-left: 10px;
 }
+
+/* Conversation workspace */
+@media screen {
+  body:has(.chat-layout) { background: #fff; --green:#087e6c; }
+  main:has(.chat-layout) { max-width:none; margin:0; padding:0; }
+  .chat-layout { display:grid; grid-template-columns:clamp(260px,22vw,330px) minmax(0,1fr); min-height:calc(100dvh - 95px); }
+  .history { background:#f6f8f8; border-right:1px solid #e5eae9; padding:24px 18px; position:sticky; top:0; align-self:start; height:calc(100dvh - 85px); overflow:auto; }
+  .history .row { justify-content:space-between; font-size:20px; }
+  #newChat { width:100%; margin:20px 0 12px; }
+  #findChat { font-size:14px; padding:11px 14px; }
+  .history h2 { color:#637570; font-size:13px; font-weight:600; margin:28px 6px 12px; }
+  #recent { font-size:14px; color:#637570; }
+  .thread-row { display:flex; align-items:center; border-radius:12px; margin-bottom:5px; }
+  .thread-row.current { background:#dff3ed; }
+  .thread-row:hover { background:#e9efee; }
+  .thread-row button,.chat-top button,#closeHistory { border:0; background:transparent; padding:10px; display:flex; align-items:center; gap:8px; font-size:14px; }
+  .thread-row button:hover,.chat-top button:hover { background:#d9eae6; }
+  .open-thread { min-width:0; text-align:left; flex:1; color:#233733; }
+  .open-thread svg { flex:none; color:#56837b; }
+  .open-thread span { min-width:0; }
+  .open-thread strong,.open-thread small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .open-thread strong { font-weight:600; }
+  .open-thread small { color:#587069; font-size:12px; margin-top:3px; font-weight:400; }
+  .chat-room { width:min(920px,100%); padding:20px clamp(18px,3vw,48px); margin:0 auto; min-width:0; display:flex; flex-direction:column; }
+  .chat-top { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid #e8eeec; }
+  .chat-top h1 { font-size:21px; flex:1; min-width:120px; margin:0; overflow-wrap:anywhere; letter-spacing:-.04em; }
+  .chat-top .actions { gap:2px; }
+  .chat-top .danger { color:#a03242; }
+  .chat-top #openHistory,.history #closeHistory { display:none; }
+  .chat-room .options label,.chat-room > label { font-size:13px; color:#526660; margin:12px 0 6px; }
+  .chat-room select { font-size:14px; padding:9px; text-overflow:ellipsis; }
+  .chat-room > details { margin:10px 0 0; background:#f5f8f7; padding:9px 14px; }
+  #turns { flex:1; }
+  #turns .empty { background:none; padding:clamp(26px,7vh,88px) 0; color:#647772; margin:0; }
+  #turns h3 { color:#1d3531; font-size:clamp(23px,3vw,34px); line-height:1.2; letter-spacing:-.045em; margin:16px 0 10px; }
+  #turns article { border:0; padding:16px 0; }
+  #turns article.user { background:#edf7f4; margin-left:auto; padding:14px 19px; width:fit-content; max-width:86%; border-radius:20px 20px 4px 20px; }
+  #turns article > b:first-child { color:var(--green); font-size:13px; }
+  #suggest { margin:16px 0; gap:8px; }
+  #suggest button { font-size:14px; background:#f8faf9; font-weight:500; text-align:left; }
+  #suggest button:hover { background:#e6f6f1; }
+  .chat-room .ask { border-radius:20px; bottom:14px; box-shadow:0 6px 30px #182e2912; }
+  .chat-room .ask button { display:grid; place-items:center; width:44px; height:44px; padding:0; border-radius:14px; flex:none; }
+  #renameDialog { width:min(420px,92vw); border:1px solid var(--line); border-radius:20px; padding:24px; color:inherit; }
+  #renameDialog::backdrop { background:#122d2959; }
+  #renameDialog h2 { margin:0; }
+  #renameDialog .actions { justify-content:flex-end; margin-top:22px; }
+}
+@media screen and (max-width:850px) {
+  .chat-layout { display:block; }
+  .chat-top #openHistory,.history #closeHistory { display:flex; }
+  .history { display:none; }
+  .history.expanded { display:block; position:fixed; inset:0 auto 0 0; width:min(340px,90vw); height:100dvh; z-index:30; box-shadow:0 0 0 100vw #10282050; }
+  .chat-room { padding:12px 15px; min-height:calc(100dvh - 140px); }
+  .chat-room .options { gap:8px; flex-wrap:nowrap; }
+  .chat-room .options > div { min-width:0; }
+  .chat-top h1 { font-size:18px; min-width:90px; }
+  .chat-top button { padding:7px; font-size:13px; }
+  #turns .empty { padding:30px 0; font-size:14px; }
+  #suggest button { font-size:13px; padding:8px 10px; }
+}
