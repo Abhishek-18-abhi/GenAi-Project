@@ -35,36 +35,59 @@ for label, used, maximum in [
 st.caption("Budget totals include reservations. Limits reset in UTC.")
 st.subheader("Recent usage")
 st.dataframe(data["history"])
-st.subheader("Plan options")
-for col, item in zip(st.columns(3), data["plans"]):
-    with col.container(border=True):
-        st.subheader(item["name"])
-        if not item["active"]:
-            st.caption("This paid plan is currently unavailable.")
-            continue
-        st.write(f"{item['monthly_documents']} PDFs / month")
-        st.write(f"{item['max_pages']} pages · {item['max_mb']} MB each")
-        st.write(
-            f"{item['monthly_questions']} questions"
-            if item["monthly_questions"]
-            else "Unlimited questions subject to fair use"
-        )
-st.subheader("Checkout simulator · TEST / SIMULATED")
-st.caption(
-    "Try simulated checkout. This browser only demonstration never contacts "
-    "Razorpay, changes your plan, or charges money."
-)
-with st.expander("Try simulated checkout · TEST / SIMULATED"):
+checkout_plan = st.session_state.get("billing_checkout_plan")
+if checkout_plan == "Pro" and not sub:
+    pro = next((item for item in data["plans"] if item["name"] == "Pro"), {})
+    st.subheader("Review Pro plan")
+    st.write(f"Selected plan: **{pro.get('name', 'Pro')}**")
+    st.write(f"{pro.get('monthly_documents', 0)} PDFs / month")
+    st.write(f"{pro.get('max_pages', 0)} pages · {pro.get('max_mb', 0)} MB each")
+    st.write(
+        f"{pro['monthly_questions']} questions"
+        if pro.get("monthly_questions")
+        else "Unlimited questions subject to fair use"
+    )
+    if not data["billing_enabled"]:
+        st.info("Paid upgrades are currently unavailable.")
+    if st.button("Back to plans"):
+        del st.session_state["billing_checkout_plan"]
+        st.rerun()
+    if data["billing_enabled"] and st.button("Continue to checkout", type="primary"):
+        api("POST", "billing/checkout")
+        st.rerun()
+    st.subheader("Checkout simulator · TEST / SIMULATED")
+    st.caption(
+        "This browser only demonstration never contacts Razorpay, changes your plan, or charges money."
+    )
     for outcome in ("success", "failure", "cancellation"):
         if st.button("Simulate " + outcome):
             st.info(
                 "Simulated " + outcome + ". No money was charged or plan changed."
             )
+else:
+    st.subheader("Plan options")
+    for col, item in zip(st.columns(3), data["plans"]):
+        with col.container(border=True):
+            st.subheader(item["name"])
+            if item["name"] == usage["name"]:
+                st.caption("Current plan")
+            if not item["active"]:
+                st.caption("Coming soon")
+                continue
+            st.write(f"{item['monthly_documents']} PDFs / month")
+            st.write(f"{item['max_pages']} pages · {item['max_mb']} MB each")
+            st.write(
+                f"{item['monthly_questions']} questions"
+                if item["monthly_questions"]
+                else "Unlimited questions subject to fair use"
+            )
+            if item["name"] == "Pro" and not sub:
+                if st.button("Choose Pro", key="choose_pro"):
+                    st.session_state["billing_checkout_plan"] = "Pro"
+                    st.rerun()
 
-if not sub and not data["billing_enabled"]:
-    st.info("Paid upgrades are currently unavailable.")
-elif not sub:
-    if st.button("Upgrade to Pro", type="primary"):
+if not sub:
+    if data["billing_enabled"] and st.button("Upgrade to Pro", type="primary"):
         api("POST", "billing/checkout")
         st.rerun()
 else:

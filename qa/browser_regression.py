@@ -18,6 +18,7 @@ def check(browser):
     questions = []
     page_requests = []
     test_checkout_requests = []
+    billing_mutations = []
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
     def serve(route):
@@ -27,6 +28,8 @@ def check(browser):
             route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
             return
         name = path.removeprefix("/api/v1/")
+        if name.startswith("billing/") and name != "billing/receipts":
+            billing_mutations.append((req.method, name))
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
         fixtures = {
@@ -35,13 +38,21 @@ def check(browser):
             "admin/costs": {"items": [], "more": False},
             "billing/receipts": {"items": [], "more": False},
             "usage": {
-                "plans": [], "subscription": {}, "activity": {}, "history": [],
+                "plans": [
+                    {"name": "Free", "active": True, "monthly_documents": 3, "max_pages": 10, "max_mb": 10, "monthly_questions": 5},
+                    {"name": "Pro", "active": True, "monthly_documents": 30, "max_pages": 100, "max_mb": 50, "monthly_questions": 100},
+                    {"name": "Team", "active": False, "monthly_documents": 0, "max_pages": 0, "max_mb": 0, "monthly_questions": 0},
+                ], "subscription": {}, "activity": {}, "history": [],
                 "billing_enabled": False,
                 "usage": {
                     "documents_processed": 1,
                     "pages_processed": 1,
                     "monthly_documents": 3,
                     "questions_asked": 1,
+                    "name": "Free",
+                    "period_end": "2026-02-01",
+                    "max_pages": 10,
+                    "max_mb": 10,
                 }
             },
             "documents": [
@@ -260,11 +271,24 @@ def check(browser):
         expect(page.locator("#summary")).to_have_text(updated)
         (replay / "summary-recheck.pdf").write_bytes(verify_exports(updated[:25]))
     nav("Plan")
+    expect(page.get_by_text("Current plan", exact=False)).to_be_visible()
+    expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
+    expect(page.locator("#demoStart")).to_have_count(0)
+    page.click("#choosePro")
+    expect(page.get_by_text("Review Pro plan")).to_be_visible()
+    expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_be_visible()
+    expect(page.get_by_text("Selected plan: Pro")).to_be_visible()
+    assert not billing_mutations
+    page.click("#backPlans")
+    expect(page.get_by_text("Review Pro plan")).to_have_count(0)
+    expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
+    page.click("#choosePro")
     for choice in ("passDemo", "failDemo", "stopDemo"):
         page.click("#demoStart")
         page.click("#" + choice)
         expect(page.locator("#demoStatus")).to_contain_text("No money was charged")
     assert not test_checkout_requests
+    assert not billing_mutations
     page.close()
 
 

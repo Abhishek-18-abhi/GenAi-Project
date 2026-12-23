@@ -1483,6 +1483,46 @@ async function billing() {
     history,
   } = await api("usage");
   if (view !== viewVersion) return;
+  const selectedPlan = sessionStorage.getItem("selectedPlan");
+  if (selectedPlan === "Pro" && !s.status) {
+    const pro = plans.find((p) => p.name === "Pro");
+    show(
+      "Plan",
+      `<h1>Review Pro plan</h1><p>Selected plan: <strong>${esc(pro?.name || "Pro")}</strong></p>
+ <div class="panel"><h2>Pro plan details</h2><p>${Number(pro?.monthly_documents || 0)} PDFs per month · ${Number(pro?.max_pages || 0)} pages per PDF · ${Number(pro?.max_mb || 0)} MB per upload</p>
+ <p>${pro?.monthly_questions ? Number(pro.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
+ ${billing_enabled ? "" : '<p role="status">Paid upgrades are currently unavailable.</p>'}
+ <button id="backPlans">Back to plans</button>${billing_enabled ? ' <button id="upgrade" class="primary">Continue to checkout</button>' : ""}</div>
+ <section class="panel"><h2>Checkout simulator · TEST / SIMULATED</h2>
+ <p>This browser only demonstration never contacts Razorpay, changes your plan, or charges money.</p>
+ <button class="primary" id="demoStart">Try simulated checkout · TEST / SIMULATED</button>
+ <div class="actions" id="demoOptions"></div><p role="status" id="demoStatus"></p></section>`,
+    );
+    click("backPlans", () => {
+      sessionStorage.removeItem("selectedPlan");
+      billing();
+    });
+    if (billing_enabled) click("upgrade", async () => {
+      await api("billing/checkout", "POST");
+      await billing();
+    });
+    const options = $("demoOptions"), status = $("demoStatus");
+    click("demoStart", () => {
+      status.textContent = "";
+      options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
+      for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
+        click(id, () => {
+          options.replaceChildren();
+          status.textContent = "Simulation " + outcome + ". No money was charged or plan changed.";
+          $("demoStart").hidden = false;
+          $("demoStart").focus();
+        });
+      }
+      $("demoStart").hidden = true;
+      options.firstElementChild.focus();
+    });
+    return;
+  }
   show(
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
@@ -1490,15 +1530,8 @@ async function billing() {
  <p>Workspaces owned · ${Number(activity.owned_spaces || 0)} / 10</p>
  <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
  <h2>Plans</h2>
- <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
+ <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>${p.name === "Pro" && !s.status ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}</div>`).join("")}</div>
  <div id="billing"></div>
- <section class="panel">
- <h2>Checkout simulator · TEST / SIMULATED</h2>
- <p>Try simulated checkout. This browser only demonstration never contacts Razorpay, changes your plan, or charges money.</p>
- <button class="primary" id="demoStart">Try simulated checkout · TEST / SIMULATED</button>
- <div class="actions" id="demoOptions"></div>
- <p role="status" id="demoStatus"></p>
- </section>
  <h2>Recent usage</h2>${dataGrid(
    ["Month", "PDFs", "Pages", "Questions", "Tokens"],
    history.map((r) => [
@@ -1512,23 +1545,12 @@ async function billing() {
  <h2>Payment receipts</h2><div id="receipts"></div>`,
   );
   run(() => listReceipts());
-  const options = $("demoOptions"), status = $("demoStatus");
-  click("demoStart", async () => {
-    status.textContent = "";
-    options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
-    for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
-      click(id, () => {
-        options.replaceChildren();
-        status.textContent = "Simulation " + outcome + ". No money was charged or plan changed.";
-        $("demoStart").hidden = false;
-        $("demoStart").focus();
-      });
-    }
-    $("demoStart").hidden = true;
-    options.firstElementChild.focus();
+  click("choosePro", () => {
+    sessionStorage.setItem("selectedPlan", "Pro");
+    billing();
   });
   if (!s.status && !billing_enabled) {
-    $("billing").textContent = "Paid upgrades are currently unavailable.";
+    $("billing").textContent = "";
   } else if (!s.status) {
     $("billing").innerHTML =
       '<button id="upgrade" class="primary">Upgrade to Pro</button>';
