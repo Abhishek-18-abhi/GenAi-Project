@@ -188,7 +188,7 @@ def column_text(page, fallback):
             for b in sorted(group, key=lambda b: (b[1], b[0]))
         )
 
-    return "\n\n\n".join(
+    return "\n\f\n".join(
         prose(group)
         for group in (
             [b for b in across if b[1] < top],

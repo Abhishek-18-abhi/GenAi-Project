@@ -22,7 +22,7 @@ def test_range_needs_one_complete_matching_row_and_column():
 
 def test_focus_never_joins_two_columns():
     text = (
-        "The ensemble achieved excellent results.\n\n\nA different test error is shown."
+        "The ensemble achieved excellent results.\n\f\nA different test error is shown."
     )
     assert focus(text, {"ensemble": 3, "error": 1})[1] == text.splitlines()[0]
 
@@ -40,3 +40,8 @@ def test_depth_field_requires_a_measurement(monkeypatch):
     ]
     ranked = rerank("How deep is the network?", [1], rows, 0.48, 0.53)
     assert len(ranked) == 1 and "42 layers" in ranked[0]["excerpt"]
+
+
+def test_blank_space_is_not_a_column_boundary():
+    text = "Water sampling\n\n\nThe team measured salinity at 14 parts per thousand."
+    assert focus(text, {"sampling": 1, "salinity": 1})[1] == text

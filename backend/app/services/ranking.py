@@ -95,7 +95,7 @@ def focus(text, weights):
     best = (-1, 0)
     bounds = (0, 0)
     # Soft wraps in prose must not cut off the value following a matching field.
-    lines = list(re.finditer(r"[^\n]+", text))
+    lines = list(re.finditer(r"[^\n\f]+", text))
     spans = []
     for line in lines:
         table = " :: " in line[0] and "|" in line[0]
@@ -112,7 +112,7 @@ def focus(text, weights):
             spans.append((line.start(), line.end(), table))
     previous_end = 0
     for base, stop, table in spans:
-        if table or base - previous_end >= 3:
+        if table or "\f" in text[previous_end:base]:
             units.clear()
         previous_end = stop
         pattern = r".+" if table else r".+?(?:[.!?]+(?=\s|$)|$)"
@@ -234,7 +234,7 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
     # BGE uses a short passage on the second pass, independent of the stored chunk mean.
     vectors = embed([value for _, value in excerpts])
     ranked = []
-    columns = any("\n\n\n" in row["content"] for row in rows)
+    columns = any("\n\f\n" in row["content"] for row in rows)
     for row, (offset, value), other in zip(rows, excerpts, vectors, strict=True):
         similarity = sum(x * y for x, y in zip(vector, other, strict=True))
         if (
