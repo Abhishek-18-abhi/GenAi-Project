@@ -93,7 +93,11 @@ async def main(root, output):
             response = "".join(
                 [x async for x in rag_pipeline.answer(model, question, rows, [], usage)]
             )
-            if rows and not usage.tokens:
+            if usage.extractive:
+                # A deterministic quote must still be backed by the retrieved evidence.
+                if not rag_pipeline.sources(rows, response):
+                    raise RuntimeError("Uncited extract")
+            elif rows and not usage.tokens:
                 raise RuntimeError("Decoder did not run")
             refs = rag_pipeline.sources(rows, response)
             result = dict(

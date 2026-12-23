@@ -94,9 +94,45 @@ def contextual_query(question: str, previous: list[dict]) -> str:
     return question
 
 
+def exam_field(question, rows):
+    """Accept only a unique, explicit field in the selected exam header."""
+    question = " ".join(question.casefold().split()).rstrip("?.!")
+    code = re.fullmatch(
+        r"(?:what is (?:the )?)?course code(?: (?:of|for) (.+))?", question
+    )
+    marks = re.fullmatch(
+        r"(?:(?:what (?:is|are)|how many) (?:the )?)?(?:max(?:imum)?|total) marks(?: (?:for|in|of) (?:this |the )?(?:paper|exam(?:ination)?))?",
+        question,
+    )
+    if not (code or marks):
+        return None
+    field = (
+        r"\bcourse\s+code\s*[:=-]\s*[a-z0-9-]{3,30}\b"
+        if code
+        else r"\b(?:max(?:imum)?\.?|total)\s+marks\s*[:=-]\s*\d{1,5}\b"
+    )
+    found = []
+    for row in rows:
+        if row["page"] != 1:
+            continue
+        text = row["content"]
+        if code and code[1] and code[1] not in " ".join(text.casefold().split()):
+            continue
+        for match in re.finditer(field, text, re.I):
+            if screened(match[0]) == match[0]:
+                found.append(dict(row, excerpt=match[0], offset=match.start()))
+    return found if len(found) == 1 else None
+
+
 async def retrieve(
     uid: UUID, q: Question, previous: list[dict] | None = None
 ) -> list[dict]:
+    if q.document_id and re.search(
+        r"\b(course code|(?:max(?:imum)?|total) marks)\b", q.question, re.I
+    ):
+        exact = exam_field(q.question, await overview(uid, q.document_id))
+        if exact:
+            return exact
     if q.document_id and re.fullmatch(
         r"(?:what are the (?:main ideas|key points|main points)|which facts are most important|what is the main topic of this document|summari[sz]e (?:this|the) (?:document|pdf))",
         " ".join(q.question.casefold().split()).rstrip("?.!"),
@@ -109,7 +145,12 @@ async def retrieve(
                 excerpt = content[start : start + 780].strip()
                 if excerpt and screened(excerpt) == excerpt:
                     passages.append(
-                        dict(row, excerpt=excerpt, offset=content.index(excerpt, start))
+                        dict(
+                            row,
+                            excerpt=excerpt,
+                            offset=content.index(excerpt, start),
+                            overview=True,
+                        )
                     )
                     break
         return passages
@@ -152,6 +193,20 @@ async def answer(
             evidence.append({"source": f"[{i}]", "text": passage})
     if not evidence:
         yield ABSENT.get(q.language, MISSING)
+        return
+    # Hosted chat is extractive. A single passage already determines the quote;
+    # overviews use representative excerpts instead of selecting just one.
+    if getattr(llm, "extractive_chat", False) and (
+        len(evidence) == 1 or all(row.get("overview") for row in rows)
+    ):
+        usage.extractive = True
+        for item in evidence[:3]:
+            quote = re.sub(
+                r"\[(\d+)\]",
+                lambda m: "\uff3b" + m[1] + "\uff3d",
+                " ".join(item["text"].split()),
+            )
+            yield f"{quote} {item['source']}\n"
         return
     prompt = json.dumps(
         {

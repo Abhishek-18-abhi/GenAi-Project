@@ -62,3 +62,20 @@ def test_layout_offsets_and_scoped_caption():
         assert text.startswith(found["excerpt"], found["offset"])
     assert not layout_passage("What does Figure 30 show?", row)
     assert not layout_passage("Where did the helicopter land?", row)
+
+
+def test_exam_fields_use_exact_citations_and_require_unique_evidence():
+    from app.services.rag_pipeline import exam_field
+
+    content = "Course Name: Applied Physics\nCourse Code: PHY103\nMax Marks: 60"
+    row = dict(page=1, content=content)
+    for q, value in [
+        ("What is the maximum marks for this examination?", "Max Marks: 60"),
+        ("What is the course code for Applied Physics?", "Course Code: PHY103"),
+    ]:
+        answer = exam_field(q, [row])[0]
+        assert answer["excerpt"] == value
+        assert content.startswith(value, answer["offset"])
+        assert not exam_field(q, [row, row])
+    assert not exam_field("What is the course code for Botany?", [row])
+    assert not exam_field("What are the minimum marks?", [row])

@@ -12,6 +12,7 @@ from httpx_sse import aconnect_sse
 @dataclass
 class Usage:
     tokens: int = 0
+    extractive: bool = False
 
 
 class LLMProvider(ABC):
