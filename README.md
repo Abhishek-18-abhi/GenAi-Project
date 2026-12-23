@@ -68,7 +68,6 @@ flowchart TB
     Web["Browser · public/"] -->|HTTPS| API["FastAPI · /api/v1"]
     Course["Course browser · localhost"] --> UI["Python · Streamlit"]
     UI -->|Server-side REST calls| API
-    Client["Developer client"] -->|Scoped read-only key| API
     API -->|Workspace permissions| DB
     Cron["Daily recovery"] -->|Overdue jobs| API
     API -->|Sign in| Bridge["Node SDK bridge"]
@@ -99,7 +98,7 @@ flowchart TB
 
 ## API overview
 
-Paths are relative to `/api/v1`. See the [request guide](docs/API.md) for bodies, citations, limits and key scopes or open [local API docs](http://127.0.0.1:8012/docs) with FastAPI running.
+Paths are relative to `/api/v1`. See the [request guide](docs/API.md) for bodies, citations and limits or open [local API docs](http://127.0.0.1:8012/docs) with FastAPI running.
 
 | Area | Representative requests |
 | --- | --- |
@@ -149,9 +148,9 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 ## Deploy the web app
 
 1. Follow [local setup](DEPLOYMENT.md#local-development) to install Python and Node dependencies. Copy [.env.example](.env.example) only for a new environment.
-2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner URL for a fresh database. This QA update adds no migration beyond `011`.
+2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner URL for a fresh database. This release adds migration `012`, which removes the developer key system and stored keys.
 3. Import the repository root into Vercel. Configure the pooled URL, managed Auth URL, origin, independent session and cron secrets, model settings and queue trigger using the [Vercel release guide](DEPLOYMENT.md#vercel-release). Keep billing disabled during setup.
-4. Check staging with separate credentials. Verify `GET /health` returns revision `011` and test an upload, a cited answer and a summary. Follow the [release checks](DEPLOYMENT.md#release-checks) before promoting. Streamlit runs separately.
+4. Check staging with separate credentials. Verify public `GET /health` returns only `{"status":"ok"}`; use admin-authenticated `GET /api/v1/admin/health` for database and migration details. Test an upload, a cited answer and a summary. Follow the [release checks](DEPLOYMENT.md#release-checks) before promoting. Streamlit runs separately.
 
 ## Next on the roadmap
 
@@ -163,4 +162,4 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 
 Leave `BILLING_ENABLED=false`. In Plan, choose **Try simulated checkout** to exercise success, failure or cancellation without a network payment request. The simulator does not collect payment details.
 
-For a hosted test, configure only `RAZORPAY_KEY_ID` (must start with `rzp_test_`) and `RAZORPAY_KEY_SECRET` privately on the backend and redeploy. Create a test checkout in Plan, open the INR 1 [Razorpay Test Mode](https://razorpay.com/docs/payments/dashboard/test-live-modes/) link, use only provider test details and check the status back in Plan. No subscription, receipt or quota change is created by this demo. Live keys are rejected.
+The checkout simulator is available in Plan by default and is browser-only. It never contacts Razorpay, changes your plan, or charges money. Real checkout requires explicit backend configuration.

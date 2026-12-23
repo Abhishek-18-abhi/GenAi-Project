@@ -1,6 +1,6 @@
 # HTTP API
 
-All routes below use the `/api/v1` prefix. Signup, email verification, login, refresh and signed service callbacks omit the bearer access token. `GET /health` checks database access and returns the migration number.
+All routes below use the `/api/v1` prefix. Signup, email verification, login, refresh and signed service callbacks omit the bearer access token. Public `GET /health` returns only `{"status":"ok"}`. Authenticated administrators can read database and migration details at `GET /api/v1/admin/health`; it also warns when the runtime database role is unsafe.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -20,7 +20,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
-| GET | /admin, /admin/costs | Admin totals and current UTC month estimates by account |
+| GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, and protected database/runtime health details |
 | GET | /billing/receipts | Personal receipts for captured payments |
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
@@ -46,17 +46,6 @@ When a cited hosted answer includes `translate_from: "en"`, keep the original te
 Use the normal user session for these routes under `/api/v1`. Create a workspace with `POST /workspaces` and a JSON `name`. List owned spaces and invitations with `GET /workspaces`. The owner can invite up to 20 existing users with `POST /workspaces/{id}/members` and an `email`. Invitations are in-app only. A reader accepts with `POST /workspaces/{id}/accept`. The reader or owner can remove membership with `DELETE /workspaces/{id}/members/{user_id}`.
 
 Owners share or unshare ready files using POST or DELETE on `/workspaces/{id}/documents/{document_id}`. Read the list via `GET /workspaces/{id}` and extracted text via `GET /workspaces/{id}/documents/{document_id}/pages/{number}`. Page numbering starts at one. Owners can delete a workspace without deleting source files. Limits are ten owned workspaces and 100 shared documents per workspace.
-
-## Existing developer keys
-
-New keys can no longer be created. Previously issued keys remain read-only until expiry or revocation.
-
-`GET /keys` returns usage metadata. Revoke with `DELETE /keys/{id}`.
-
-Pass the secret only in `X-API-Key` to the following GET endpoints. These routes share 30 calls per minute per account. No key authorizes interactive sessions, AI calls, file writes, shared documents or account changes.
-
-- `/api/v1/developer/documents?offset=0` lists the owner's ready PDFs, 50 per page. Both scopes can list metadata.
-- `/api/v1/developer/documents/{id}/pages/{number}` returns extracted text for one page with `pages` scope.
 
 ## Cross-language search
 

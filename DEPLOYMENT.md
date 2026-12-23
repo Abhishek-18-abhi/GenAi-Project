@@ -2,7 +2,7 @@
 
 [Course demo](#course-demo) · [Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
 
-The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **011**.
+The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **012**.
 
 ## Course demo
 
@@ -21,10 +21,10 @@ Use this setup to present Python on both sides with the existing hosted backend.
 1. Confirm the printed API origin. Open the printed Streamlit address and sign in by email. For a new account, verify the latest code and then sign in. Google-only users can use the web demo or create a separate email account for class.
 2. Follow the [sample walkthrough](README.md#try-it-with-two-sample-pdfs). Use **Refresh status** while indexing. The hosted service needs internet access and the first model request may take longer. Reuse indexed samples to conserve uploads.
 3. Open **Workspaces**, create a workspace, expand **Manage readers and shared PDFs** and share the handbook. Select page 2. No invitation is needed to preview it yourself. To verify access with a second account, invite a registered test reader and accept from that account in a separate browser session. Stop sharing and refresh the reader view.
-4. Show **Developer keys** without creating a key on a projector. Newly issued values appear once. Revoke any test key after use.
+4. In Plan, show the checkout simulator. It runs in the browser and never contacts Razorpay, changes a plan or charges money.
 5. Sign out and press Ctrl+C in the terminal. Closing the local server leaves hosted files intact. Delete unwanted test documents individually in **Library → More**.
 
-The launcher runs independently of the static web deployment. Directly starting Streamlit from `frontend/` still defaults to a local backend. Updating the course UI does not require changing Google callbacks, rebuilding the search index or running migrations on a database already at revision 011.
+The launcher runs independently of the static web deployment. Directly starting Streamlit from `frontend/` still defaults to a local backend. Updating the course UI does not require changing Google callbacks, rebuilding the search index or running migrations on a database already at revision 012.
 
 ## Local development
 
@@ -90,9 +90,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.payment_events TO documind_web;
 GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_web;
 GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members,
-  public.workspace_docs, public.developer_keys TO documind_web;
+  public.workspace_docs TO documind_web;
 GRANT UPDATE (accepted) ON public.workspace_members TO documind_web;
-GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int), public.dm_key(text,boolean) TO documind_web;
+GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int) TO documind_web;
 GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz),
   public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications()
   TO documind_web;
@@ -100,7 +100,7 @@ GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz),
 
 Keep direct writes to `neon_auth`, password hashes, user deletion and role changes outside the web login. The API handles password confirmation. The deletion function checks the current tenant, session and identity before removing records in a transaction. Keep database credentials private. Test the restricted role with two accounts because table owners bypass normal row policies.
 
-Apply revision 011 before deploying the workspace UI. It leaves existing PDFs private and requires no data backfill. Keep it installed when rolling back the app. Downgrading 011 deletes workspace memberships and API keys. Rotating `JWT_SECRET` also invalidates issued API keys.
+Apply revisions 011 and 012 before deploying this release. Revision 012 removes developer keys and their access functions; those keys cannot be recovered. Keep both revisions installed when rolling back the app. The checkout simulator is enabled by default and runs entirely in the browser. It does not call Razorpay or alter subscriptions. Real checkout is available only when explicitly configured on the backend.
 
 For browser Google sign-in, enable Google under Neon Auth providers, register the exact HTTPS app origin, and configure the callback requested by Neon in the provider console if using custom credentials. The application callback is the root of `DOCUMIND_ORIGIN`. Keep verifier, OAuth initialization URL, cookies and state out of logs. Use an isolated account to check the handoff, return to the library, sign out and sign back in. Email login remains available.
 
@@ -142,8 +142,8 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 
 ## Release checks
 
-- `GET /health` should return database `documind` and migration `011`. The home page and `/privacy.html` should return 200. Signed-out requests to `GET /api/v1/admin/costs` and `GET /api/v1/billing/receipts` should return 401.
-- On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Upload the [handbook](docs/handbook.pdf), watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
+- Public `GET /health` should return only `{"status":"ok"}`. With an admin session, `GET /api/v1/admin/health` should return database and migration details and warn when the runtime database role is unsafe. The home page and `/privacy.html` should return 200. Signed-out requests to `/api/v1/admin/health`, `/api/v1/admin/costs` and `/api/v1/billing/receipts` should return 401.
+- On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Upload the [handbook](docs/handbook.pdf) through the Streamlit dashboard, watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
 - Confirm a second account cannot access the first account's PDF, citations, tools or receipts. Download a test receipt. Delete a disposable account and check that its sessions, messages, originals, chunks and vectors disappear while the other account still works.
 - Run the [offline checks](README.md#run-and-test). For the database tests, use a disposable migrated Neon branch with managed auth tables, a direct owner connection, a fresh JWT secret, `LLM_PROVIDER=local` and `EMBEDDING_BACKEND=onnx`. Set `TEST_NEON=1` and `TEST_PHASE_A=1` only in that test process. Run `python -m pytest -q` from `backend`. These tests create and delete temporary identities. They simulate the managed SDK exchange and do not exercise real email or card payments.
 
