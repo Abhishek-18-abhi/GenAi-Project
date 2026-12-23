@@ -95,7 +95,17 @@ async def trace(request: Request, call_next):
     except HTTPException as exc:
         response = failure(request, exc.status_code, str(exc.detail))
     except (OperationalError, InterfaceError, PoolTimeout) as exc:
-        logger.error("%s database %s", request.state.request_id, type(exc).__name__)
+        # Log only the route template and driver metadata, never SQL or parameters.
+        driver = getattr(exc, "orig", None)
+        logger.error(
+            "%s database %s route=%s driver=%s state=%s disconnected=%s",
+            request.state.request_id,
+            type(exc).__name__,
+            getattr(request.scope.get("route"), "path", "-"),
+            type(driver).__name__,
+            getattr(driver, "sqlstate", None),
+            getattr(exc, "connection_invalidated", False),
+        )
         response = failure(
             request, 503, "Database temporarily unavailable. Please retry."
         )
