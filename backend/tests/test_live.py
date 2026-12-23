@@ -120,6 +120,16 @@ def test_live(monkeypatch) -> None:
                         FROM usage_records r JOIN users u ON u.id=r.user_id WHERE u.email=%s""",
                         (email,),
                     ).fetchone() == (0, 0)
+            overview = dict(question, question="What are the main ideas?")
+            req("POST", "chat", 404, json=overview, headers=b)
+            summary_events = [
+                json.loads(line)
+                for line in client.post(
+                    "/api/v1/chat", headers=h, json=overview
+                ).iter_lines()
+            ]
+            assert summary_events[-1]["citations"][0]["document_id"] == did
+            req("DELETE", "chat/" + summary_events[0]["conversation_id"], headers=h)
             events = [
                 json.loads(line)
                 for line in client.post(

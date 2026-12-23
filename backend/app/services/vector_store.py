@@ -72,3 +72,23 @@ async def search(
                 q=query,
             )
         return dense, sparse
+
+
+async def overview(uid: UUID, did: UUID) -> list[dict]:
+    """Sample the selected document in reading order without a similarity cutoff."""
+    async with db(uid) as s:
+        return await s.rows(
+            """WITH samples AS (
+                SELECT c.id,c.position,ntile(5) OVER (ORDER BY c.position) AS section
+                FROM chunks c JOIN documents d ON d.id=c.document_id AND d.user_id=c.user_id
+                WHERE c.user_id=:uid AND c.document_id=:did AND d.status='ready'
+            ), chosen AS (
+                SELECT DISTINCT ON (section) id FROM samples ORDER BY section,position
+            )
+            SELECT c.id,c.document_id,d.filename,c.page_start AS page,c.content
+            FROM chosen JOIN chunks c ON c.id=chosen.id
+            JOIN documents d ON d.id=c.document_id AND d.user_id=c.user_id
+            WHERE c.user_id=:uid AND c.document_id=:did ORDER BY c.position""",
+            uid=uid,
+            did=did,
+        )
