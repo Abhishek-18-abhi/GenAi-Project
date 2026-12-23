@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 
-from ..llm.base import LLMProvider, Usage
+from ..llm.base import GatewayUnavailable, LLMProvider, Usage
 from .chunker import split
 from .digest import digest, sentences
 from .untrusted import screened
@@ -88,6 +88,18 @@ def reading_guide(pages, mode):
 async def summarize(
     pages: list[dict], mode: str, llm: LLMProvider, stats: Usage
 ) -> str:
+    try:
+        return await _summarize(pages, mode, llm, stats)
+    except GatewayUnavailable:
+        stats.extractive = True
+        guide = reading_guide if mode in ("executive", "beginner") else digest
+        return (
+            "AI is unavailable. Showing document excerpts.\n"
+            + await asyncio.to_thread(guide, pages, mode)
+        )
+
+
+async def _summarize(pages, mode, llm, stats):
     if (
         pages
         and getattr(llm, "extractive_guides", False)

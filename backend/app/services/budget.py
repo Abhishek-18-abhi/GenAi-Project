@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import os
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
@@ -9,20 +10,21 @@ from fastapi import HTTPException
 
 from ..core.config import settings
 from ..core.database import db
-from ..llm.base import LLMProvider, Usage
+from ..llm.base import GatewayUnavailable, LLMProvider, Usage
+from ..llm.openai_provider import Gateway
 from .usage_service import meter, usage
 
 
-def ceiling(system: str, prompt: str) -> int:
+def ceiling(system: str, prompt: str, max_tokens: int = 900) -> int:
     # One token per UTF-8 byte, message framing and maximum generated tokens.
-    total = len(system.encode()) + len(prompt.encode()) + 512 + 900
+    total = len(system.encode()) + len(prompt.encode()) + 512 + max_tokens
     if total > 100000:
         raise HTTPException(413, "Model input too long.")
     return total
 
 
 def price(tokens: int) -> int:
-    if settings.llm_provider == "local":
+    if settings.llm_provider == "local" and not os.getenv("VERCEL"):
         return 0
     if settings.usd_per_million_tokens <= 0:
         raise HTTPException(
@@ -35,6 +37,7 @@ class Budget(LLMProvider):
     def __init__(self, inner, uid: UUID, operation: str):
         super().__init__(inner.model)
         self.inner = inner
+        self.cite_first = getattr(inner, "cite_first", False)
         self.extractive_chat = getattr(inner, "extractive_chat", False)
         self.extractive_guides = getattr(inner, "extractive_guides", False)
         self.uid = uid
@@ -112,10 +115,28 @@ class Budget(LLMProvider):
                 raise HTTPException(429, "Generation expired.")
 
     async def stream(self, system, prompt, usage):
-        n = ceiling(system, prompt)
+        if isinstance(self.inner, Gateway) and (
+            not self.inner.key
+            or settings.usd_per_million_tokens <= 0
+            or (
+                self.model == Gateway.default_model
+                and settings.usd_per_million_tokens < 1.50
+            )
+        ):
+            raise GatewayUnavailable
+        n = ceiling(system, prompt, getattr(self.inner, "max_tokens", 900))
         await self.reserve(n)
+        prior_uncertain = self.uncertain
         self.uncertain = True
-        stats = Usage()
+
+        # A timed-out call might have been billed. Keep its reservation and
+        # authorize the second attempt separately, under the same generation slot.
+        async def reserve_retry():
+            nonlocal prior_uncertain
+            await self.reserve(n)
+            prior_uncertain = True
+
+        stats = Usage(reserve_retry=reserve_retry)
         async for value in self.inner.stream(system, prompt, stats):
             yield value
         # Keep the full reservation for absent provider usage, disconnects and hard stops.
@@ -131,7 +152,7 @@ class Budget(LLMProvider):
                 uid=self.uid,
             )
             await meter(s, self.uid, self.rid, tokens=actual)
-        self.uncertain = not stats.tokens
+        self.uncertain = prior_uncertain or not stats.tokens
 
     async def finish(self):
         async with db(self.uid) as s:

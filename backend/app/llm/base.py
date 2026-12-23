@@ -1,7 +1,7 @@
 """Streaming model interface with usage reporting."""
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -13,9 +13,17 @@ from httpx_sse import aconnect_sse
 class Usage:
     tokens: int = 0
     extractive: bool = False
+    reserve_retry: Callable[[], Awaitable[None]] | None = None
+
+
+class GatewayUnavailable(Exception):
+    """Safe to answer with screened quotations instead."""
 
 
 class LLMProvider(ABC):
+    cite_first = False
+    max_tokens = 900
+
     def __init__(self, model: str, key: str = "") -> None:
         self.model = model
         self.key = key

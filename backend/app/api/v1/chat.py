@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
+from time import perf_counter
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ...core.database import db
@@ -80,7 +82,16 @@ def event(**data) -> str:
 
 
 @router.post("")
-async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
+async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingResponse:
+    started = request.state.started
+    timings = dict(
+        request_id=request.state.request_id,
+        auth_ms=request.state.auth_ms,
+        embedding_ms=0.0,
+        retrieval_ms=0.0,
+        rerank_ms=0.0,
+        first_token_ms=None,
+    )
     llm = provider()
     uid, did, cid = u["id"], body.document_id, body.conversation_id
     async with db() as s:
@@ -128,7 +139,7 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                 "Translation service unavailable. Retry or supply an English translation.",
             ) from None
         query = body.model_copy(update={"question": english})
-    rows = await retrieve(uid, query, previous)
+    rows = await retrieve(uid, query, previous, timings)
     async with db() as s:
         plan = await usage(s, uid)
         check(plan)
@@ -144,6 +155,8 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                 async for piece in answer(
                     model, answer_request, rows, previous[::-1], stats
                 ):
+                    if timings["first_token_ms"] is None:
+                        timings["first_token_ms"] = (perf_counter() - started) * 1000
                     reply += piece
                     yield event(delta=piece)
             if not reply.strip():
@@ -187,11 +200,20 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                 else "Generation failed. Check model availability and retry.",
             )
             return
+        finally:
+            timings["total_ms"] = (perf_counter() - started) * 1000
+            for key, value in timings.items():
+                if isinstance(value, float):
+                    timings[key] = round(value, 2)
+            logging.getLogger("uvicorn.error").info(
+                "%s", json.dumps({"event": "chat_timing", **timings})
+            )
         yield event(
+            **({"debug": timings} if u["role"] == "admin" else {}),
             translate_from="en"
             if refs
             and body.language != "English"
-            and getattr(llm, "extractive_chat", False)
+            and (stats.extractive or getattr(llm, "extractive_chat", False))
             else None,
             conversation_id=cid,
             title=body.question[:70] if body.conversation_id is None else None,

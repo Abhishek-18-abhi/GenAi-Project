@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     storage: Path = local / "storage"
     llm_provider: str = "openai"
     llm_model: str = ""
+    ai_gateway_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")

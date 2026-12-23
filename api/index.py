@@ -7,19 +7,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 if os.getenv("VERCEL"):
     from app.core.origin import deployment_origin
-    origin=deployment_origin(os.environ)
+
+    origin = deployment_origin(os.environ)
     os.environ.update(
-        LLM_PROVIDER=os.getenv("LLM_PROVIDER", "local"),
+        LLM_PROVIDER="gateway",
         EMBEDDING_BACKEND="onnx",
         STORAGE="/tmp/documind",
-        HF_HOME="/tmp/huggingface",
-        HF_HUB_DISABLE_XET="1",
-        HF_HUB_DOWNLOAD_TIMEOUT="60",
+        HF_HUB_OFFLINE="1",
         AUTH_ORIGIN=origin,
         ORIGINS=origin,
     )
     if not os.getenv("NEON_AUTH_BASE_URL"):
         raise RuntimeError("Managed authentication required")
+    # Initialize the bundled encoder once, before the instance accepts requests.
+    from app.services.embeddings import provider
+
+    provider()
 from app.main import app
 
 __all__ = ["app"]

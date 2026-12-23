@@ -1,4 +1,5 @@
 .vercel
+/backend/app/bge/
 .env*
 .env
 .venv/

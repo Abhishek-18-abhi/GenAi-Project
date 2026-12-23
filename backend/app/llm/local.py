@@ -13,11 +13,11 @@ import numpy as np
 
 from .base import LLMProvider, Usage
 
-CLOUD = bool(os.getenv("VERCEL"))
-
 
 @lru_cache
 def load() -> tuple:
+    if os.getenv("VERCEL"):
+        raise RuntimeError("Local generation is disabled on Vercel.")
     import onnxruntime as ort
     from huggingface_hub import snapshot_download
     from tokenizers import Tokenizer
@@ -27,22 +27,12 @@ def load() -> tuple:
         "allow_patterns": ["onnx/model_q4.onnx", "tokenizer.json", "config.json"],
     }
     model_file = "onnx/model_q4.onnx"
-    if CLOUD:
-        from ..services.weights import weights
-
-        model_file = "onnx/model_int8.onnx"
-        path = weights(
-            "HuggingFaceTB/SmolLM2-360M-Instruct",
-            "a10cc1512eabd3dde888204e902eca88bddb4951",
-            model_file,
-        )
-    else:
-        try:
-            path = Path(snapshot_download(**options, local_files_only=True))
-        except OSError:
-            path = Path(snapshot_download(**options))
+    try:
+        path = Path(snapshot_download(**options, local_files_only=True))
+    except OSError:
+        path = Path(snapshot_download(**options))
     config = ort.SessionOptions()
-    config.intra_op_num_threads = 1 if CLOUD else 4
+    config.intra_op_num_threads = 4
     config.enable_cpu_mem_arena = False
     return Tokenizer.from_file(str(path / "tokenizer.json")), ort.InferenceSession(
         str(path / model_file), config, providers=["CPUExecutionProvider"]
@@ -57,22 +47,18 @@ def decode(system: str, prompt: str, usage: Usage) -> Iterator[str]:
 
     text = f"<|im_start|>system\n{clean(system)}<|im_end|>\n<|im_start|>user\n{clean(prompt)}<|im_end|>\n<|im_start|>assistant\n"
     ids = tokenizer.encode(text).ids
-    if CLOUD and len(ids) > 1800:
-        ids = ids[:1450] + ids[-350:]
-    elif len(ids) > 8000:
+    if len(ids) > 8000:
         ids = ids[:7600] + ids[-400:]
     usage.tokens += len(ids)
     kv = {
-        x.name: np.empty(
-            (1, 5 if CLOUD else x.shape[1], 0, 64 if CLOUD else x.shape[3]), np.float32
-        )
+        x.name: np.empty((1, x.shape[1], 0, x.shape[3]), np.float32)
         for x in model.get_inputs()
         if x.name.startswith("past_key_values")
     }
     position = 0
     buffer = []
     generated = []
-    for step in range(156 if CLOUD else 350):
+    for step in range(350):
         while ids:
             batch, ids = ids[:128], ids[128:]
             end = position + len(batch)
@@ -91,7 +77,7 @@ def decode(system: str, prompt: str, usage: Usage) -> Iterator[str]:
         for token in set(generated[-80:]):
             scores[token] -= 0.16
         token = int(scores.argmax())
-        if token in ((0, 1, 2) if CLOUD else (151643, 151645)):
+        if token in (151643, 151645):
             break
         generated.append(token)
         usage.tokens += 1

@@ -21,26 +21,19 @@ class Embeddings(Protocol):
 class OnnxBGE:
     def __init__(self) -> None:
         import onnxruntime as ort
-        from huggingface_hub import snapshot_download
         from tokenizers import Tokenizer
 
-        options = {
-            "repo_id": settings.embedding_model,
-            "allow_patterns": ["onnx/model.onnx", "tokenizer.json"],
-        }
-        filename = "onnx/model.onnx"
         if os.getenv("VERCEL"):
+            path = Path(__file__).resolve().parents[1] / "bge"
             filename = "onnx/model_quantized.onnx"
-            options.update(
-                repo_id="Xenova/bge-small-en-v1.5",
-                revision="ea104dacec62c0de699686887e3f920caeb4f3e3",
-                allow_patterns=[filename, "tokenizer.json"],
-            )
-        if os.getenv("VERCEL"):
-            from .weights import weights
-
-            path = weights(options["repo_id"], options["revision"], filename)
         else:
+            from huggingface_hub import snapshot_download
+
+            filename = "onnx/model.onnx"
+            options = {
+                "repo_id": settings.embedding_model,
+                "allow_patterns": [filename, "tokenizer.json"],
+            }
             try:
                 path = Path(snapshot_download(**options, local_files_only=True))
             except OSError:
@@ -76,7 +69,7 @@ class OnnxBGE:
 
 @lru_cache
 def provider() -> Embeddings:
-    if settings.embedding_backend == "onnx":
+    if os.getenv("VERCEL") or settings.embedding_backend == "onnx":
         return OnnxBGE()
     from sentence_transformers import SentenceTransformer
 

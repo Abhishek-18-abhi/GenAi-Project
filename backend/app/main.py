@@ -94,9 +94,12 @@ def limited(request: Request, error: RateLimitExceeded) -> JSONResponse:
 @app.middleware("http")
 async def trace(request: Request, call_next):
     request.state.request_id = str(uuid4())
-    gateway_token.set(request.headers.get("x-vercel-oidc-token", ""))
+    gateway_token.set(
+        request.headers.get("x-vercel-oidc-token", "") if os.getenv("VERCEL") else ""
+    )
     actor.set(None)
-    start = time.monotonic()
+    start = time.perf_counter()
+    request.state.started = start
     try:
         await by_ip(request)
         response = await call_next(request)
@@ -129,7 +132,7 @@ async def trace(request: Request, call_next):
         request.method,
         getattr(request.scope.get("route"), "path", "-"),
         response.status_code,
-        time.monotonic() - start,
+        time.perf_counter() - start,
     )
     return response
 

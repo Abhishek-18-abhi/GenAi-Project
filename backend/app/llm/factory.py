@@ -15,18 +15,16 @@ gateway_token = ContextVar("gateway_token", default="")
 
 
 def provider() -> LLMProvider:
-    if cfg.llm_provider == "gateway":
-        token = gateway_token.get() or os.getenv("VERCEL_OIDC_TOKEN", "")
-        if not token:
-            raise HTTPException(503, "AI Gateway authorization unavailable.")
-        return Gateway(cfg.llm_model or "google/gemini-2.5-flash-lite", token)
+    if os.getenv("VERCEL") or cfg.llm_provider == "gateway":
+        token = (
+            cfg.ai_gateway_api_key.get_secret_value()
+            or gateway_token.get()
+            or os.getenv("VERCEL_OIDC_TOKEN", "")
+        )
+        return Gateway(cfg.llm_model or Gateway.default_model, token)
     if cfg.llm_provider == "local":
         from .local import Local
 
-        if os.getenv("VERCEL"):
-            from .local import Hosted
-
-            return Hosted("SmolLM2-360M-Instruct")
         return Local("Qwen2.5-1.5B-Instruct")
     options = {
         "openai": (OpenAI, "gpt-4o-mini", cfg.openai_api_key),

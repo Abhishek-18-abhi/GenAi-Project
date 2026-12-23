@@ -1,11 +1,12 @@
 """Session-bound tokens with single-use refresh nonces."""
 
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import Annotated
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..services.limits import limit
@@ -58,9 +59,11 @@ def decode(token: str, kind: str) -> dict:
 
 
 async def user(
+    request: Request,
     auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> dict:
     """Logout and refresh invalidate previous tokens immediately."""
+    start = perf_counter()
     claims = decode(auth.credentials if auth else "", "access")
     async with db() as s:
         row = await s.one(
@@ -74,6 +77,7 @@ async def user(
             raise HTTPException(401, "Session expired.")
     actor.set(row["id"])
     await limit("account", str(row["id"]), 90)
+    request.state.auth_ms = (perf_counter() - start) * 1000
     return row
 
 

@@ -47,6 +47,9 @@ async def summary(did: UUID, body: Summary, u: CurrentUser) -> dict:
         raise
     except Exception:  # noqa: BLE001 - sanitize provider errors at the API boundary
         raise HTTPException(502, "Summary failed. Check model availability.") from None
+    if stats.extractive:
+        # Do not persist an outage response as the canonical summary.
+        return {"text": value}
     async with db() as s:
         await s.rows(
             """UPDATE documents SET summaries=coalesce(summaries,'{}') || CAST(:data AS jsonb)
