@@ -3,7 +3,14 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, SecretStr, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+)
 
 
 class Credentials(BaseModel):
@@ -27,8 +34,22 @@ class Refresh(BaseModel):
     refresh_token: SecretStr
 
 
+def pdf_filename(name: str) -> str:
+    name = name.strip()
+    if (
+        not name.lower().endswith(".pdf")
+        or not name[:-4].strip()
+        or len(name) > 180
+        or not name.isprintable()
+        or "/" in name
+        or chr(92) in name
+    ):
+        raise ValueError("Choose a PDF file.")
+    return name
+
+
 class Rename(BaseModel):
-    filename: str = Field(min_length=1, max_length=180, pattern=r"^[^/\\\x00-\x1f]+$")
+    filename: Annotated[str, AfterValidator(pdf_filename)]
 
 
 class ChatRename(BaseModel):

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
-from ...schemas.requests import Rename
+from ...schemas.requests import Rename, pdf_filename
 from ...services.limits import limit
 from ...services.pdf_parser import inspect_pdf, parse_range
 from ...services.storage import storage
@@ -24,20 +24,16 @@ PART = 3 * 1024**2
 
 
 class Intent(BaseModel):
-    name: str = Field(min_length=1, max_length=180)
+    name: str
     size: int = Field(gt=0, le=50 * 1024**2)
     checksum: str = Field(pattern="^[0-9a-f]{64}$")
 
 
 def valid(name):
-    if (
-        not name.lower().endswith(".pdf")
-        or len(name) > 180
-        or not name.isprintable()
-        or "/" in name
-        or chr(92) in name
-    ):
-        raise HTTPException(415, "Choose a PDF file.")
+    try:
+        return pdf_filename(name)
+    except ValueError as exc:
+        raise HTTPException(415, str(exc)) from None
 
 
 async def capacity(s, uid, plan, size, exclude=None):
@@ -121,8 +117,7 @@ async def enqueue(uid, name, data, intent=None):
 @router.post("", status_code=202)
 async def upload(file: UploadFile, u: CurrentUser) -> dict:
     await limit("upload-start", str(u["id"]), 8)
-    name = file.filename or ""
-    valid(name)
+    name = valid(file.filename or "")
     if file.content_type not in ("application/pdf", "application/octet-stream"):
         raise HTTPException(415, "Choose a PDF.")
     async with db() as s:
@@ -145,7 +140,7 @@ def ticket(uid, iid):
 @router.post("/uploads")
 async def begin(body: Intent, u: CurrentUser):
     await limit("upload-start", str(u["id"]), 8)
-    valid(body.name)
+    name = valid(body.name)
     uid, iid = u["id"], uuid4()
     async with db() as s:
         plan = await usage(s, uid)
@@ -157,7 +152,9 @@ async def begin(body: Intent, u: CurrentUser):
         VALUES(:iid,:uid,:name,:size,:checksum,now()+interval '20 minutes')""",
             iid=iid,
             uid=uid,
-            **body.model_dump(),
+            name=name,
+            size=body.size,
+            checksum=body.checksum,
         )
     return {"id": iid, "ticket": ticket(uid, iid), "part_size": PART}
 

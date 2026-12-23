@@ -87,7 +87,14 @@ def test_live(monkeypatch) -> None:
             assert req("POST", "tools", headers=h, json=dict(task, action="study"))[
                 "items"
             ]
-            req("PATCH", path, 404, json={"filename": "wrong"}, headers=b)
+            req("PATCH", path, 404, json={"filename": "wrong.pdf"}, headers=b)
+            req("PATCH", path, 422, json={"filename": "wrong"}, headers=h)
+            assert (
+                req("PATCH", path, json={"filename": "  Orchid.pdf  "}, headers=h)[
+                    "filename"
+                ]
+                == "Orchid.pdf"
+            )
             req("DELETE", path, 404, headers=b)
             question = {
                 "question": "Where is the Orchid research centre?",

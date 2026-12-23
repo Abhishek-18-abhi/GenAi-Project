@@ -92,3 +92,28 @@ def test_cited_location_rejects_unrelated_translation():
     assert not cited_location(
         terms, [dict(item, text="The Lotus hospital is not in London.")], ""
     )
+
+
+def test_pdf_names_match_for_upload_and_rename():
+    import pytest
+    from app.api.v1.documents import valid
+    from app.schemas.requests import Rename
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    for name in (
+        "  ",
+        "missing",
+        ".pdf",
+        "x/y.pdf",
+        "x\\y.pdf",
+        "a\x00b.pdf",
+        "x" * 177 + ".pdf",
+    ):
+        with pytest.raises(HTTPException) as err:
+            valid(name)
+        assert err.value.status_code == 415
+        with pytest.raises(ValidationError):
+            Rename(filename=name)
+    for name in ("  Report.PDF  ", "x" * 176 + ".pdf"):
+        assert valid(name) == Rename(filename=name).filename == name.strip()
