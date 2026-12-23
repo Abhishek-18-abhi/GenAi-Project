@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ...core.database import db
 from ...core.security import CurrentUser
@@ -29,15 +29,16 @@ async def chats(u: CurrentUser) -> list[dict]:
         )
 
 
-@router.get("/{cid}")
-async def history(cid: UUID, u: CurrentUser) -> list[dict]:
+@router.get("/{cid}", response_model=list[dict])
+async def history(cid: UUID, u: CurrentUser) -> list[dict] | JSONResponse:
     async with db() as s:
         if not await s.one(
             "SELECT id FROM conversations WHERE id=:cid AND user_id=:uid",
             cid=cid,
             uid=u["id"],
         ):
-            raise HTTPException(404, "Chat unavailable.")
+            # Keep the per-request trace in X-Request-ID only for indistinguishable 404 bodies.
+            return JSONResponse({"detail": "Chat unavailable."}, status_code=404)
         return await s.rows(
             """SELECT role,content,citations FROM messages WHERE user_id=:uid
             AND conversation_id=:cid ORDER BY created_at,role DESC""",
