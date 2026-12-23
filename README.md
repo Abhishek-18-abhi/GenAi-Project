@@ -53,7 +53,6 @@ This Chrome capture shows the local web client using a synthetic reader, FastAPI
 | Chat | Ask follow-up questions, inspect citations, save a flattened page or delete a conversation while keeping the PDF. Choose a question language for English PDFs separately from the answer language. Browser translation depends on device language packs. See [search and summary limits](docs/API.md#cross-language-search). |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results, regenerate within your allowance and export Markdown or PDF. Local models use page-linked excerpts for executive and beginner guides, chapter summaries and long documents. |
 | Workspaces | Invite registered readers in either client and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
-| Developer access | Create expiring metadata or page-text keys in **Developer keys** or the web **Profile**. [Scopes and endpoints](docs/API.md#developer-keys) |
 | Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |
 | Study and comparison | Review each answer with its page. Retry missed questions in the web quiz. Compare PDFs and hide unchanged values within changed fields. Reworded passages can appear separately. |
 | Account | Sign in with Google in the hosted browser or use email. Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
@@ -108,7 +107,7 @@ Paths are relative to `/api/v1`. See the [request guide](docs/API.md) for bodies
 | PDFs | `POST /documents`, `GET /documents`, `GET /documents/{id}/pages/{number}`, `DELETE /documents/{id}` |
 | Answers and history | `POST /chat` streams newline-delimited JSON. Use `GET /chat`, `GET /chat/{id}` and `DELETE /chat/{id}` for history. |
 | Summaries and tools | `POST /summaries/{id}` and `POST /tools` |
-| Sharing and keys | `GET /workspaces`, `POST /workspaces`, `POST /keys`, `GET /developer/documents` |
+| Sharing | `GET /workspaces`, `POST /workspaces` |
 | Plans and administration | `GET /usage`, `GET /billing/receipts` and admin-only `GET /admin/costs` |
 
 ## Recorded retrieval results

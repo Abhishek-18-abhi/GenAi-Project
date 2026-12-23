@@ -18,9 +18,7 @@ st.caption(
     f"{usage['tokens_used']:,} model tokens · {usage['pages_processed']:,} pages"
 )
 a = data["activity"]
-st.caption(
-    f"Workspaces owned · {a.get('owned_spaces', 0)} / 10 · Active developer keys · {a.get('active_keys', 0)}"
-)
+st.caption(f"Workspaces owned · {a.get('owned_spaces', 0)} / 10")
 for label, used, maximum in [
     ("Token budget", a["budget_tokens"], usage["monthly_tokens"]),
     ("Storage (MB)", round(a["storage_bytes"] / 1048576, 2), usage["stored_mb"]),

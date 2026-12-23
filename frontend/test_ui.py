@@ -88,7 +88,6 @@ def test_navigation() -> None:
             "documents": [{"id": "1", "filename": "Demo.pdf", "page_count": 1}],
         },
         "workspaces/w/documents/1/pages/1": {"content": "Example page"},
-        "keys": [],
         "chat": [{"id": "c", "title": "Test conversation", "document_id": None}],
         "chat/c": [{"role": "user", "content": "What is this?", "citations": []}],
         "admin": {"users": 1},
@@ -108,9 +107,6 @@ def test_navigation() -> None:
             body = {"ok": True}
         if path == "summaries/1" and kwargs["json"].get("regenerate"):
             body = {"text": "Updated summary"}
-        if method == "POST" and path == "keys":
-            assert kwargs["json"] == {"name": "Lab", "scope": "metadata", "days": 7}
-            body = {"key": "one-time-test-value"}
         response._content = json.dumps(body).encode()
         return response
 
@@ -138,7 +134,6 @@ def test_navigation() -> None:
             "9_Tools",
             "10_Privacy",
             "11_Workspaces",
-            "12_Keys",
         ]:
             ui.switch_page("pages/" + page + ".py").run()
             assert not ui.exception, page
@@ -153,12 +148,6 @@ def test_navigation() -> None:
                     b.label in {"Invite reader", "Stop sharing this PDF"}
                     for b in ui.button
                 )
-            if page == "12_Keys":
-                ui.text_input[0].set_value("Lab")
-                next(b for b in ui.button if b.label == "Create key").click().run()
-                assert ui.code[0].value == "one-time-test-value"
-                ui.run()
-                assert not ui.exception and not ui.code
             if page == "4_Chat":
                 next(
                     v for v in ui.selectbox if v.label.startswith("Question language")

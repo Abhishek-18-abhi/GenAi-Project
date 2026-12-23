@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from app.api.v1 import auth
+from app.api.v1 import access, auth
 from app.core.config import settings
 from app.core.database import engine
 from app.main import app
@@ -162,7 +162,19 @@ def test_access(monkeypatch, tmp_path):
             api(b, docs + private + "/pages/1", status=404)
             api(b, docs + did, "DELETE", 404)
             api(b, path, "DELETE", 404)
-            key = api(a, "keys", "POST", 201, name="list")
+            api(a, "keys", "POST", 405, name="list")
+
+            # Previously issued read-only keys remain revocable until expiry.
+            def existing_key(scope):
+                raw = "dm_" + secrets.token_urlsafe(32)
+                kid = conn.execute(
+                    """INSERT INTO developer_keys(owner_id,name,digest,scope,expires_at)
+                VALUES(%s,'fixture',%s,%s,now()+interval '1 day') RETURNING id""",
+                    (uid, access.digest(raw), scope),
+                ).fetchone()[0]
+                return {"key": raw, "id": str(kid)}
+
+            key = existing_key("metadata")
             head = {"X-API-Key": key["key"]}
             route = "developer/documents"
             assert len(api(head, route)["items"]) == 2
@@ -176,7 +188,7 @@ def test_access(monkeypatch, tmp_path):
             api(head, route, status=401)
             api(a, "keys/" + key["id"], "DELETE")
             api(head, route, status=401)
-            new = api(a, "keys", "POST", 201, name="pages", scope="pages", days=7)
+            new = existing_key("pages")
             head = {"X-API-Key": new["key"]}
             assert api(head, route + "/" + did + "/pages/1")["content"] == "sample"
             api(head, route + "/" + foreign + "/pages/1", status=404)

@@ -47,9 +47,11 @@ Use the normal user session for these routes under `/api/v1`. Create a workspace
 
 Owners share or unshare ready files using POST or DELETE on `/workspaces/{id}/documents/{document_id}`. Read the list via `GET /workspaces/{id}` and extracted text via `GET /workspaces/{id}/documents/{document_id}/pages/{number}`. Page numbering starts at one. Owners can delete a workspace without deleting source files. Limits are ten owned workspaces and 100 shared documents per workspace.
 
-## Developer keys
+## Existing developer keys
 
-Use Profile in the web client or `POST /keys` with a normal user session and JSON such as `{"name":"Reports","scope":"metadata","days":30}`. Valid lifetimes are 7, 30 or 90 days. Up to ten keys are retained per account including expired keys. Save the secret once in a private server environment. `GET /keys` returns usage metadata. Revoke with `DELETE /keys/{id}`.
+New keys can no longer be created. Previously issued keys remain read-only until expiry or revocation.
+
+`GET /keys` returns usage metadata. Revoke with `DELETE /keys/{id}`.
 
 Pass the secret only in `X-API-Key` to the following GET endpoints. These routes share 30 calls per minute per account. No key authorizes interactive sessions, AI calls, file writes, shared documents or account changes.
 

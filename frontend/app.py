@@ -31,7 +31,6 @@ else:
         st.Page(
             "pages/6_Billing.py", title="Plan & usage", icon=":material/credit_card:"
         ),
-        st.Page("pages/12_Keys.py", title="Developer keys", icon=":material/key:"),
         st.Page("pages/8_Profile.py", title="Profile", icon=":material/person:"),
     ]
     if me["role"] == "admin":

@@ -2,8 +2,6 @@
 
 import hmac
 import re
-import secrets
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -20,12 +18,6 @@ router = APIRouter()
 
 class Space(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-
-
-class Key(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
-    scope: Literal["metadata", "pages"] = "metadata"
-    days: Literal[7, 30, 90] = 30
 
 
 def required(row):
@@ -226,28 +218,6 @@ async def keys(u: CurrentUser):
             FROM developer_keys WHERE owner_id=:u ORDER BY created_at DESC""",
             u=u["id"],
         )
-
-
-@router.post("/keys", status_code=201)
-async def create_key(body: Key, u: CurrentUser):
-    uid = u["id"]
-    await limit("create-key", str(uid), 5)
-    raw = "dm_" + secrets.token_urlsafe(32)
-    async with db() as s:
-        await s.one("SELECT id FROM users WHERE id=:u FOR UPDATE", u=uid)
-        row = await s.one(
-            """INSERT INTO developer_keys(owner_id,name,digest,scope,expires_at)
-            SELECT :u,:name,:digest,:scope,now()+make_interval(days=>:days)
-            WHERE (SELECT count(*) FROM developer_keys WHERE owner_id=:u)<10 RETURNING id,expires_at""",
-            u=uid,
-            name=label(body.name),
-            digest=digest(raw),
-            scope=body.scope,
-            days=body.days,
-        )
-        if not row:
-            raise HTTPException(409, "Revoke an existing key first. Limit ten keys.")
-        return dict(row, key=raw)
 
 
 @router.delete("/keys/{kid}")

@@ -101,6 +101,12 @@ async function api(
       extra,
     );
   }
+  if (method === "GET" && retry && [502, 503, 504].includes(res.status)) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (headers.Authorization !== (tokens ? "Bearer " + tokens.access_token : undefined))
+      throw Error("Session changed. Please reload.");
+    return api(path, method, null, stream, false, extra);
+  }
   if (!res.ok) {
     const note = await res.json().catch(() => ({}));
     throw Object.assign(
@@ -284,9 +290,7 @@ function stats(items) {
 }
 async function library() {
   const view = ++viewVersion;
-  const { usage: u } = await api("usage");
-  if (view !== viewVersion) return;
-  const files = await api("documents");
+  const [{ usage: u }, files] = await Promise.all([api("usage"), api("documents")]);
   if (view !== viewVersion) return;
   docs = files;
   show(
@@ -371,9 +375,9 @@ async function library() {
     } catch (e) {
       if (list.isConnected) notify(e.message);
     }
-    if (list.isConnected) setTimeout(poll, 5000);
+    if (list.isConnected) setTimeout(poll, 3000);
   }
-  if (pending()) setTimeout(poll, 3500);
+  if (pending()) setTimeout(poll, 1500);
 }
 async function upload() {
   const view = ++viewVersion;
@@ -685,12 +689,11 @@ async function chat(
   sourceLang = "Original",
 ) {
   const view = ++viewVersion;
-  if (!(await sources(view))) return;
-  const threads = (await api("chat")).filter(
-    (t) => (t.document_id || "") === did,
-  );
-  if (view !== viewVersion) return;
-  const messages = cid ? await api("chat/" + cid) : [];
+  const [ready, allThreads, messages] = await Promise.all([
+    sources(view), api("chat"), cid ? api("chat/" + cid) : [],
+  ]);
+  if (!ready) return;
+  const threads = allThreads.filter((t) => (t.document_id || "") === did);
   if (view !== viewVersion) return;
   show(
     "Chat",
@@ -1270,7 +1273,7 @@ async function billing() {
     "Plan",
     `<h1>Plan & usage</h1><p>${esc(u.name)} plan · resets ${esc(u.period_end)}</p>
  ${meters(u, activity)}
- <p>Workspaces owned · ${Number(activity.owned_spaces || 0)} / 10 &nbsp; Active developer keys · ${Number(activity.active_keys || 0)}</p>
+ <p>Workspaces owned · ${Number(activity.owned_spaces || 0)} / 10</p>
  <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
  <h2>Plans</h2>
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
@@ -1320,14 +1323,13 @@ async function billing() {
 function profile(proof = null) {
   show(
     "",
-    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="keys">Developer keys</button><button id="logout">Sign out</button></div></div>
+    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="logout">Sign out</button></div></div>
  <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
  <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces, API keys and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
  <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
  <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
  <button class="danger" type="submit">Permanently delete account</button></form></details>`,
   );
-  click("keys", developerKeys);
   if (proof) {
     $("eraseDetails").open = true;
     $("erasePassword").required = false;
@@ -1397,42 +1399,6 @@ function accessRow(parent, title, detail, actions) {
     row.lastElementChild.append(button);
   }
   parent.append(row);
-}
-
-async function developerKeys(fresh) {
-  show("", `<h1>Developer keys</h1>
-    <p>Read-only access to your own ready documents. Use the X-API-Key header on <code>/api/v1/developer/documents</code>. Keep keys on a trusted server.</p>
-    <section class="panel no-print" id="secret" hidden><strong>Save this key now. It is shown once.</strong>
-    <input readonly id="oneKey" aria-label="New developer key"><div class="actions"><button id="copyKey">Copy</button><button id="dismissKey">Hide permanently</button></div></section>
-    <form class="panel" id="makeKey"><div class="options"><div><label for="keyName">Name</label><input id="keyName" required maxlength="60"></div>
-    <div><label for="scope">Access</label><select id="scope"><option value="metadata">Document metadata</option><option value="pages">Metadata and extracted page text</option></select></div>
-    <div><label for="days">Expires after</label><select id="days"><option>7</option><option selected>30</option><option>90</option></select></div></div>
-    <button class="primary" type="submit">Create key</button></form><h2>Issued keys</h2><div id="issued"></div>`);
-  if (fresh) {
-    $("secret").hidden = false;
-    $("oneKey").value = fresh;
-
-    click("copyKey", async () => {
-      await navigator.clipboard.writeText($("oneKey").value);
-      notify("Key copied.");
-    });
-    click("dismissKey", () => $("secret").remove());
-  }
-  const issued = $("issued");
-  form("makeKey", async () => {
-    const result = await api("keys","POST",{name:$("keyName").value.trim(),scope:$("scope").value,days:Number($("days").value)});
-    if (issued.isConnected) await developerKeys(result.key);
-  });
-  for (const k of await api("keys")) {
-    accessRow(issued,k.name,`${k.scope} · ${k.calls} calls · ${k.expired?"Expired":"Expires"} ${new Date(k.expires_at).toLocaleDateString()}`,[
-      ["Revoke",async () => {
-        if (!confirm("Revoke this key immediately?")) return;
-        await api("keys/"+k.id,"DELETE");
-        await developerKeys();
-      }]
-    ]);
-  }
-  if (!issued.children.length) issued.textContent="No developer keys.";
 }
 
 async function spaces() {
