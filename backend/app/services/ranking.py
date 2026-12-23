@@ -110,9 +110,11 @@ def focus(text, weights):
             spans[-1] = spans[-1][0], line.end(), False
         else:
             spans.append((line.start(), line.end(), table))
+    previous_end = 0
     for base, stop, table in spans:
-        if table:
+        if table or base - previous_end >= 3:
             units.clear()
+        previous_end = stop
         pattern = r".+" if table else r".+?(?:[.!?]+(?=\s|$)|$)"
         for sentence in re.finditer(pattern, text[base:stop], re.DOTALL):
             start = base + sentence.start()

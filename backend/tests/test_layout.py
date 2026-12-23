@@ -1,4 +1,4 @@
-from app.services.ranking import rerank
+from app.services.ranking import focus, rerank
 
 
 def test_range_needs_one_complete_matching_row_and_column():
@@ -18,3 +18,10 @@ def test_range_needs_one_complete_matching_row_and_column():
     assert lookup("single", "1,250")[0]["excerpt"] == line
     assert not lookup("senior", "1,250")
     assert not lookup("joint", "1,300")
+
+
+def test_focus_never_joins_two_columns():
+    text = (
+        "The ensemble achieved excellent results.\n\n\nA different test error is shown."
+    )
+    assert focus(text, {"ensemble": 3, "error": 1})[1] == text.splitlines()[0]

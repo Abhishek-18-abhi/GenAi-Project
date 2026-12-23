@@ -2,6 +2,7 @@
 
 import json
 import sys
+import unicodedata
 
 if sys.platform == "linux":
     import resource
@@ -163,10 +164,46 @@ def table_rows(page):
     return found
 
 
+def column_text(page, fallback):
+    # Require substantial prose on both sides of a clear central gutter.
+    mid = page.rect.width / 2
+    blocks = page.get_text("blocks")
+    left = [b for b in blocks if b[2] < mid]
+    right = [b for b in blocks if b[0] > mid]
+    across = [b for b in blocks if b[0] <= mid <= b[2]]
+    if any(
+        sum(len(b[4]) for b in group if len(b[4]) > 120) < 350
+        for group in (left, right)
+    ):
+        return fallback
+    top = max(min(b[1] for b in group if len(b[4]) > 120) for group in (left, right))
+    if any(b[1] >= top and len(b[4]) > 120 for b in across):
+        return fallback
+
+    def prose(group):
+        return "\n".join(
+            unicodedata.normalize(
+                "NFKC", clean(re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", b[4]))
+            )
+            for b in sorted(group, key=lambda b: (b[1], b[0]))
+        )
+
+    return "\n\n\n".join(
+        prose(group)
+        for group in (
+            [b for b in across if b[1] < top],
+            left,
+            right,
+            [b for b in across if b[1] >= top],
+        )
+        if group
+    )
+
+
 def formatted(page, text):
     tables = table_rows(page)
     if not tables:
-        return text
+        return column_text(page, text)
     blocks = [
         (box.y0, box.x0, "\n".join(value for value, _ in lines))
         for box, lines in tables
@@ -222,10 +259,14 @@ def boxes(page, excerpt):
         if matches:
             return matches if len(matches) == 1 else []
     # Match the exact sequence and merge adjacent words into one rectangle per line.
-    words = page.get_text("words", textpage=layer, sort=True)
+    words = page.get_text(
+        "words",
+        textpage=layer,
+        sort=layer is not None or column_text(page, text) == text,
+    )
 
     def norm(s):
-        return re.sub(r"[^\w]+", "", s.casefold())
+        return re.sub(r"[^\w]+", "", unicodedata.normalize("NFKC", s).casefold())
 
     wanted = norm(excerpt)
     spans = []
