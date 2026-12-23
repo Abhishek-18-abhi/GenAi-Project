@@ -94,6 +94,25 @@ def test_live(monkeypatch) -> None:
                 "document_id": did,
             }
             req("POST", "chat", 404, json=question, headers=b)
+            if not os.getenv("TEST_MODEL"):
+
+                class Failed(Mock):
+                    async def stream(self, system, prompt, usage):
+                        yield "partial"
+                        raise RuntimeError("test failure")
+
+                with monkeypatch.context() as scoped:
+                    scoped.setattr(chat, "provider", Failed)
+                    failed = client.post("/api/v1/chat", headers=h, json=question)
+                    assert json.loads(failed.text.splitlines()[-1])["status"] == 502
+                assert req("GET", "chat", headers=h) == []
+                with psycopg.connect(settings.database_url.get_secret_value()) as conn:
+                    assert conn.execute(
+                        """SELECT questions_asked,
+                        (SELECT count(*) FROM ai_charges WHERE user_id=u.id AND state='reserved')
+                        FROM usage_records r JOIN users u ON u.id=r.user_id WHERE u.email=%s""",
+                        (email,),
+                    ).fetchone() == (0, 0)
             events = [
                 json.loads(line)
                 for line in client.post(
@@ -131,6 +150,12 @@ def test_live(monkeypatch) -> None:
                 and "could not find" in skipped[1]["delta"]
             )
             cid = events[0]["conversation_id"]
+            req("PATCH", "chat/" + cid, 404, headers=b, json={"title": "Other"})
+            for title in ("   ", "x" * 71):
+                req("PATCH", "chat/" + cid, 422, headers=h, json={"title": title})
+            assert req(
+                "PATCH", "chat/" + cid, headers=h, json={"title": "  Revised  "}
+            ) == {"title": "Revised"}
             assert not req("GET", "chat/" + cid, headers=b)
             assert "Jaipur" in req("GET", "chat/" + cid, headers=h)[1]["content"]
             assert (

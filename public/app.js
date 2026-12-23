@@ -694,7 +694,7 @@ async function chat(
   if (view !== viewVersion) return;
   show(
     "Chat",
-    `<div class="row"><h1>Ask your library</h1><div class="actions"><div class="actions" id="exports"></div>${cid ? '<button class="danger" id="deleteChat">Delete chat</button>' : ""}</div></div>
+    `<div class="row"><h1>Ask your library</h1><div class="actions"><div class="actions" id="exports"></div>${cid ? '<button id="renameChat">Rename chat</button><button class="danger" id="deleteChat">Delete chat</button>' : ""}</div></div>
  <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
  <div><label for="thread">Conversation</label><select id="thread">${options([["", "New conversation"], ...threads.map((t) => [t.id, t.title])], cid)}</select></div>
  <div><label for="lang">Answer language</label><select id="lang">${options(
@@ -713,6 +713,14 @@ async function chat(
     $("translation").value = "";
   };
   $("sourceLang").onchange();
+  if (cid) click("renameChat", async () => {
+    const button = $("renameChat");
+    const title = prompt("Conversation title (1–70 characters)", $("thread").selectedOptions[0].textContent)?.trim();
+    if (title === undefined) return;
+    if (!title || [...title].length > 70) throw new Error("Use 1–70 characters for the title.");
+    await api("chat/" + cid, "PATCH", { title });
+    if (button.isConnected) await chat(did, cid, [], $("lang").value, $("easy").checked);
+  });
   if (cid) click("deleteChat", async () => {
     const button = $("deleteChat");
     if (!confirm("Permanently delete this conversation and its messages? The PDF will stay in your library.")) return;

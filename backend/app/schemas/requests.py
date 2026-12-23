@@ -1,9 +1,9 @@
 """Public request contracts."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, SecretStr
+from pydantic import BaseModel, EmailStr, Field, SecretStr, StringConstraints
 
 
 class Credentials(BaseModel):
@@ -29,6 +29,12 @@ class Refresh(BaseModel):
 
 class Rename(BaseModel):
     filename: str = Field(min_length=1, max_length=180, pattern=r"^[^/\\\x00-\x1f]+$")
+
+
+class ChatRename(BaseModel):
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=70)
+    ]
 
 
 class Question(BaseModel):

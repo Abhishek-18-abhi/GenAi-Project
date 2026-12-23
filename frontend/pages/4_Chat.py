@@ -18,6 +18,14 @@ with right:
         st.session_state[key] = selected
     cid = st.selectbox("Conversation", list(chats), format_func=chats.get, key=key)
 if cid:
+    with st.expander("Rename conversation"):
+        title = st.text_input(
+            "Conversation title", chats[cid], max_chars=70, key="title_" + cid
+        ).strip()
+        if st.button("Save title", disabled=not title, key="save_" + cid):
+            api("PATCH", "chat/" + cid, json={"title": title})
+            st.session_state["selected"] = cid
+            st.rerun()
     with st.expander("Delete conversation"):
         confirm = st.checkbox(
             "Permanently delete this conversation and its messages",

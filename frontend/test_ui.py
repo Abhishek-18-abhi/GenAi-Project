@@ -100,6 +100,9 @@ def test_navigation() -> None:
         response.status_code = 200
         path = url.split("/api/v1/")[1]
         body = data[path]
+        if method == "PATCH" and path == "chat/c":
+            body = kwargs["json"]
+            data["chat"][0].update(body)
         if method == "DELETE" and path == "chat/c":
             data["chat"] = []
             body = {"ok": True}
@@ -167,6 +170,11 @@ def test_navigation() -> None:
                     "c"
                 ).run()
                 assert not ui.exception
+                next(
+                    t for t in ui.text_input if t.label == "Conversation title"
+                ).set_value(" Revised ")
+                next(b for b in ui.button if b.label == "Save title").click().run()
+                assert not ui.exception and data["chat"][0]["title"] == "Revised"
                 next(
                     v for v in ui.checkbox if v.label.startswith("Permanently delete")
                 ).check().run()

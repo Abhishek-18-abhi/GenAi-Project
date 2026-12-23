@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
@@ -12,7 +12,7 @@ from ...core.database import db
 from ...core.security import CurrentUser
 from ...llm.base import Usage
 from ...llm.factory import provider
-from ...schemas.requests import Question
+from ...schemas.requests import ChatRename, Question
 from ...services.budget import generation
 from ...services.rag_pipeline import answer, followups, retrieve, search_text, sources
 from ...services.usage_service import check, meter, usage
@@ -38,6 +38,20 @@ async def history(cid: UUID, u: CurrentUser) -> list[dict]:
             uid=u["id"],
             cid=cid,
         )
+
+
+@router.patch("/{cid}")
+async def rename_chat(cid: UUID, body: ChatRename, u: CurrentUser) -> dict:
+    async with db() as s:
+        row = await s.one(
+            "UPDATE conversations SET title=:title WHERE id=:cid AND user_id=:uid RETURNING title",
+            title=body.title,
+            cid=cid,
+            uid=u["id"],
+        )
+        if not row:
+            raise HTTPException(404, "Chat unavailable.")
+        return row
 
 
 @router.delete("/{cid}")
@@ -112,16 +126,7 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
         plan = await usage(s, uid)
         check(plan)
         await meter(s, uid, plan["id"], questions=1)
-        if not cid:
-            cid = (
-                await s.one(
-                    """INSERT INTO conversations(user_id,document_id,title)
-                VALUES(:uid,:did,:title) RETURNING id""",
-                    uid=uid,
-                    did=did,
-                    title=body.question[:70],
-                )
-            )["id"]
+    cid = cid or uuid4()
 
     async def generate() -> AsyncIterator[str]:
         reply = ""
@@ -138,6 +143,15 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                 raise ValueError
             refs = sources(rows, reply)
             async with db() as s:
+                if body.conversation_id is None:
+                    await s.rows(
+                        """INSERT INTO conversations(id,user_id,document_id,title)
+                        VALUES(:cid,:uid,:did,:title)""",
+                        cid=cid,
+                        uid=uid,
+                        did=did,
+                        title=body.question[:70],
+                    )
                 await s.rows(
                     """INSERT INTO messages(user_id,conversation_id,role,content,citations,tokens,model)
                     VALUES(:uid,:cid,'user',:question,'[]',0,NULL),(:uid,:cid,'assistant',:reply,CAST(:refs AS jsonb),:tokens,:model)""",
@@ -154,10 +168,10 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                     uid=uid,
                     cid=cid,
                 )
-        except (Exception, asyncio.CancelledError) as exc:
+        except (Exception, asyncio.CancelledError, GeneratorExit) as exc:
             async with db() as s:
                 await meter(s, uid, plan["id"], questions=-1)
-            if isinstance(exc, asyncio.CancelledError):
+            if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
                 raise
             yield event(
                 status=exc.status_code if isinstance(exc, HTTPException) else 502,
