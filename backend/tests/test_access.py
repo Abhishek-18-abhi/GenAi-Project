@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from app.api.v1 import auth
 from app import main as main_module
+from app.api.v1 import auth
 from app.core.config import settings
 from app.core.database import engine
 from app.main import app

@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException
 
 from .api.v1 import access, admin, auth, billing, chat, documents, summaries, tools
 from .core.config import settings
-from .core.database import actor, db
+from .core.database import actor
 from .llm.factory import gateway_token
 from .services.limits import by_ip
 
