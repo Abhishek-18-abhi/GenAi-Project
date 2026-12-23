@@ -75,12 +75,17 @@ async def dispatch(uid):
             log.warning("Queue notification failed (%s)", type(err).__name__)
 
 
+async def claim_due() -> list[dict]:
+    """Claim only due identifiers. Each job runs in its own tenant context."""
+    async with db() as s:
+        return await s.rows("SELECT * FROM public.dm_claim_notifications()")
+
+
 async def recover_due():
     """Republish a bounded set even if no user has returned to the library."""
     if not os.getenv("VERCEL"):
         return {"published": 0, "failed": 0}
-    async with db() as s:
-        rows = await s.rows("SELECT * FROM dm_claim_notifications()")
+    rows = await claim_due()
     gate = asyncio.Semaphore(4)
 
     async def publish(row):
@@ -268,15 +273,16 @@ async def consume(payload: dict[str, str]):
 
 
 async def poll():
-    """Run with the local database owner, independent of HTTP requests."""
+    """Process local batches with the same restricted role as the HTTP app."""
     while True:
         try:
-            async with db() as s:
-                row = await s.one(
-                    f"SELECT user_id,document_id FROM ingestion_jobs WHERE {DUE} ORDER BY available_at LIMIT 1"
-                )
-            if row:
-                await step(row["user_id"], row["document_id"])
+            jobs = await claim_due()
+            for job in jobs:
+                # A successful partial batch sets notified_at. Continue it here
+                # without waiting for the next notification recovery window.
+                while await step(job["user_id"], job["document_id"]) == 0:
+                    await asyncio.sleep(0)
+            if jobs:
                 continue
         except Exception as err:
             log.error("Queue error (%s)", type(err).__name__)

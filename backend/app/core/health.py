@@ -1,10 +1,18 @@
 """Operational database checks kept off the public health response."""
 
+import asyncio
 import logging
+import os
 
 from .database import db
 
 logger = logging.getLogger("uvicorn.error")
+_role_lock = asyncio.Lock()
+_role_verified = False
+
+
+def production() -> bool:
+    return bool(os.getenv("VERCEL")) or os.getenv("VERCEL_ENV") == "production"
 
 
 async def runtime_role_check() -> dict:
@@ -24,8 +32,7 @@ async def runtime_role_check() -> dict:
         )
 
 
-def warn_if_unsafe_role(result: dict) -> None:
-    """Warn only when the live role can bypass tenant row security."""
+def _unsafe_privileges(result: dict) -> list[str]:
     reasons = []
     if result.get("superuser"):
         reasons.append("superuser")
@@ -33,16 +40,45 @@ def warn_if_unsafe_role(result: dict) -> None:
         reasons.append("BYPASSRLS")
     if result.get("owned_tenant_tables"):
         reasons.append("owns tenant tables")
+    return reasons
+
+
+def warn_if_unsafe_role(result: dict) -> None:
+    reasons = _unsafe_privileges(result)
     if reasons:
-        logger.warning("Database runtime role has unsafe privileges: %s", ", ".join(reasons))
+        logger.warning(
+            "Database runtime role has unsafe privileges: %s", ", ".join(reasons)
+        )
+
+
+def role_ready(result: dict) -> bool:
+    return bool(result.get("check_available")) and not _unsafe_privileges(result)
 
 
 async def check_runtime_role() -> dict:
+    global _role_verified
     try:
         result = await runtime_role_check()
     except Exception:
         # Avoid logging driver exceptions, which can contain connection details.
-        return {"check_available": False}
-    result["check_available"] = True
-    warn_if_unsafe_role(result)
+        result = {}
+    result["check_available"] = {
+        "superuser",
+        "bypassrls",
+        "owned_tenant_tables",
+    } <= result.keys()
+    if result["check_available"]:
+        warn_if_unsafe_role(result)
+    else:
+        logger.warning("Database runtime role check unavailable")
+    # An unsuccessful admin recheck must invalidate a previous successful check.
+    _role_verified = production() and role_ready(result)
     return result
+
+
+async def runtime_ready() -> bool:
+    """Check before serving even when a serverless host skips ASGI startup."""
+    if not production() or _role_verified:
+        return True
+    async with _role_lock:
+        return _role_verified or role_ready(await check_runtime_role())

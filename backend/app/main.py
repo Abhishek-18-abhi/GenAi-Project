@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 from .api.v1 import access, admin, auth, billing, chat, documents, summaries, tools
 from .core.config import settings
 from .core.database import actor
+from .core.health import check_runtime_role, production, role_ready, runtime_ready
 from .llm.factory import gateway_token
 from .services.limits import by_ip
 
@@ -32,9 +33,10 @@ from .services.limits import by_ip
 async def lifespan(app):
     worker = None
     role_check = None
-    if not os.getenv("TEST_NEON"):
-        from .core.health import check_runtime_role
-
+    if production():
+        if not role_ready(await check_runtime_role()):
+            raise RuntimeError("Database runtime role is not ready.")
+    elif not os.getenv("TEST_NEON"):
         role_check = asyncio.create_task(check_runtime_role())
     if not os.getenv("VERCEL") and not os.getenv("TEST_NEON"):
         from .workers.ingestion import poll
@@ -101,6 +103,12 @@ async def trace(request: Request, call_next):
     start = time.perf_counter()
     request.state.started = start
     try:
+        if not await runtime_ready():
+            return JSONResponse(
+                {"status": "unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "private, no-store"},
+            )
         await by_ip(request)
         response = await call_next(request)
     except HTTPException as exc:

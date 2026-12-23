@@ -108,15 +108,26 @@ async def process(event: dict, event_id: str, digest: str) -> None:
     sub = payload.get("subscription", {}).get("entity", {})
     if not sub or sub.get("plan_id") != cfg.razorpay_plan_id:
         return
+    # The verified provider payload is the only tenant context for a callback.
+    notes = sub.get("notes")
+    account = notes.get("account") if isinstance(notes, dict) else None
+    try:
+        if not isinstance(account, str):
+            raise ValueError
+        uid = UUID(account)
+        if account != str(uid):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(403, "Subscription account does not match.") from None
     kind = event["event"]
-    async with db() as s:
+    async with db(uid) as s:
         row = await s.one(
             "SELECT * FROM subscriptions WHERE provider='razorpay' AND external_id=:eid FOR UPDATE",
             eid=sub["id"],
         )
         if not row:
             raise HTTPException(503, "Subscription pending reconciliation.")
-        if (sub.get("notes") or {}).get("account") != str(row["user_id"]):
+        if account != str(row["user_id"]):
             raise HTTPException(403, "Subscription account does not match.")
         inserted = await s.one(
             """INSERT INTO payment_events(event_id,kind,digest,external_id,state)
