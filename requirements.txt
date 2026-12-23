@@ -15,4 +15,4 @@ httpx-sse>=0.4
 numpy>=1.26
 onnxruntime>=1.20
 huggingface-hub>=0.26
-tokenizers>=0.20
+tokenizers>=0.20,<1
