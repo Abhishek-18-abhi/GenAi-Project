@@ -19,6 +19,20 @@ from ..services.vector_store import save
 log = logging.getLogger(__name__)
 DUE = """((state='pending' AND available_at<=now()) OR (state='processing' AND expires_at<=now()))"""
 TOPIC = "documind-ingest"
+INDEXING_CANCELLED = "Indexing cancelled."
+INDEXING_TIMEOUT = "Processing timed out repeatedly. Retry or upload a smaller file."
+INDEXING_UNAVAILABLE = "Indexing service unavailable. Retry this PDF in a moment."
+PDF_FAILURE_REASONS = {
+    "No text": "No readable text detected. Try a clearer scan or a searchable PDF.",
+    "Checksum mismatch": "Incomplete PDF. Upload the original file again.",
+    "Too much text": "This PDF exceeds the indexing limit. Split it into smaller files.",
+    "PDF unreadable or exceeds safe processing limits.": (
+        "Page extraction failed. Retry or export a smaller searchable PDF."
+    ),
+}
+PUBLIC_FAILURE_REASONS = frozenset(
+    (INDEXING_CANCELLED, INDEXING_TIMEOUT, INDEXING_UNAVAILABLE, *PDF_FAILURE_REASONS.values())
+)
 
 
 def signature(uid, did):
@@ -132,11 +146,7 @@ async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
         if not job:
             return None
         if job["attempts"] >= 3:
-            await fail(
-                s,
-                job,
-                "Processing timed out repeatedly. Retry or upload a smaller file.",
-            )
+            await fail(s, job, INDEXING_TIMEOUT)
             return None
         await s.rows(
             """UPDATE ingestion_jobs SET state='processing',attempts=attempts+1,lease=:lease,
@@ -214,15 +224,7 @@ async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
                 await fail(
                     s,
                     row,
-                    {
-                        "No text": "No readable text detected. Try a clearer scan or a searchable PDF.",
-                        "Checksum mismatch": "Incomplete PDF. Upload the original file again.",
-                        "Too much text": "This PDF exceeds the indexing limit. Split it into smaller files.",
-                        "PDF unreadable or exceeds safe processing limits.": "Page extraction failed. Retry or export a smaller searchable PDF.",
-                    }.get(
-                        str(err),
-                        "Indexing service unavailable. Retry this PDF in a moment.",
-                    ),
+                    PDF_FAILURE_REASONS.get(str(err), INDEXING_UNAVAILABLE),
                 )
                 return None
             delay = 5 * 2 ** row["attempts"]

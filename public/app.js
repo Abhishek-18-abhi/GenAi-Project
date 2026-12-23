@@ -13,6 +13,8 @@ const esc = (v) =>
   );
 let viewVersion = 0;
 let recentPage = null;
+let libraryMetadata;
+let libraryVersion = 0;
 let me,
   tokens = JSON.parse(sessionStorage.getItem("session") || "null"),
   timer,
@@ -43,7 +45,12 @@ function limitPrompt(error) {
   $("notice").append(link);
   return true;
 }
+function invalidateLibrary() {
+  libraryMetadata = null;
+  libraryVersion++;
+}
 function save(pair) {
+  invalidateLibrary();
   tokens = pair;
   if (pair) sessionStorage.setItem("session", JSON.stringify(pair));
   else sessionStorage.removeItem("session");
@@ -121,7 +128,22 @@ async function api(
       { status: res.status },
     );
   }
+  if (method !== "GET" && (path === "documents" || path.startsWith("documents/"))) {
+    invalidateLibrary();
+  }
   return stream ? res : res.json();
+}
+const indexing = (d) => d.status === "pending" || d.status === "processing";
+async function libraryDocuments() {
+  if (libraryMetadata && libraryMetadata.expires > Date.now()) {
+    return libraryMetadata.files;
+  }
+  const version = libraryVersion;
+  const files = await api("documents");
+  if (version === libraryVersion && tokens && !files.some(indexing)) {
+    libraryMetadata = { files, expires: Date.now() + 10000 };
+  }
+  return files;
 }
 async function run(fn, button) {
   if (button) button.disabled = true;
@@ -290,40 +312,90 @@ function stats(items) {
     "</div>"
   );
 }
-async function library() {
-  const view = ++viewVersion;
-  const [{ usage: u }, files] = await Promise.all([api("usage"), api("documents")]);
-  if (view !== viewVersion) return;
-  docs = files;
+async function library(query = "", visible = 20) {
   show(
     "Library",
     `<div class="row"><h1>Document library</h1><button id="add" class="primary">＋ Upload PDF</button></div>
- ${stats([
-   ["PDFs this month", u.documents_processed + " / " + u.monthly_documents],
-   ["Pages", u.pages_processed],
-   ["Questions", u.questions_asked],
- ])}
- <input id="search" type="search" placeholder="Search your library" aria-label="Search your library"><div id="list"></div>`,
+ <div id="library-stats"></div>
+ <input id="search" type="search" placeholder="Search your library" aria-label="Search your library">
+ <div id="library-status" aria-live="polite">Loading documents…</div>
+ <div id="list" aria-busy="true"><div class="item" aria-hidden="true"><progress></progress></div></div>`,
   );
   click("add", upload);
+  const active = viewVersion;
+  const search = $("search");
+  const status = $("library-status");
+  const list = $("list");
+  search.value = query;
+  const drawUsage = (u) => {
+    $("library-stats").innerHTML = stats([
+      ["PDFs this month", u.documents_processed + " / " + u.monthly_documents],
+      ["Pages", u.pages_processed],
+      ["Questions", u.questions_asked],
+    ]);
+  };
+  const reload = () => {
+    if (active === viewVersion) return library(search.value, visible);
+  };
+  let files;
+  try {
+    const [{ usage }, documents] = await Promise.all([api("usage"), libraryDocuments()]);
+    if (active !== viewVersion) return;
+    drawUsage(usage);
+    files = documents;
+  } catch {
+    if (active !== viewVersion) return;
+    list.replaceChildren();
+    status.innerHTML =
+      '<p role="alert">Could not load your library.</p><button id="retry-library">Retry loading library</button>';
+    click("retry-library", reload);
+    return;
+  } finally {
+    list.removeAttribute("aria-busy");
+  }
+  status.textContent = "";
   function draw() {
-    const items = docs.filter((d) =>
-      d.filename.toLowerCase().includes($("search").value.toLowerCase()),
+    const matches = files.filter((d) =>
+      d.filename.toLowerCase().includes(search.value.toLowerCase()),
     );
-    $("list").innerHTML =
+    const items = matches.slice(0, visible);
+    list.innerHTML =
       items
-        .map(
-          (d) =>
-            `<div class="item row"><div class="name"><strong>${esc(d.filename)}</strong><br><small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small><span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>${d.managed && ["pending", "processing"].includes(d.status) ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>` : ""}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}</div><div class="actions">${d.status === "ready" ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>` : d.managed ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>` : ""}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div></div>`,
-        )
+        .map((d) => {
+          const progress = d.managed && indexing(d)
+            ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>`
+            : "";
+          const action = d.status === "ready"
+            ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>`
+            : d.managed
+              ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>`
+              : "";
+          return `<div class="item row">
+            <div class="name"><strong>${esc(d.filename)}</strong><br>
+              <small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small>
+              <span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>
+              ${progress}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}
+            </div>
+            <div class="actions">${action}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div>
+          </div>`;
+        })
         .join("") ||
       '<div class="empty"><h3>' +
-        (docs.length ? "No matching documents" : "Your library is ready") +
+        (files.length ? "No matching documents" : "Your library is ready") +
         "</h3><p>" +
-        (docs.length
+        (files.length
           ? "Try a different filename."
           : "Add a PDF to start asking questions.") +
         "</p></div>";
+    if (matches.length > visible) {
+      list.insertAdjacentHTML("beforeend", '<button id="more-documents">Show more documents</button>');
+      click("more-documents", () => {
+        visible += 20;
+        draw();
+        const firstNew = list.children[visible - 20];
+        firstNew?.querySelector("button")?.focus();
+      });
+    }
     for (const d of items) {
       if (d.status === "ready") {
         click("c" + d.id, () => chat(d.id));
@@ -332,52 +404,57 @@ async function library() {
       if ($("j" + d.id))
         click("j" + d.id, async () => {
           await api(
-            "documents/" +
-              d.id +
-              (d.status === "failed" ? "/retry" : "/cancel"),
+            "documents/" + d.id + (d.status === "failed" ? "/retry" : "/cancel"),
             "POST",
           );
-          await library();
+          await reload();
         });
       click("r" + d.id, async () => {
         const filename = prompt("Filename", d.filename)?.trim();
         if (filename) {
           await api("documents/" + d.id, "PATCH", { filename });
-          await library();
+          await reload();
         }
       });
       click("d" + d.id, async () => {
-        if (
-          confirm(
-            "Permanently delete " + d.filename + " and its document chats?",
-          )
-        ) {
+        if (confirm("Permanently delete " + d.filename + " and its document chats?")) {
           await api("documents/" + d.id, "DELETE");
-          await library();
+          await reload();
         }
       });
     }
   }
-  $("search").oninput = draw;
+  search.oninput = () => {
+    visible = 20;
+    draw();
+  };
   draw();
-  const list = $("list");
-  const active = viewVersion;
-  const pending = () =>
-    docs.some((d) => d.managed && ["pending", "processing"].includes(d.status));
+  const pending = () => files.some((d) => d.managed && indexing(d));
   async function poll() {
-    if (!list.isConnected || active !== viewVersion) return;
+    if (active !== viewVersion) return;
+    status.textContent = "";
     try {
-      const stalled = docs.find((d) => d.stalled);
-      if (stalled) await api("documents/" + stalled.id + "/resume", "POST");
-      const next = await api("documents");
-      if (!list.isConnected || active !== viewVersion) return;
-      docs = next;
-      if (!pending()) return await library();
+      const stalled = files.find((d) => d.stalled);
+      if (stalled) {
+        await api("documents/" + stalled.id + "/resume", "POST").catch(() => {});
+        if (active !== viewVersion) return;
+      }
+      const next = await libraryDocuments();
+      if (active !== viewVersion) return;
+      files = next;
       draw();
-    } catch (e) {
-      if (list.isConnected) notify(e.message);
+      if (pending()) {
+        setTimeout(poll, 3000);
+      } else {
+        const { usage } = await api("usage");
+        if (active === viewVersion) drawUsage(usage);
+      }
+    } catch {
+      if (active !== viewVersion) return;
+      status.innerHTML =
+        '<p role="alert">Could not refresh indexing status.</p><button id="retry-status">Retry status refresh</button>';
+      click("retry-status", poll);
     }
-    if (list.isConnected) setTimeout(poll, 3000);
   }
   if (pending()) setTimeout(poll, 1500);
 }
@@ -454,7 +531,7 @@ function options(items, id) {
     .join("");
 }
 async function sources(view) {
-  const files = await api("documents");
+  const files = await libraryDocuments();
   if (view !== viewVersion) return false;
   docs = files.filter((d) => d.status === "ready");
   if (!docs.length) {
@@ -1620,7 +1697,7 @@ async function workspace(id) {
   }
   if (!list.children.length) list.textContent="No PDFs shared yet.";
   if (!w.owned) return;
-  const available=(await api("documents")).filter(d=>d.status==="ready"&&!w.documents.some(x=>x.id===d.id));
+  const available=(await libraryDocuments()).filter(d=>d.status==="ready"&&!w.documents.some(x=>x.id===d.id));
   if (!list.isConnected) return;
   $("management").innerHTML=`<form class="actions panel" id="invite"><label for="readerEmail">Reader email</label><input id="readerEmail" type="email" required><button type="submit">Invite in app</button></form>
     <p>Invitations appear under Workspaces. Accepted readers can read every PDF you add to this workspace.</p>

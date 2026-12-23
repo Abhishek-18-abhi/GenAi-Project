@@ -17,7 +17,13 @@ from ...services.limits import limit
 from ...services.pdf_parser import inspect_pdf, parse_range
 from ...services.storage import storage
 from ...services.usage_service import check, meter, usage
-from ...workers.ingestion import dispatch, fail, step
+from ...workers.ingestion import (
+    INDEXING_CANCELLED,
+    PUBLIC_FAILURE_REASONS,
+    dispatch,
+    fail,
+    step,
+)
 
 router = APIRouter(prefix="/documents")
 PART = 3 * 1024**2
@@ -55,17 +61,27 @@ async def capacity(s, uid, plan, size, exclude=None):
 @router.get("")
 async def library(u: CurrentUser, q: str = "") -> list[dict]:
     uid = u["id"]
-    async with db() as s:
+    async with db(uid) as s:
         files = await s.rows(
-            """SELECT d.id,d.filename,d.page_count,d.status,d.error,d.created_at,
-        coalesce(j.next_page-1,CASE WHEN d.status='ready' THEN d.page_count ELSE 0 END) processed,
-        j.attempts,j.available_at,j.id IS NOT NULL AS managed,
-        ((j.state='pending' AND j.available_at<now()-interval '60 seconds') OR (j.state='processing' AND j.expires_at<now())) AS stalled
+            """SELECT d.id,d.filename,d.page_count,d.status,d.created_at,
+        CASE WHEN d.status='failed' THEN d.error END AS error,
+        coalesce(j.next_page-1,CASE WHEN d.status='ready' THEN d.page_count ELSE 0 END) AS processed,
+        j.attempts,j.id IS NOT NULL AS managed,
+        coalesce((j.state='pending' AND j.available_at<now()-interval '60 seconds')
+          OR (j.state='processing' AND j.expires_at<now()),false) AS stalled
         FROM documents d LEFT JOIN ingestion_jobs j ON j.document_id=d.id AND j.user_id=d.user_id
-        WHERE d.user_id=:uid AND strpos(lower(d.filename),lower(:q))>0 ORDER BY d.created_at DESC""",
+        WHERE d.user_id=:uid AND (:q='' OR strpos(lower(d.filename),lower(:q))>0)
+        ORDER BY d.created_at DESC""",
             uid=uid,
             q=q,
         )
+    for file in files:
+        if file["status"] == "failed" and file["error"] not in PUBLIC_FAILURE_REASONS:
+            file["error"] = (
+                "Indexing failed. Retry this PDF."
+                if file["managed"]
+                else "Indexing failed. Upload the original PDF again."
+            )
     if any(d["managed"] and d["status"] in ("pending", "processing") for d in files):
         await dispatch(uid)
     return files
@@ -237,7 +253,7 @@ async def cancel(did: UUID, u: CurrentUser):
         )
         if not job:
             raise HTTPException(409, "Job is no longer running.")
-        await fail(s, job, "Indexing cancelled.")
+        await fail(s, job, INDEXING_CANCELLED)
     return {"ok": True}
 
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from time import monotonic
 
 import requests
 import streamlit as st
@@ -9,7 +10,15 @@ import streamlit as st
 base = os.getenv("API_URL", "http://127.0.0.1:8012").rstrip("/") + "/api/v1/"
 
 
-def api(method: str, path: str, stream: bool = False, **kwargs):
+def invalidate_library() -> None:
+    st.session_state.pop("library_metadata", None)
+
+
+def api(method: str, path: str, stream: bool = False, *, on_error=None, **kwargs):
+    if method in {"POST", "PATCH", "DELETE"} and (
+        path == "documents" or path.startswith("documents/")
+    ):
+        invalidate_library()
     extra = kwargs.pop("headers", {})
     try:
         for attempt in range(2):
@@ -36,6 +45,7 @@ def api(method: str, path: str, stream: bool = False, **kwargs):
             if not refresh.ok or attempt:
                 st.session_state.clear()
                 st.rerun()
+            invalidate_library()
             st.session_state.tokens = refresh.json()
         if not result.ok:
             try:
@@ -51,11 +61,30 @@ def api(method: str, path: str, stream: bool = False, **kwargs):
                 st.page_link(
                     "pages/6_Billing.py", label="View limits and upgrade options"
                 )
+            if on_error:
+                on_error()
             st.stop()
         return result if stream else result.json()
     except requests.RequestException:
         st.error("The API is unavailable. Check your connection and retry.")
+        if on_error:
+            on_error()
         st.stop()
+
+
+def library_documents(on_error) -> list[dict]:
+    """Keep settled metadata briefly inside this signed-in Streamlit session."""
+    token = st.session_state.get("tokens", {}).get("access_token")
+    cached = st.session_state.get("library_metadata")
+    if token and cached and cached[0] == token and cached[1] > monotonic():
+        return cached[2]
+    invalidate_library()
+    with st.spinner("Loading documents…"):
+        docs = api("GET", "documents", on_error=on_error)
+    token = st.session_state.get("tokens", {}).get("access_token")
+    if token and not any(d["status"] in {"pending", "processing"} for d in docs):
+        st.session_state.library_metadata = (token, monotonic() + 10, docs)
+    return docs
 
 
 def signout() -> None:

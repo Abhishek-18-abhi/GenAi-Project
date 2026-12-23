@@ -1,8 +1,24 @@
 import streamlit as st
-from utils.api_client import api, upload_pdf
+from utils.api_client import api, invalidate_library, library_documents, upload_pdf
+
+PAGE_SIZE = 20
+
+
+def retry_library():
+    st.button("Retry loading library", on_click=invalidate_library)
+
+
+def reset_visible():
+    st.session_state.library_visible = PAGE_SIZE
+
+
+def show_more():
+    st.session_state.library_visible += PAGE_SIZE
+
 
 st.title("Document library")
-plan = api("GET", "usage")["usage"]
+with st.spinner("Loading plan usage…"):
+    plan = api("GET", "usage", on_error=retry_library)["usage"]
 with st.expander("Upload a PDF"):
     st.caption(
         f"{plan['name']} plan · Up to {plan['max_mb']} MB and {plan['max_pages']} pages per document"
@@ -21,14 +37,19 @@ cols[0].metric(
 cols[1].metric("Pages indexed", plan["pages_processed"])
 cols[2].metric("Questions asked", plan["questions_asked"])
 query = st.text_input(
-    "Search library", placeholder="Search by filename", label_visibility="collapsed"
+    "Search library",
+    placeholder="Search by filename",
+    label_visibility="collapsed",
+    on_change=reset_visible,
 )
-docs = api("GET", "documents", params={"q": query})
-if not docs:
+docs = library_documents(retry_library)
+matches = [d for d in docs if query.lower() in d["filename"].lower()]
+if not matches:
     st.info("No matches." if query else "Upload your first PDF to start reading.")
 if any(d["status"] in ("pending", "processing") for d in docs):
-    st.button("Refresh status")
-for d in docs:
+    st.button("Refresh status", on_click=invalidate_library)
+visible = st.session_state.setdefault("library_visible", PAGE_SIZE)
+for d in matches[:visible]:
     key = d["id"]
     with st.container(border=True):
         a, b, c, e = st.columns([4, 1, 1, 1], vertical_alignment="center")
@@ -53,12 +74,16 @@ for d in docs:
             if st.button("Delete permanently", disabled=not confirm, key="del" + key):
                 api("DELETE", "documents/" + key)
                 st.rerun()
-        if d.get("managed") and d["status"] != "ready":
-            done = d["processed"]
-            st.progress(done / d["page_count"], text=f"{done} pages indexed")
-            action = "retry" if d["status"] == "failed" else "cancel"
-            if st.button(action.title(), key=action + key):
-                api("POST", f"documents/{key}/{action}")
-                st.rerun()
-        if d["error"]:
+        if d["status"] == "failed":
             st.error(d["error"])
+        if d.get("managed"):
+            if d["status"] in {"pending", "processing"} and d["page_count"]:
+                done = d["processed"]
+                st.progress(done / d["page_count"], text=f"{done} pages indexed")
+            if d["status"] in {"failed", "pending", "processing"}:
+                action = "retry" if d["status"] == "failed" else "cancel"
+                if st.button(action.title(), key=action + key):
+                    api("POST", f"documents/{key}/{action}")
+                    st.rerun()
+if visible < len(matches):
+    st.button("Show more documents", on_click=show_more)
