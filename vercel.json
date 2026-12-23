@@ -3,6 +3,7 @@
   "regions": ["sin1"],
   "outputDirectory": "public",
   "installCommand": "npm ci --ignore-scripts",
+  "buildCommand": "python backend/bundle_bge.py",
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
@@ -41,6 +42,33 @@
     }
   ],
   "headers": [
+    {
+      "source": "/app.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60, s-maxage=300, stale-while-revalidate=60"
+        }
+      ]
+    },
+    {
+      "source": "/style.css",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60, s-maxage=300, stale-while-revalidate=60"
+        }
+      ]
+    },
+    {
+      "source": "/favicon.svg",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60, s-maxage=300, stale-while-revalidate=60"
+        }
+      ]
+    },
     {
       "source": "/(.*)",
       "headers": [
