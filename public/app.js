@@ -12,6 +12,7 @@ const esc = (v) =>
       ],
   );
 let viewVersion = 0;
+let recentPage = null;
 let me,
   tokens = JSON.parse(sessionStorage.getItem("session") || "null"),
   timer,
@@ -48,6 +49,7 @@ function save(pair) {
   else sessionStorage.removeItem("session");
 }
 function reset() {
+  recentPage = null;
   save(null);
   me = null;
   docs = [];
@@ -269,6 +271,7 @@ async function start() {
   await library();
 }
 function show(title, html) {
+  recentPage = null;
   viewVersion++;
   for (const b of nav.children)
     b.classList.toggle("active", b.textContent === title);
@@ -484,6 +487,7 @@ function exports(text) {
   });
 }
 function openCitation(ref) {
+  const view = viewVersion;
   const dialog = document.createElement("dialog");
   dialog.className = "reader";
   dialog.setAttribute("aria-labelledby", "source-title");
@@ -519,11 +523,11 @@ function openCitation(ref) {
     // A slow scan can display the authorized page before OCR finishes.
     let settled = false;
     const preview = n === ref.page && setTimeout(async () => {
-      if (settled || !dialog.open) return;
+      if (settled || !dialog.open || view !== viewVersion) return;
       try {
         const response = await api(path(n, "image", false), "GET", null, true, false);
         const blob = await response.blob();
-        if (settled || !dialog.open) return;
+        if (settled || !dialog.open || view !== viewVersion) return;
         if (url) URL.revokeObjectURL(url);
         image.src = url = URL.createObjectURL(blob);
         image.alt = ref.document + ", page " + n;
@@ -535,9 +539,19 @@ function openCitation(ref) {
       } catch { /* Primary request reports any error. */ }
     }, 450);
     try {
-      const response = await api(path(n, "image"), "GET", null, true);
-      const blob = await response.blob();
-      if (!dialog.open) return;
+      // Keep only the last rendered citation in this view, never in persistent storage.
+      const reuse = n === ref.page && recentPage?.ref === ref &&
+        recentPage.view === view && performance.now() < recentPage.expires;
+      const response = reuse ? recentPage : await api(path(n, "image"), "GET", null, true);
+      const blob = reuse ? response.image : await response.blob();
+      if (!dialog.open || view !== viewVersion) return;
+      if (!reuse && n === ref.page && blob.size <= 4 * 1024 * 1024 &&
+          response.headers.get("X-Highlighted") === "1") {
+        recentPage = { ref, view, image: blob, headers: response.headers, expires: performance.now() + 60000 };
+        setTimeout(() => {
+          if (recentPage && performance.now() >= recentPage.expires) recentPage = null;
+        }, 60001);
+      }
       if (url) URL.revokeObjectURL(url);
       image.src = url = URL.createObjectURL(blob);
       image.hidden = false;
@@ -1388,6 +1402,7 @@ async function billing() {
     plans,
     subscription: s,
     billing_enabled,
+    test_checkout,
     activity,
     history,
   } = await api("usage");
@@ -1401,6 +1416,14 @@ async function billing() {
  <h2>Plans</h2>
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
  <div id="billing"></div>
+ <section class="panel">
+ <h2>Razorpay · ${test_checkout ? "Test Mode" : "Checkout simulator"}</h2>
+ <p>INR 1 demo only. No money moves and your plan stays the same.</p>
+ <p>${test_checkout ? "Use only Razorpay test details. Never enter real payment information." : "This runs in your browser without contacting Razorpay."}</p>
+ <button class="primary" id="demoStart">${test_checkout ? "Create test checkout" : "Try simulated checkout"}</button>
+ <div class="actions" id="demoOptions"></div>
+ <p role="status" id="demoStatus"></p>
+ </section>
  <h2>Recent usage</h2>${dataGrid(
    ["Month", "PDFs", "Pages", "Questions", "Tokens"],
    history.map((r) => [
@@ -1414,6 +1437,32 @@ async function billing() {
  <h2>Payment receipts</h2><div id="receipts"></div>`,
   );
   run(() => listReceipts());
+  const options = $("demoOptions"), status = $("demoStatus");
+  click("demoStart", async () => {
+    status.textContent = "";
+    if (!test_checkout) {
+      options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
+      for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
+        click(id, () => {
+          options.replaceChildren();
+          status.textContent = "Simulation " + outcome + ". No money was charged.";
+          $("demoStart").hidden = false;
+          $("demoStart").focus();
+        });
+      }
+    } else {
+      const demo = await api("billing/test-checkout", "POST");
+      if (view !== viewVersion) return;
+      options.innerHTML = '<a target="_blank" rel="noopener noreferrer">Open Razorpay Test Mode</a><button id="checkDemo">Check test status</button>';
+      options.querySelector("a").href = demo.url;
+      click("checkDemo", async () => {
+        const result = await api("billing/test-checkout/" + encodeURIComponent(demo.id));
+        status.textContent = "Test payment status: " + result.status + ". No money was charged.";
+      });
+    }
+    $("demoStart").hidden = true;
+    options.firstElementChild.focus();
+  });
   if (!s.status && !billing_enabled) {
     $("billing").textContent = "Paid upgrades are currently unavailable.";
   } else if (!s.status) {

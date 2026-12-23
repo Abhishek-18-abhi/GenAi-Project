@@ -16,6 +16,7 @@ def check(browser):
     updated = "### Borrowing rules\n- **Updated** loan period is 21 days.\n<em>Plain text</em>"
     calls = []
     questions = []
+    page_requests = []
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
     def serve(route):
@@ -29,7 +30,9 @@ def check(browser):
             "auth/me": {"role": "admin", "name": "Sample"},
             "admin": {"users": 1},
             "admin/costs": {"items": [], "more": False},
+            "billing/receipts": {"items": [], "more": False},
             "usage": {
+                "plans": [], "subscription": {}, "activity": {}, "history": [],
                 "usage": {
                     "documents_processed": 1,
                     "pages_processed": 1,
@@ -74,6 +77,7 @@ def check(browser):
             threads.clear()
             route.fulfill(json={"ok": True})
         elif name == "documents/sample/pages/1":
+            page_requests.append(req.url)
             params = parse_qs(urlsplit(req.url).query)
             assert params == {"format": ["image"]} or params == {
                 "format": ["image"],
@@ -184,6 +188,13 @@ def check(browser):
     page.evaluate("window.showHighlight()")
     expect(page.locator("#page-state")).to_have_text("")
     page.click("#dismiss")
+    expect(page.locator(".reader")).to_have_count(0)
+    before = len(page_requests)
+    page.locator("article .citation").first.click()
+    page.wait_for_function("document.getElementById('page-image').naturalWidth > 0")
+    expect(page.locator("#page-state")).to_have_text("")
+    assert len(page_requests) == before
+    page.click("#dismiss")
     verify_exports("The box is beside the gate.")
     assert not page.locator("article details").evaluate("item=>item.open")
     page.once("dialog", lambda d: d.dismiss())
@@ -244,6 +255,11 @@ def check(browser):
         page.click("#regenerate")
         expect(page.locator("#summary")).to_have_text(updated)
         (replay / "summary-recheck.pdf").write_bytes(verify_exports(updated[:25]))
+    nav("Plan")
+    for choice in ("passDemo", "failDemo", "stopDemo"):
+        page.click("#demoStart")
+        page.click("#" + choice)
+        expect(page.locator("#demoStatus")).to_contain_text("No money was charged")
     page.close()
 
 
@@ -253,5 +269,5 @@ if __name__ == "__main__":
         check(browser)
         browser.close()
     print(
-        "PASS navigation race, chat deletion, cross-language search, citations, exports and summary refresh"
+        "PASS navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views and simulator"
     )

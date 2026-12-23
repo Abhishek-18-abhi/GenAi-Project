@@ -158,3 +158,9 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 1. Expand the evaluation set with paraphrases and missing attributes in whole-library searches.
 2. Add workspace search with membership checks on every request.
 3. Add activity history for workspace owners.
+
+## Test payments
+
+Leave `BILLING_ENABLED=false`. In Plan, choose **Try simulated checkout** to exercise success, failure or cancellation without a network payment request. The simulator does not collect payment details.
+
+For a hosted test, configure only `RAZORPAY_KEY_ID` (must start with `rzp_test_`) and `RAZORPAY_KEY_SECRET` privately on the backend and redeploy. Create a test checkout in Plan, open the INR 1 [Razorpay Test Mode](https://razorpay.com/docs/payments/dashboard/test-live-modes/) link, use only provider test details and check the status back in Plan. No subscription, receipt or quota change is created by this demo. Live keys are rejected.

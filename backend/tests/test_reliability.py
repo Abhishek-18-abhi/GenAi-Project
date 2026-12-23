@@ -66,6 +66,7 @@ def test_scheduled_and_checkout(monkeypatch):
     monkeypatch.setattr(settings, "razorpay_amount_minor", 9900)
     for name in ("razorpay_plan_id", "razorpay_key_id"):
         monkeypatch.setattr(settings, name, uuid4().hex)
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_" + uuid4().hex)
     for name in ("razorpay_key_secret", "razorpay_webhook_secret"):
         monkeypatch.setattr(settings, name, SecretStr(uuid4().hex))
     secret = uuid4().hex
@@ -153,16 +154,16 @@ def test_scheduled_and_checkout(monkeypatch):
             async def ok(u):
                 return {
                     "id": "sub_" + uuid4().hex,
-                    "short_url": "https://example.org/pay",
+                    "short_url": "https://rzp.io/pay",
                 }
 
             monkeypatch.setattr(billing.gateway, "checkout", ok)
             assert (
-                client.post(url, headers=h).json()["url"] == "https://example.org/pay"
+                client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
             )
             monkeypatch.setattr(billing.gateway, "checkout", fail)
             assert (
-                client.post(url, headers=h).json()["url"] == "https://example.org/pay"
+                client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
             )
         finally:
             client.portal.call(engine.dispose)
