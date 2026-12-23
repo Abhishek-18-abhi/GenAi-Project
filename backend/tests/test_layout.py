@@ -45,3 +45,20 @@ def test_depth_field_requires_a_measurement(monkeypatch):
 def test_blank_space_is_not_a_column_boundary():
     text = "Water sampling\n\n\nThe team measured salinity at 14 parts per thousand."
     assert focus(text, {"sampling": 1, "salinity": 1})[1] == text
+
+
+def test_layout_offsets_and_scoped_caption():
+    from app.services.ranking import layout_passage
+
+    text = "Title\nA. Author Westfield University\n\f\nFigure 3. Pressure distribution.\nThe spacecraft landed in the ocean."
+    row = dict(content=text, page=1)
+    for q, expected in [
+        ("What does Figure 3 show?", "Pressure distribution"),
+        ("Which institution is listed under the authors?", "Westfield University"),
+        ("Where did the spacecraft land?", "ocean"),
+    ]:
+        found = layout_passage(q, row)
+        assert expected in found["excerpt"]
+        assert text.startswith(found["excerpt"], found["offset"])
+    assert not layout_passage("What does Figure 30 show?", row)
+    assert not layout_passage("Where did the helicopter land?", row)

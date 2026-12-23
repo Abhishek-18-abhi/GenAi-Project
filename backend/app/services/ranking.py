@@ -209,9 +209,46 @@ def attribute_supported(question, passage):
     return True
 
 
+def layout_passage(question, row):
+    """Resolve explicit captions, title blocks and landing locations before fuzzy matching."""
+    content = row["content"]
+    figure = re.search(r"\bfig(?:ure)?\.?\s+(\d+)\b", question, re.I)
+    match = None
+    if figure and re.search(r"\b(illustrate|show|depict)", question, re.I):
+        match = re.search(
+            r"(?im)^fig(?:ure)?\.?\s+" + figure[1] + r"[.:]\s*[^\n]{4,400}", content
+        )
+    elif (
+        row.get("page") == 1
+        and "\n\f\n" in content
+        and re.search(r"\bauthors?\b", question, re.I)
+        and re.search(r"\b(organization|affiliation|institution)\b", question, re.I)
+    ):
+        title = content.split("\n\f\n", 1)[0]
+        match = re.search(
+            r"(?im)^[^\n]{1,200}\b(?:research|university|institute|laboratory|college)\b[^\n]{0,120}",
+            title,
+        )
+    elif re.search(r"^where did .+ land\b", question, re.I):
+        subject = set(terms(question)) - {"land"}
+        for candidate in re.finditer(
+            r"(?i)\b(?:the\s+)?[\w -]{1,75}\blanded\s+(?:in|at|on)\s+[^.]{2,160}\.",
+            content,
+        ):
+            if subject and subject <= set(tokens(candidate[0])):
+                match = candidate
+                break
+    if match and screened(match[0]) == match[0]:
+        return dict(row, excerpt=match[0], offset=match.start(), relevance=1.0)
+
+
 def rerank(question, vector, rows, minimum, threshold, limit=5):
     if not rows:
         return []
+    if len({r.get("document_id") for r in rows}) == 1:
+        for row in rows:
+            if passage := layout_passage(question, row):
+                return [passage]
     words = list(dict.fromkeys(singular(word) for word in terms(question)))
     identifiers = set(re.findall(r"\b[a-z]{1,12}[-_]\d+\b", question.casefold()))
     counts = Counter(w for r in rows for w in concepts(r["content"]) if w in words)
@@ -281,6 +318,18 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
         if coverage < 0.35 and affinity < 0.72:
             continue
         ranked.append(dict(row, excerpt=value, offset=offset, relevance=relevance))
+    # Avoid sending a competing page to the decoder when it omits an explicit qualifier.
+    qualifier = None
+    if "purpose" in words:
+        qualifier = r"\bpurpose\b"
+    elif re.search(r"how many layers\b", question, re.I):
+        qualifier = r"\b\d+(?:\s+and\s+\d+)?\s+layers\b"
+    elif re.search(r"how much \w+er than", question, re.I):
+        qualifier = r"\d+\s*(?:×|x|times|%)"
+    if qualifier:
+        precise = [r for r in ranked if re.search(qualifier, r["excerpt"], re.I)]
+        if precise:
+            return [max(precise, key=lambda r: r["relevance"])]
     seen = set()
     result = []
     for row in sorted(ranked, key=lambda r: -r["relevance"]):
