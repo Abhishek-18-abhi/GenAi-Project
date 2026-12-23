@@ -1,17 +1,13 @@
 """Opt-in sharing. API credentials never authorize ordinary account routes."""
 
-import hmac
-import re
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field
 
-from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
 from ...schemas.requests import Address
-from ...services.limits import limit
 
 router = APIRouter()
 
@@ -202,74 +198,3 @@ async def shared_page(
         )
 
 
-def digest(raw):
-    return hmac.digest(
-        settings.jwt_secret.get_secret_value().encode(),
-        ("developer:" + raw).encode(),
-        "sha256",
-    ).hex()
-
-
-@router.get("/keys")
-async def keys(u: CurrentUser):
-    async with db() as s:
-        return await s.rows(
-            """SELECT id,name,scope,created_at,expires_at,last_used,calls,expires_at<=now() AS expired
-            FROM developer_keys WHERE owner_id=:u ORDER BY created_at DESC""",
-            u=u["id"],
-        )
-
-
-@router.delete("/keys/{kid}")
-async def revoke(kid: UUID, u: CurrentUser):
-    async with db() as s:
-        return required(
-            await s.one(
-                "DELETE FROM developer_keys WHERE id=:k AND owner_id=:u RETURNING id",
-                k=kid,
-                u=u["id"],
-            )
-        )
-
-
-async def authorize(request, pages):
-    token = request.headers.get("x-api-key", "")
-    if not re.fullmatch(r"dm_[A-Za-z0-9_-]{43}", token):
-        raise HTTPException(401, "A valid developer key is required.")
-    async with db() as s:
-        row = await s.one(
-            "SELECT dm_key(:digest,:pages) AS uid", digest=digest(token), pages=pages
-        )
-    if not row.get("uid"):
-        raise HTTPException(401, "Invalid, expired or insufficient key.")
-    await limit("developer", str(row["uid"]), 30)
-    return row["uid"]
-
-
-@router.get("/developer/documents")
-async def documents(request: Request, offset: int = Query(0, ge=0, le=1000000)):
-    uid = await authorize(request, False)
-    async with db(uid) as s:
-        rows = await s.rows(
-            """SELECT id,filename,page_count,created_at FROM documents
-          WHERE user_id=:u AND status='ready' ORDER BY created_at DESC,id LIMIT 51 OFFSET :offset""",
-            u=uid,
-            offset=offset,
-        )
-        return {"items": rows[:50], "more": len(rows) > 50}
-
-
-@router.get("/developer/documents/{did}/pages/{number}")
-async def page(request: Request, did: UUID, number: int = Path(ge=1, le=300)):
-    uid = await authorize(request, True)
-    async with db(uid) as s:
-        return required(
-            await s.one(
-                """SELECT p.page_number,p.content FROM document_pages p
-          JOIN documents d ON d.id=p.document_id AND d.user_id=p.user_id
-          WHERE p.user_id=:u AND d.id=:d AND d.status='ready' AND p.page_number=:n""",
-                u=uid,
-                d=did,
-                n=number,
-            )
-        )

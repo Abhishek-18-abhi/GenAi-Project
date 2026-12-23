@@ -1484,7 +1484,7 @@ function profile(proof = null) {
     "",
     `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="logout">Sign out</button></div></div>
  <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
- <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces, API keys and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+ <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
  <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
  <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
  <button class="danger" type="submit">Permanently delete account</button></form></details>`,

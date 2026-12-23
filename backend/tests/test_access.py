@@ -7,13 +7,37 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from app.api.v1 import access, auth
+from app.api.v1 import auth
+from app import main as main_module
 from app.core.config import settings
 from app.core.database import engine
 from app.main import app
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from starlette.requests import Request
+
+
+def test_developer_key_routes_are_removed(monkeypatch):
+    async def no_rate_limit(_request):
+        return None
+
+    monkeypatch.setattr(main_module, "by_ip", no_rate_limit)
+    client = TestClient(app, raise_server_exceptions=False)
+    routes = [
+        ("GET", "/api/v1/keys"),
+        ("POST", "/api/v1/keys"),
+        ("DELETE", "/api/v1/keys/00000000-0000-0000-0000-000000000001"),
+        ("GET", "/api/v1/developer/documents"),
+        (
+            "GET",
+            "/api/v1/developer/documents/00000000-0000-0000-0000-000000000001/pages/1",
+        ),
+    ]
+    for method, path in routes:
+        assert client.request(method, path).status_code == 404
+        assert client.request(
+            method, path, headers={"X-API-Key": "dm_" + "a" * 43}
+        ).status_code == 404
 
 
 def test_google_binding(monkeypatch):
@@ -162,37 +186,21 @@ def test_access(monkeypatch, tmp_path):
             api(b, docs + private + "/pages/1", status=404)
             api(b, docs + did, "DELETE", 404)
             api(b, path, "DELETE", 404)
-            api(a, "keys", "POST", 405, name="list")
-
-            # Previously issued read-only keys remain revocable until expiry.
-            def existing_key(scope):
-                raw = "dm_" + secrets.token_urlsafe(32)
-                kid = conn.execute(
-                    """INSERT INTO developer_keys(owner_id,name,digest,scope,expires_at)
-                VALUES(%s,'fixture',%s,%s,now()+interval '1 day') RETURNING id""",
-                    (uid, access.digest(raw), scope),
-                ).fetchone()[0]
-                return {"key": raw, "id": str(kid)}
-
-            key = existing_key("metadata")
-            head = {"X-API-Key": key["key"]}
-            route = "developer/documents"
-            assert len(api(head, route)["items"]) == 2
-            api(head, route + "/" + did + "/pages/1", status=401)
-            api(head, "auth/me", status=401)
-            api(b, "keys/" + key["id"], "DELETE", 404)
-            conn.execute(
-                "UPDATE developer_keys SET expires_at=now()-interval '1 minute' WHERE id=%s",
-                (key["id"],),
-            )
-            api(head, route, status=401)
-            api(a, "keys/" + key["id"], "DELETE")
-            api(head, route, status=401)
-            new = existing_key("pages")
-            head = {"X-API-Key": new["key"]}
-            assert api(head, route + "/" + did + "/pages/1")["content"] == "sample"
-            api(head, route + "/" + foreign + "/pages/1", status=404)
-            assert new["key"] not in str(api(a, "keys"))
+            for method, route in (
+                ("GET", "keys"),
+                ("POST", "keys"),
+                ("DELETE", "keys/00000000-0000-0000-0000-000000000001"),
+                ("GET", "developer/documents"),
+                (
+                    "GET",
+                    "developer/documents/" + did + "/pages/1",
+                ),
+            ):
+                api(a, route, method, 404)
+            legacy = {"X-API-Key": "dm_" + secrets.token_urlsafe(32)}
+            api(legacy, "developer/documents", status=404)
+            api(legacy, "developer/documents/" + did + "/pages/1", status=404)
+            api(legacy, "auth/me", status=401)
             api(a, docs + did, "DELETE")
             api(b, page, status=404)
             api(a, docs + did, "POST")
@@ -220,8 +228,7 @@ def test_access(monkeypatch, tmp_path):
                     password=password,
                     confirmation="DELETE",
                 )
-            api(head, route, status=401)
-            for name in ("workspaces", "workspace_docs", "developer_keys"):
+            for name in ("workspaces", "workspace_docs"):
                 assert not conn.execute(
                     "SELECT 1 FROM " + name + " WHERE owner_id=%s", (uid,)
                 ).fetchone()

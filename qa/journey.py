@@ -294,11 +294,8 @@ with sync_playwright() as playwright:
         p.get_by_text("Sample group", exact=False).first.wait_for()
         shot("24_workspace")
         p.click("#profile")
-        p.wait_for_selector("#keys")
+        p.wait_for_selector("#erase")
         shot("25_profile")
-        p.click("#keys")
-        p.wait_for_selector("#makeKey")
-        shot("26_keys")
         nav("Library", "#list .item")
         uid = db.execute("select id from users where email=%s", (email,)).fetchone()[0]
         p.set_viewport_size({"width": 390, "height": 844})

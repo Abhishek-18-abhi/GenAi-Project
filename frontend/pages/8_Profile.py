@@ -10,7 +10,7 @@ if st.button("Sign out of this session"):
 
 with st.expander("Delete my account and all data"):
     st.warning(
-        "Permanently remove your login, PDFs, vectors, chats, workspaces, API keys, usage and receipts. Cancel recurring billing or checkout first and save receipts. Remaining access ends immediately."
+        "Permanently remove your login, PDFs, vectors, chats, workspaces, usage and receipts. Cancel recurring billing or checkout first and save receipts. Remaining access ends immediately."
     )
     st.caption(
         "If you signed up with Google and have no password, use the web demo to confirm your identity."
