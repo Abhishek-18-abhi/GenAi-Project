@@ -1,0 +1,143 @@
+{
+  "regression": {
+    "apollo": [
+      [
+        "Where was the space vehicle launched from?",
+        "Kennedy Space Center",
+        12
+      ],
+      [
+        "Who was the Command Module Pilot?",
+        "Michael Collins",
+        12
+      ],
+      [
+        "When was the spacecraft inserted into lunar orbit?",
+        "76 hours",
+        12
+      ]
+    ],
+    "paper": [
+      [
+        "How deep were the residual nets evaluated on the ImageNet dataset?",
+        "152",
+        1
+      ],
+      [
+        "What error did the ensemble achieve on the ImageNet test set?",
+        "3.57",
+        1
+      ],
+      [
+        "What classification task did the result win?",
+        "ILSVRC 2015",
+        1
+      ],
+      [
+        "What problem is addressed by introducing the deep residual learning framework?",
+        "degradation",
+        2
+      ]
+    ],
+    "tables": [
+      [
+        "What is the taxable income in the married couple example?",
+        "25,300",
+        65
+      ],
+      [
+        "What amount is shown at the intersection for the married couple filing jointly in the example?",
+        "2,599",
+        65
+      ],
+      [
+        "In the tax table, what single amount appears for at least 3,000 but less than 3,050?",
+        "303",
+        66
+      ]
+    ]
+  },
+  "real-layout": {
+    "apollo": [
+      [
+        "What was the purpose of the Apollo 11 mission?",
+        "land men",
+        12
+      ],
+      [
+        "When were the two spacecraft undocked?",
+        "100 hours",
+        12
+      ],
+      [
+        "How many pounds of lunar surface material were collected?",
+        "Forty-seven",
+        13
+      ],
+      [
+        "When did the ascent stage lift off the surface?",
+        "124-1/4",
+        13
+      ],
+      [
+        "Where did the command module land?",
+        "Pacific",
+        13
+      ]
+    ],
+    "paper": [
+      [
+        "What organization is listed under the authors?",
+        "Microsoft Research",
+        1
+      ],
+      [
+        "How many layers are mentioned in the analysis on CIFAR-10?",
+        "1000",
+        1
+      ],
+      [
+        "How much deeper than VGG nets were the residual nets?",
+        "8",
+        1
+      ],
+      [
+        "What do the stacked nonlinear layers fit instead of the original mapping?",
+        "residual",
+        2
+      ],
+      [
+        "What does Figure 2 illustrate?",
+        "building block",
+        2
+      ]
+    ],
+    "tables": [
+      [
+        "What single amount appears for at least 4000 but less than 4050?",
+        "403",
+        66
+      ],
+      [
+        "What head of household amount appears for at least 8,000 but less than 8,050?",
+        "803",
+        66
+      ],
+      [
+        "What single amount appears for at least 12,000 but less than 12,050?",
+        "1,223",
+        67
+      ],
+      [
+        "What married filing jointly amount appears for at least 15,000 but less than 15,050?",
+        "1,503",
+        67
+      ],
+      [
+        "What married filing separately amount appears for at least 25,300 but less than 25,350?",
+        "2,819",
+        65
+      ]
+    ]
+  }
+}

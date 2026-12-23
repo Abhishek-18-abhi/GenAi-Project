@@ -25,3 +25,18 @@ def test_focus_never_joins_two_columns():
         "The ensemble achieved excellent results.\n\n\nA different test error is shown."
     )
     assert focus(text, {"ensemble": 3, "error": 1})[1] == text.splitlines()[0]
+
+
+def test_depth_field_requires_a_measurement(monkeypatch):
+    from app.services import ranking
+
+    monkeypatch.setattr(ranking, "embed", lambda texts: [[0.83] for _ in texts])
+    source = "The network is deep. The network has a depth of 42 layers."
+    rows = [
+        dict(page=1, content=source, score=0.8, rrf=0.03, document_id=1),
+        dict(
+            page=2, content="The network is deep.", score=0.9, rrf=0.03, document_id=1
+        ),
+    ]
+    ranked = rerank("How deep is the network?", [1], rows, 0.48, 0.53)
+    assert len(ranked) == 1 and "42 layers" in ranked[0]["excerpt"]

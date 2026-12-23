@@ -165,6 +165,8 @@ def attribute_supported(question, passage):
         {"taxable", "income"} <= evidence and _PRICE.search(passage)
     ):
         return False
+    if "how deep" in question.casefold() and not re.search(r"\d", passage):
+        return False
     # A start time alone does not establish elapsed time.
     if re.search(
         r"\b(duration|how long\b.*?\b(?:last|take|valid|remain|dry|wait|expire|stay|used))\b",
@@ -214,6 +216,8 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
     identifiers = set(re.findall(r"\b[a-z]{1,12}[-_]\d+\b", question.casefold()))
     counts = Counter(w for r in rows for w in concepts(r["content"]) if w in words)
     weights = {w: 1 + log((len(rows) + 1) / (1 + counts[w])) for w in words}
+    if "how deep" in question.casefold():
+        weights["depth"] = weights.pop("deep", 1)
     pair = bounds(question)
     excerpts = [
         range_focus(r["content"], question, pair)
@@ -230,6 +234,7 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
     # BGE uses a short passage on the second pass, independent of the stored chunk mean.
     vectors = embed([value for _, value in excerpts])
     ranked = []
+    columns = any("\n\n\n" in row["content"] for row in rows)
     for row, (offset, value), other in zip(rows, excerpts, vectors, strict=True):
         similarity = sum(x * y for x, y in zip(vector, other, strict=True))
         if (
@@ -248,7 +253,14 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
             continue
         if any(w.isdigit() and w not in available for w in words):
             continue
-        phrase = len(words) > 1 and " ".join(terms(question)) in " ".join(tokens(value))
+        # Prefer a contiguous multi-word field to unrelated hits in adjacent sentences.
+        phrase_text = " ".join(tokens(value))
+        phrase = len(words) > 1 and " ".join(terms(question)) in phrase_text
+        if columns and not phrase:
+            phrase = any(
+                len(a) > 3 and len(b) > 3 and f"{a} {b}" in phrase_text
+                for a, b in zip(words, words[1:])
+            )
         affinity = 0.74 * similarity + 0.26 * (row["score"] or 0)
         relevance = (
             0.66 * affinity + 0.25 * coverage + 0.05 * phrase + 0.04 * row["rrf"] * 30.5
