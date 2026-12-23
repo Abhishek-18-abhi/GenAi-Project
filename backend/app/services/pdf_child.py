@@ -63,7 +63,80 @@ def clean(cell):
     return " ".join((cell or "").split())
 
 
+def range_tables(page):
+    """Recover repeated six-column filing grids, including unruled sample tables."""
+    words = page.get_text("words")
+    if not any(w[4].lower() == "least" for w in words):
+        return []
+    numeric = sorted(
+        (w for w in words if re.fullmatch(r"\d[\d,]*", w[4])), key=lambda w: w[1]
+    )
+    bands = []
+    for word in numeric:
+        if not bands or word[1] - bands[-1][0][1] > 1:
+            bands.append([])
+        bands[-1].append(word)
+    result = []
+    for x, y, _, _, label, *_ in words:
+        if label.lower() != "single":
+            continue
+        # Infer cell pitch from adjacent headings, then verify the printed order.
+        headers = [
+            w
+            for w in words
+            if abs(w[1] - y) < 1 and w[0] > x and w[4].lower() == "married"
+        ]
+        if len(headers) < 2:
+            continue
+        a, b = sorted(w[0] for w in headers)[:2]
+        step = b - a
+        if not 0.7 * step < a - x < 1.3 * step:
+            continue
+        left = x - 2.3 * step
+        right = x + 3.85 * step
+        cells = [[] for _ in range(6)]
+        for word in words:
+            if left <= word[0] < right and y - 1 <= word[1] < y + step:
+                col = round((word[0] - x) / step) + 2
+                if 0 <= col < 6:
+                    cells[col].append((word[1], word[0], word[4]))
+        names = [
+            "".join(w[2] for w in sorted(c)).casefold().replace("-", "") for c in cells
+        ]
+        if not all(
+            k in name
+            for k, name in zip(
+                ("atleast", "lessthan", "single", "jointly", "separately", "household"),
+                names,
+                strict=True,
+            )
+        ):
+            continue
+        lines = []
+        for band in bands:
+            if band[0][1] <= y + step:
+                continue
+            if lines and band[0][1] - lines[-1][1].y1 > step * 1.5:
+                break
+            row = sorted(w for w in band if left <= (w[0] + w[2]) / 2 < right)
+            if len(row) != 6 or any(
+                not 0.5 * step < v[2] - u[2] < 1.5 * step for u, v in zip(row, row[1:])
+            ):
+                continue
+            rect = pdf.Rect(row[0][:4])
+            for w in row[1:]:
+                rect |= pdf.Rect(w[:4])
+            header = "At least | Less than | Single | Married filing jointly | Married filing separately | Head of household"
+            lines.append((header + " :: " + " | ".join(w[4] for w in row), rect))
+        if len(lines) >= 2:
+            result.append((pdf.Rect(left, y - 1, right, lines[-1][1].y1), lines))
+    return result
+
+
 def table_rows(page):
+    grids = range_tables(page)
+    if grids:
+        return grids
     # Only interpret rectangular grids. Do not treat prose columns as tabular data.
     if not page.get_drawings():
         return []

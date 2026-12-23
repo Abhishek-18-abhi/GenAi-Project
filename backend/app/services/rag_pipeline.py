@@ -11,7 +11,7 @@ from ..llm.base import LLMProvider, Usage
 from ..schemas.requests import Question
 from . import hindi
 from .embeddings import embed
-from .ranking import fuse, lexical_query, rerank
+from .ranking import bounds, fuse, lexical_query, rerank
 from .tools import facts
 from .untrusted import screened
 from .vector_store import search
@@ -104,7 +104,9 @@ async def retrieve(
         text = "Where is " + " ".join(location) + "?"
     vector = (await asyncio.to_thread(embed, [text], True))[0]
     dense, sparse = await search(uid, q.document_id, vector, lexical_query(text))
-    candidates = fuse(dense, sparse)
+    candidates = fuse(
+        dense, sparse, limit=len(dense) + len(sparse) if bounds(text) else 12
+    )
     if location:
         subject, candidates = hindi.resolve(location, candidates)
         if not subject:

@@ -26,7 +26,39 @@ def terms(text):
     )[:32]
 
 
+def bounds(question):
+    match = re.search(
+        r"\bat least\s+[$]?(\d[\d,]*)\s*(?:but|and)?\s*less than\s+[$]?(\d[\d,]*)\b",
+        question,
+        re.I,
+    )
+    if match:
+        return tuple(n.replace(",", "") for n in match.groups())
+
+
+def range_focus(content, question, pair):
+    ignore = STOP | set(
+        "at least but less than table tax amount appears shown value range income taxable row column".split()
+    )
+    field = {w for w in tokens(question) if not w.isdigit() and w not in ignore}
+    for line in re.finditer(r"^.+? :: .+$", content, re.M):
+        header, values = line[0].split(" :: ", 1)
+        columns = [set(tokens(s)) for s in header.split("|")]
+        cells = [s.strip().replace(",", "").lstrip("$") for s in values.split("|")]
+        if len(columns) != len(cells) or len(cells) < 3 or tuple(cells[:2]) != pair:
+            continue
+        if not {"at", "least"} <= columns[0] or not {"less", "than"} <= columns[1]:
+            continue
+        matches = [i for i, c in enumerate(columns) if field and field <= c]
+        if len(matches) == 1 and cells[matches[0]].isdigit():
+            return line.start(), line[0]
+    return 0, ""
+
+
 def lexical_query(question):
+    pair = bounds(question)
+    if pair and all(len(n) <= 15 for n in pair):
+        return " OR ".join('"' + n + '"' for n in (pair[1], f"{int(pair[1]):,}"))
     return " OR ".join('"' + word + '"' for word in terms(question))
 
 
@@ -123,6 +155,14 @@ def attribute_supported(question, passage):
     """A subject match is insufficient when the requested field is absent."""
     query = concepts(question)
     evidence = concepts(passage)
+    if "example" in query and (
+        "example" not in evidence and not _PRICE.search(passage)
+    ):
+        return False
+    if {"taxable", "income"} <= query and not (
+        {"taxable", "income"} <= evidence and _PRICE.search(passage)
+    ):
+        return False
     # A start time alone does not establish elapsed time.
     if re.search(
         r"\b(duration|how long\b.*?\b(?:last|take|valid|remain|dry|wait|expire|stay|used))\b",
@@ -172,7 +212,19 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
     identifiers = set(re.findall(r"\b[a-z]{1,12}[-_]\d+\b", question.casefold()))
     counts = Counter(w for r in rows for w in concepts(r["content"]) if w in words)
     weights = {w: 1 + log((len(rows) + 1) / (1 + counts[w])) for w in words}
-    excerpts = [focus(r["content"], weights) for r in rows]
+    pair = bounds(question)
+    excerpts = [
+        range_focus(r["content"], question, pair)
+        if pair
+        else focus(r["content"], weights)
+        for r in rows
+    ]
+    if pair:
+        return [
+            dict(row, excerpt=value, offset=offset, relevance=1.0)
+            for row, (offset, value) in zip(rows, excerpts, strict=True)
+            if value and screened(value) == value
+        ][:1]
     # BGE uses a short passage on the second pass, independent of the stored chunk mean.
     vectors = embed([value for _, value in excerpts])
     ranked = []
