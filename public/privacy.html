@@ -45,10 +45,17 @@
       </p>
       <h2>AI and translations</h2>
       <p>
-        Chat processes questions, recent messages and selected excerpts.
-        Summaries may process the full text. The hosted local model runs inside
-        the application. If the operator configures an external model, relevant
-        text is sent to that provider, possibly through Vercel AI Gateway.
+        Chat sends the question, up to four recent messages and selected,
+        screened document excerpts to the configured model. Question
+        translation can also send the question to that model. Summaries may
+        process the document text. In local development, the default model is
+        Qwen2.5-1.5B-Instruct running on the application computer. The hosted
+        Vercel app sends this content through Vercel AI Gateway to
+        google/gemini-3.1-flash-lite. Operators can configure other direct
+        providers locally. Provider services may process and retain requests
+        under their own terms. If generation is unavailable, the app may show
+        screened source extracts instead. Embeddings are produced by the local
+        CPU BGE model; the hosted deployment bundles its quantized ONNX files.
         Browser translation of English quotes uses on-device language packs.
       </p>
       <h2>Usage and payments</h2>
@@ -62,7 +69,10 @@
       <p>
         When billing is enabled, Razorpay handles checkout. DocuMind stores
         subscription details, payment identifiers, amounts, currency and status
-        to provide access and receipts.
+        to provide access and receipts. When billing is disabled, choosing Pro
+        only opens a plan review and a browser-only checkout simulator. The
+        simulator sends no payment request, does not change the plan and does
+        not charge money.
       </p>
       <h2>Remove your information</h2>
       <p>
