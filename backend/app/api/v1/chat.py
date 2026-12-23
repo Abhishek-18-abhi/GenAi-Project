@@ -168,7 +168,7 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
                     reply=reply,
                     refs=json.dumps(refs),
                     tokens=stats.tokens,
-                    model=llm.model,
+                    model="extractive" if stats.extractive else llm.model,
                 )
                 await s.rows(
                     "UPDATE conversations SET updated_at=now() WHERE id=:cid AND user_id=:uid",
@@ -193,6 +193,8 @@ async def chat(body: Question, u: CurrentUser) -> StreamingResponse:
             and body.language != "English"
             and getattr(llm, "extractive_chat", False)
             else None,
+            conversation_id=cid,
+            title=body.question[:70] if body.conversation_id is None else None,
             citations=refs,
             followups=followups(refs),
         )

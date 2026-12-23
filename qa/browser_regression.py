@@ -74,7 +74,8 @@ def check(browser):
             threads.clear()
             route.fulfill(json={"ok": True})
         elif name == "documents/sample/pages/1":
-            assert parse_qs(urlsplit(req.url).query) == {
+            params = parse_qs(urlsplit(req.url).query)
+            assert params == {"format": ["image"]} or params == {
                 "format": ["image"],
                 "chunk_id": ["chunk"],
                 "offset": ["5"],
@@ -92,7 +93,7 @@ def check(browser):
         elif name == "chat" and req.method == "POST":
             questions.append(req.post_data_json)
             route.fulfill(
-                body='{"delta":"Beside the gate [1]."}\n{"followups":["Which gate?"]}\n',
+                body='{"delta":"Beside the gate [1]."}\n{"conversation_id":"a","citations":[],"title":"Gate chat","followups":["Which gate?"]}\n',
                 content_type="application/x-ndjson",
             )
         elif name == "summaries/sample":
@@ -116,6 +117,7 @@ def check(browser):
     const fetchReal=window.fetch;
     window.fetch=async (...args)=>{
       const response=await fetchReal(...args);
+      if(args[0].includes("chunk_id=")) await new Promise(resolve=>window.showHighlight=resolve);
       if(args[0].endsWith('/documents') && !window.releaseDocs)
         await new Promise(resolve=>window.releaseDocs=resolve);
       return response;
@@ -178,6 +180,9 @@ def check(browser):
     page.locator("article .citation").first.click()
     expect(page.locator("#page-number")).to_have_text("1 / 1")
     page.wait_for_function("document.getElementById('page-image').naturalWidth > 0")
+    expect(page.locator("#page-state")).to_contain_text("Locating")
+    page.evaluate("window.showHighlight()")
+    expect(page.locator("#page-state")).to_have_text("")
     page.click("#dismiss")
     verify_exports("The box is beside the gate.")
     assert not page.locator("article details").evaluate("item=>item.open")
@@ -194,6 +199,7 @@ def check(browser):
     page.fill("#question", "¿Dónde está la caja?")
     page.click("#ask button")
     expect(page.locator("#suggest")).to_contain_text("Which gate?")
+    expect(page.locator("#chatTitle")).to_have_text("Gate chat")
     expect(page.locator("#question")).to_have_value("")
     expect(page.locator("#question")).to_be_focused()
     assert questions[-1]["search_translation"] == "Where is the box?"

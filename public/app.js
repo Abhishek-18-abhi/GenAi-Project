@@ -497,9 +497,9 @@ function openCitation(ref) {
   let page = ref.page,
     count = page,
     url = "";
-  function path(n, type) {
+  function path(n, type, highlight = true) {
     const params = new URLSearchParams({ format: type });
-    if (n === ref.page) {
+    if (highlight && n === ref.page) {
       params.set("chunk_id", ref.chunk_id);
       params.set("offset", ref.offset);
       params.set("length", Array.from(ref.snippet).length);
@@ -516,6 +516,24 @@ function openCitation(ref) {
   async function load(n) {
     buttons(true);
     state.textContent = "Opening page " + n + "…";
+    // A slow scan can display the authorized page before OCR finishes.
+    let settled = false;
+    const preview = n === ref.page && setTimeout(async () => {
+      if (settled || !dialog.open) return;
+      try {
+        const response = await api(path(n, "image", false), "GET", null, true, false);
+        const blob = await response.blob();
+        if (settled || !dialog.open) return;
+        if (url) URL.revokeObjectURL(url);
+        image.src = url = URL.createObjectURL(blob);
+        image.alt = ref.document + ", page " + n;
+        image.hidden = false;
+        page = n;
+        count = Number(response.headers.get("X-Page-Count"));
+        $("page-number").textContent = page + " / " + count;
+        state.textContent = "Locating the highlighted passage\u2026";
+      } catch { /* Primary request reports any error. */ }
+    }, 450);
     try {
       const response = await api(path(n, "image"), "GET", null, true);
       const blob = await response.blob();
@@ -540,6 +558,8 @@ function openCitation(ref) {
     } catch (error) {
       state.textContent = error.message;
     } finally {
+      settled = true;
+      if (preview) clearTimeout(preview);
       if (dialog.open) buttons(false);
     }
   }
@@ -687,9 +707,10 @@ async function chat(
   translateLatest = false,
   sourceLang = "Original",
   draftInput = null,
+  saved = null,
 ) {
   const view = ++viewVersion;
-  const [ready, allThreads, messages] = await Promise.all([
+  const [ready, allThreads, messages] = saved || await Promise.all([
     sources(view), api("chat"), cid ? api("chat/" + cid) : [],
   ]);
   if (!ready) return;
@@ -908,7 +929,8 @@ async function chat(
     let text = "",
       next = cid,
       translateLatest = false,
-      suggestions = [];
+      suggestions = [],
+      committed = null;
     try {
       const response = await api(
         "chat",
@@ -946,11 +968,21 @@ async function chat(
           if (event.conversation_id) next = event.conversation_id;
           if (event.translate_from === "en") translateLatest = true;
           if (event.followups) suggestions = event.followups;
+          if (Array.isArray(event.citations)) committed = event;
         }
       }
       if (!text) throw Error("The model returned an empty response.");
       if (answer.isConnected) {
-        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage, input);
+        // The final event follows the database commit. Use it instead of refetching
+        // the library, history and every message after each answer.
+        const savedTurn = committed && next ? [
+          true,
+          [selected || { id: next, document_id: did || null, title: committed.title || question.slice(0, 70) },
+            ...allThreads.filter(t => t.id !== next)],
+          [...messages, { role: "user", content: question },
+            { role: "assistant", content: text, citations: committed.citations }],
+        ] : null;
+        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage, input, savedTurn);
       }
     } catch (err) {
       answer.textContent = err.message;
