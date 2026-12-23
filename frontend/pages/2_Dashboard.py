@@ -1,11 +1,19 @@
 import streamlit as st
-from utils.api_client import api
+from utils.api_client import api, upload_pdf
 
-title, action = st.columns([4, 1], vertical_alignment="center")
-title.title("Document library")
-if action.button("Upload PDF", icon=":material/add:", type="primary"):
-    st.switch_page("pages/3_Upload.py")
+st.title("Document library")
 plan = api("GET", "usage")["usage"]
+with st.expander("Upload a PDF"):
+    st.caption(
+        f"{plan['name']} plan · Up to {plan['max_mb']} MB and {plan['max_pages']} pages per document"
+    )
+    file = st.file_uploader("Choose a PDF with text or an English scan", type=["pdf"])
+    if st.button("Add to library", type="primary", disabled=file is None):
+        if file.size > plan["max_mb"] * 1024**2:
+            st.error("This PDF exceeds your plan's size limit.")
+        else:
+            upload_pdf(file.name, file.getvalue())
+            st.rerun()
 cols = st.columns(3)
 cols[0].metric(
     "Uploads this month", f"{plan['documents_processed']} / {plan['monthly_documents']}"

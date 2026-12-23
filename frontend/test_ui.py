@@ -124,8 +124,9 @@ def test_navigation() -> None:
         assert "tokens" in ui.session_state
         ui.switch_page("app.py").run()
         assert not ui.exception and ui.title[0].value == "Document library"
+        assert any(widget.label == "Choose a PDF with text or an English scan" for widget in ui.get("file_uploader"))
+        assert not any("Upload" in str(nav) for nav in ui.get("navigation"))
         for page in [
-            "3_Upload",
             "4_Chat",
             "5_Summaries",
             "6_Billing",

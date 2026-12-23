@@ -3,9 +3,18 @@
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.database import db
+from ...core.health import check_runtime_role
 from ...core.security import CurrentUser
 
 router = APIRouter()
+
+
+@router.get("/admin/health")
+async def health(u: CurrentUser) -> dict:
+    if u["role"] != "admin":
+        raise HTTPException(403, "Administrator access required.")
+    role = await check_runtime_role()
+    return {"status": "ok", "runtime_role": role}
 
 
 @router.get("/admin")

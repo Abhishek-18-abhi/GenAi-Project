@@ -31,6 +31,11 @@ from .services.limits import by_ip
 @asynccontextmanager
 async def lifespan(app):
     worker = None
+    role_check = None
+    if not os.getenv("TEST_NEON"):
+        from .core.health import check_runtime_role
+
+        role_check = asyncio.create_task(check_runtime_role())
     if not os.getenv("VERCEL") and not os.getenv("TEST_NEON"):
         from .workers.ingestion import poll
 
@@ -41,6 +46,9 @@ async def lifespan(app):
         if worker:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
+        if role_check:
+            role_check.cancel()
+            await asyncio.gather(role_check, return_exceptions=True)
 
 
 app = FastAPI(title="DocuMind AI", version="1.0", lifespan=lifespan)
@@ -168,10 +176,7 @@ async def recover(request: Request):
 
 @app.get("/health")
 async def health() -> dict:
-    async with db() as s:
-        return await s.one(
-            "SELECT current_database() AS database,version_num AS migration FROM alembic_version"
-        )
+    return {"status": "ok"}
 
 
 for module in [access, auth, documents, chat, summaries, tools, billing, admin]:

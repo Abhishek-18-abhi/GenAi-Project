@@ -23,7 +23,6 @@ else:
         st.Page(
             "pages/2_Dashboard.py", title="Library", icon=":material/library_books:"
         ),
-        st.Page("pages/3_Upload.py", title="Upload", icon=":material/upload_file:"),
         st.Page("pages/4_Chat.py", title="Chat", icon=":material/forum:"),
         st.Page("pages/5_Summaries.py", title="Summaries", icon=":material/subject:"),
     ]
