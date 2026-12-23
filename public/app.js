@@ -252,7 +252,6 @@ async function start() {
   click("profile", () => profile());
   const links = {
     Library: library,
-    Upload: upload,
     Chat: chat,
     Summaries: summaries,
     Tools: tools,
@@ -384,7 +383,7 @@ async function upload() {
   const { usage: u } = await api("usage");
   if (view !== viewVersion) return;
   show(
-    "Upload",
+    "Library",
     `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Choose an unlocked PDF. English scans are read with OCR.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
   );
   form("fileform", async () => {

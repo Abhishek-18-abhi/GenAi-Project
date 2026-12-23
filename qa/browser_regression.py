@@ -141,7 +141,7 @@ def check(browser):
         with pymupdf.open(stream=printed, filetype="pdf") as pdf:
             content = " ".join(" ".join(p.get_text() for p in pdf).split())
             assert expected in content and "Question language" not in content
-            assert "Upload Chat Summaries Tools" not in content
+            assert "Library Chat Summaries Tools" not in content
         page.evaluate("window.dispatchEvent(new Event('afterprint'))")
 
         return printed
@@ -154,6 +154,11 @@ def check(browser):
         "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
     )
     expect(page.locator("h1")).to_have_text("Service overview")
+    expect(page.locator("nav").get_by_text("Upload", exact=True)).to_have_count(0)
+    nav("Library")
+    page.click("#add")
+    expect(page.locator("#fileform")).to_be_visible()
+    expect(page.locator("nav .active")).to_have_text("Library")
     nav("Chat")
     page.select_option("#thread", "a")
     page.once("dialog", lambda d: d.accept("  Revised  "))
