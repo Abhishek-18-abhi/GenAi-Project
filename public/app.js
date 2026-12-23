@@ -687,6 +687,7 @@ async function chat(
   simple = false,
   translateLatest = false,
   sourceLang = "Original",
+  draftInput = null,
 ) {
   const view = ++viewVersion;
   const [ready, allThreads, messages] = await Promise.all([
@@ -711,6 +712,11 @@ async function chat(
  <div id="turns"></div><div class="actions" id="suggest"></div>
  <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary">Send</button></form>`,
   );
+  if (draftInput) {
+    $("question").value = draftInput.value;
+    $("question").focus({ preventScroll: true });
+    $("ask").scrollIntoView({ block: "end" });
+  }
   $("sourceLang").onchange = () => {
     $("translationBox").hidden = $("sourceLang").value === "Original";
     $("translation").value = "";
@@ -804,8 +810,13 @@ async function chat(
     $("suggest").append(b);
   }
   form("ask", async () => {
-    const question = $("question").value.trim();
-    if (!question) return;
+    const input = $("question");
+    const question = input.value.trim();
+    if (!question || input.dataset.sending) return;
+    input.dataset.sending = "1";
+    input.value = "";
+    input.focus();
+    $("turns").querySelector(".empty")?.remove();
     const language = $("lang").value,
       questionLanguage = $("sourceLang").value,
       beginner = $("easy").checked;
@@ -862,12 +873,15 @@ async function chat(
       }
       if (!text) throw Error("The model returned an empty response.");
       if (answer.isConnected) {
-        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage);
-        $("ask")?.scrollIntoView({ block: "end" });
+        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage, input);
       }
     } catch (err) {
       answer.textContent = err.message;
+      answer.removeAttribute("id");
+      if (!input.value && !text) input.value = question;
       limitPrompt(err);
+    } finally {
+      delete input.dataset.sending;
     }
   });
 }

@@ -178,12 +178,25 @@ def check(browser):
     page.fill("#question", "¿Dónde está la caja?")
     page.click("#ask button")
     expect(page.locator("#suggest")).to_contain_text("Which gate?")
+    expect(page.locator("#question")).to_have_value("")
+    expect(page.locator("#question")).to_be_focused()
     assert questions[-1]["search_translation"] == "Where is the box?"
     assert questions[-1]["question_language"] == "Spanish"
     assert questions[-1]["question"] == "¿Dónde está la caja?"
     expect(page.locator("#translation")).to_have_value("")
     page.locator("#suggest button").first.click()
     expect(page.locator("#sourceLang")).to_have_value("Original")
+    # Type the next question in the same task, before the streamed reply can return.
+    page.locator("#ask").evaluate("""form => {
+      const input = form.querySelector("input");
+      input.value = "What are the main ideas?";
+      form.requestSubmit();
+      if (input.value || document.activeElement !== input) throw Error("Input was not reset");
+      if (document.querySelector("#turns .empty")) throw Error("Empty state still visible");
+      input.value = "Next question";
+    }""")
+    expect(page.locator("#answer")).to_have_count(0)
+    expect(page.locator("#question")).to_have_value("Next question")
     nav("Summaries")
     page.click("#summarize button[type=submit]")
     expect(page.locator("#summary")).to_have_text("Original")
