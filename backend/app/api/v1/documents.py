@@ -55,9 +55,8 @@ async def capacity(s, uid, plan, size, exclude=None):
 @router.get("")
 async def library(u: CurrentUser, q: str = "") -> list[dict]:
     uid = u["id"]
-    await dispatch(uid)
     async with db() as s:
-        return await s.rows(
+        files = await s.rows(
             """SELECT d.id,d.filename,d.page_count,d.status,d.error,d.created_at,
         coalesce(j.next_page-1,CASE WHEN d.status='ready' THEN d.page_count ELSE 0 END) processed,
         j.attempts,j.available_at,j.id IS NOT NULL AS managed,
@@ -67,6 +66,9 @@ async def library(u: CurrentUser, q: str = "") -> list[dict]:
             uid=uid,
             q=q,
         )
+    if any(d["managed"] and d["status"] in ("pending", "processing") for d in files):
+        await dispatch(uid)
+    return files
 
 
 async def enqueue(uid, name, data, intent=None):
