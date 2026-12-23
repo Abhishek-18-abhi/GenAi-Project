@@ -32,6 +32,12 @@ async def chats(u: CurrentUser) -> list[dict]:
 @router.get("/{cid}")
 async def history(cid: UUID, u: CurrentUser) -> list[dict]:
     async with db() as s:
+        if not await s.one(
+            "SELECT id FROM conversations WHERE id=:cid AND user_id=:uid",
+            cid=cid,
+            uid=u["id"],
+        ):
+            raise HTTPException(404, "Chat unavailable.")
         return await s.rows(
             """SELECT role,content,citations FROM messages WHERE user_id=:uid
             AND conversation_id=:cid ORDER BY created_at,role DESC""",

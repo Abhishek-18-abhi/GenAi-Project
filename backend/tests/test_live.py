@@ -156,7 +156,16 @@ def test_live(monkeypatch) -> None:
             assert req(
                 "PATCH", "chat/" + cid, headers=h, json={"title": "  Revised  "}
             ) == {"title": "Revised"}
-            assert not req("GET", "chat/" + cid, headers=b)
+            hidden = req("GET", "chat/" + cid, 404, headers=b)
+            assert hidden == req("GET", "chat/" + str(uuid4()), 404, headers=b)
+            with psycopg.connect(settings.database_url.get_secret_value()) as conn:
+                empty = conn.execute(
+                    """INSERT INTO conversations(user_id,title)
+                SELECT id,'Empty' FROM users WHERE email=%s RETURNING id""",
+                    (email,),
+                ).fetchone()[0]
+            assert req("GET", "chat/" + str(empty), headers=h) == []
+            req("DELETE", "chat/" + str(empty), headers=h)
             assert "Jaipur" in req("GET", "chat/" + cid, headers=h)[1]["content"]
             assert (
                 "Jaipur"
@@ -198,7 +207,7 @@ def test_live(monkeypatch) -> None:
             req("DELETE", "chat/" + cid, 404, headers=b)
             assert req("GET", "chat/" + cid, headers=h)
             req("DELETE", "chat/" + cid, headers=h)
-            assert not req("GET", "chat/" + cid, headers=h)
+            req("GET", "chat/" + cid, 404, headers=h)
             assert any(d["id"] == did for d in req("GET", "documents", headers=h))
             # Leave a separate thread in place for the PDF cascade check below.
             second = client.post("/api/v1/chat", headers=h, json=question)
@@ -249,7 +258,7 @@ def test_live(monkeypatch) -> None:
                 req("POST", "tools", 404, headers=b, json=comparison)
                 req("DELETE", resource, headers=h)
             req("DELETE", path, headers=h)
-            assert not req("GET", "chat/" + cid, headers=h)
+            req("GET", "chat/" + cid, 404, headers=h)
         finally:
             from app.core.database import engine
 
