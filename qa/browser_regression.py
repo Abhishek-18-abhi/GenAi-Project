@@ -66,7 +66,11 @@ def check(browser):
                 },
             ],
         }
-        if name == "chat/a" and req.method == "DELETE":
+        if name == "chat/a" and req.method == "PATCH":
+            assert req.post_data_json == {"title": "Revised"}
+            threads[0].update(req.post_data_json)
+            route.fulfill(json=req.post_data_json)
+        elif name == "chat/a" and req.method == "DELETE":
             threads.clear()
             route.fulfill(json={"ok": True})
         elif name == "documents/sample/pages/1":
@@ -152,6 +156,9 @@ def check(browser):
     expect(page.locator("h1")).to_have_text("Service overview")
     nav("Chat")
     page.select_option("#thread", "a")
+    page.once("dialog", lambda d: d.accept("  Revised  "))
+    page.click("#renameChat")
+    expect(page.locator("#thread option:checked")).to_have_text("Revised")
     page.locator("article .citation").first.click()
     expect(page.locator("#page-number")).to_have_text("1 / 1")
     page.wait_for_function("document.getElementById('page-image').naturalWidth > 0")
