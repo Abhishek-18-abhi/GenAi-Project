@@ -57,4 +57,3 @@ def test_pro_selection_and_simulator_are_local() -> None:
             assert not any(path in {"billing/checkout", "billing/cancel"} for _, path in requests_seen)
             next(button for button in ui.button if button.label == "Back to plans").click().run()
             assert not any("Paid upgrades" in item.value for item in ui.info)
-
