@@ -17,6 +17,8 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
 from .api.v1 import access, admin, auth, billing, chat, documents, summaries, tools
@@ -92,6 +94,12 @@ async def trace(request: Request, call_next):
         response = await call_next(request)
     except HTTPException as exc:
         response = failure(request, exc.status_code, str(exc.detail))
+    except (OperationalError, InterfaceError, PoolTimeout) as exc:
+        logger.error("%s database %s", request.state.request_id, type(exc).__name__)
+        response = failure(
+            request, 503, "Database temporarily unavailable. Please retry."
+        )
+        response.headers["Retry-After"] = "1"
     except Exception as exc:  # noqa: BLE001 - never send internal errors to clients
         logger.error("%s exception %s", request.state.request_id, type(exc).__name__)
         response = failure(request, 500, "Request failed. Please retry.")

@@ -1,6 +1,7 @@
 """Run in a disposable interpreter, without app credentials."""
 
 import json
+import os
 import sys
 import unicodedata
 
@@ -19,7 +20,7 @@ from pathlib import Path
 import pymupdf as pdf
 
 TESSDATA = str(Path(__file__).resolve().parents[1] / "tessdata")
-MAX_PIXELS = 4_000_000
+MAX_PIXELS = 1_800_000 if os.getenv("DOCUMIND_COMPACT_OCR") else 4_000_000
 
 
 def page_text(page):

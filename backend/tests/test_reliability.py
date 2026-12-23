@@ -245,3 +245,58 @@ def test_alternate_parser_reads_only_requested_page():
         timeout=24,
     )
     assert output.stdout.strip() == b"Second page only"
+
+
+def test_transient_db_error_is_sanitized(monkeypatch):
+    from app import main
+    from sqlalchemy.exc import OperationalError
+
+    async def unavailable(request):
+        raise OperationalError("private sql", {}, RuntimeError("private detail"))
+
+    monkeypatch.setattr(main, "by_ip", unavailable)
+    response = TestClient(app).get("/health")
+    assert response.status_code == 503 and response.headers["retry-after"] == "1"
+    assert "private" not in response.text
+
+
+def test_compact_scan_retry(monkeypatch):
+    import subprocess
+
+    from app.services import pdf_parser
+    from test_phase_b import scan
+
+    original = subprocess.run
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(kwargs["env"].get("DOCUMIND_COMPACT_OCR"))
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(args, 24)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(pdf_parser.subprocess, "run", run)
+    assert "4900" in pdf_parser.parse_range(scan(), 2)[0]
+    assert calls == [None, "1"]
+
+
+def test_model_failure_is_retryable(monkeypatch):
+    import hashlib
+
+    data = b"fixture"
+    monkeypatch.setattr(ingestion, "parse_range", lambda *_: ["Sample page"])
+
+    def fail(*args):
+        raise ValueError("bad model")
+
+    monkeypatch.setattr(ingestion, "embed", fail)
+    with pytest.raises(RuntimeError, match="Embedding unavailable"):
+        ingestion.process(
+            data,
+            dict(
+                checksum=hashlib.sha256(data).hexdigest(),
+                next_page=1,
+                page_count=1,
+                chars=0,
+            ),
+        )

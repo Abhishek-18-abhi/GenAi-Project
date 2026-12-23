@@ -19,7 +19,7 @@ def parse_range(data: bytes, start: int, count: int = 8, options: dict | None = 
         parser_slots.release()
 
 
-def _parse_range(data, start, count, options):
+def _parse_range(data, start, count, options, *, compact=False):
     if not data.startswith(b"%PDF-") or len(data) > 50 * 1024**2:
         raise ValueError("Invalid PDF")
     env = {
@@ -36,8 +36,11 @@ def _parse_range(data, start, count, options):
             "PYTHONHOME",
         )
     }
+    env["OMP_THREAD_LIMIT"] = "1"
     # Carry over the runtime package paths when the platform bootstraps sys.path.
     env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p and os.path.isabs(p))
+    if compact:
+        env["DOCUMIND_COMPACT_OCR"] = "1"
     try:
         proc = subprocess.run(
             [
@@ -60,6 +63,9 @@ def _parse_range(data, start, count, options):
             return proc.stdout[1:], proc.stdout[:1] == b"1"
         return json.loads(proc.stdout)
     except (subprocess.SubprocessError, ValueError) as exc:
+        if start and count and not compact and not options:
+            # Reopen a single page in a fresh bounded process after a batch failure.
+            return _parse_range(data, start, 1, None, compact=True)
         raise ValueError("PDF unreadable or exceeds safe processing limits.") from exc
 
 

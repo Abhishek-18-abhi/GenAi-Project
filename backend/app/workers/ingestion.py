@@ -111,7 +111,11 @@ def process(data, job):
     if done and not chars:
         raise ValueError("No text")
     parts = [(i + start - 1, text) for i, text in chunks(pages)]
-    vectors = embed([v for _, v in parts]) if parts else []
+    try:
+        vectors = embed([v for _, v in parts]) if parts else []
+    except (ValueError, AttributeError) as exc:
+        # Model load errors can recover on a new delivery. They do not imply a bad PDF.
+        raise RuntimeError("Embedding unavailable") from exc
     return pages, parts, vectors, chars, done
 
 
@@ -192,7 +196,12 @@ async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
                 )
         return None if done else 0
     except Exception as err:
-        log.warning("Index batch failed (%s)", type(err).__name__)
+        log.warning(
+            "Index batch failed (%s, cause=%s, page=%s)",
+            type(err).__name__,
+            type(err.__cause__).__name__,
+            job["next_page"],
+        )
         async with db(uid) as s:
             row = await s.one(
                 "SELECT * FROM ingestion_jobs WHERE user_id=:uid AND document_id=:did AND lease=:lease FOR UPDATE",
@@ -205,7 +214,15 @@ async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
                 await fail(
                     s,
                     row,
-                    "Cannot index this PDF. Check scan clarity, language and size or retry.",
+                    {
+                        "No text": "No readable text detected. Try a clearer scan or a searchable PDF.",
+                        "Checksum mismatch": "Incomplete PDF. Upload the original file again.",
+                        "Too much text": "This PDF exceeds the indexing limit. Split it into smaller files.",
+                        "PDF unreadable or exceeds safe processing limits.": "Page extraction failed. Retry or export a smaller searchable PDF.",
+                    }.get(
+                        str(err),
+                        "Indexing service unavailable. Retry this PDF in a moment.",
+                    ),
                 )
                 return None
             delay = 5 * 2 ** row["attempts"]
