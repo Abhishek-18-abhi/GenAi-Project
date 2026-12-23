@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import re
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -11,12 +12,9 @@ from ...core.config import settings as cfg
 from ...core.database import Repository, db
 from ...core.security import CurrentUser
 from ...services.billing_service import (
-    checkout_url,
     gateway,
     process,
     release_unlinked,
-    test_link,
-    test_ready,
 )
 from ...services.limits import limit
 from ...services.usage_service import usage
@@ -32,29 +30,7 @@ async def current(s: Repository, uid: UUID) -> dict:
         uid=uid,
     )
 
-    if (
-        sub
-        and sub.get("checkout_url")
-        and (
-            not cfg.billing_enabled
-            or not test_ready()
-            or not checkout_url(sub["checkout_url"])
-        )
-    ):
-        sub = {**sub, "checkout_url": None}
     return sub
-
-
-@router.post("/billing/test-checkout")
-async def create_demo(u: CurrentUser) -> dict:
-    await limit("checkout", str(u["id"]), 4)
-    return await test_link(UUID(str(u["id"])))
-
-
-@router.get("/billing/test-checkout/{link}")
-async def demo_status(link: str, u: CurrentUser) -> dict:
-    await limit("checkout-status", str(u["id"]), 15)
-    return await test_link(UUID(str(u["id"])), link)
 
 
 @router.get("/usage")
@@ -63,8 +39,7 @@ async def account(u: CurrentUser) -> dict:
         uid = u["id"]
         return {
             "usage": await usage(s, uid),
-            "billing_enabled": cfg.billing_enabled and test_ready(),
-            "test_checkout": test_ready(),
+            "billing_enabled": cfg.billing_enabled,
             "activity": await s.one(
                 """SELECT
                 ((SELECT coalesce(sum(size_bytes),0) FROM documents WHERE user_id=:uid)
@@ -93,7 +68,6 @@ async def checkout(u: CurrentUser) -> dict:
     if not (
         cfg.billing_enabled
         and cfg.razorpay_amount_minor > 0
-        and test_ready()
         and cfg.razorpay_plan_id
         and cfg.razorpay_key_secret.get_secret_value()
         and cfg.razorpay_webhook_secret.get_secret_value()
@@ -121,7 +95,12 @@ async def checkout(u: CurrentUser) -> dict:
     try:
         result = await gateway.checkout(uid)
         eid, url = result["id"], result["short_url"]
-        if not re.fullmatch(r"sub_[A-Za-z0-9]+", eid) or not checkout_url(url):
+        parsed = urlsplit(url)
+        if (
+            not re.fullmatch(r"sub_[A-Za-z0-9]+", eid)
+            or parsed.scheme != "https"
+            or not parsed.hostname
+        ):
             raise ValueError
     except Exception as exc:
         # No link has been disclosed. A crash before cleanup is handled by the TTL.

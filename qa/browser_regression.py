@@ -17,6 +17,7 @@ def check(browser):
     calls = []
     questions = []
     page_requests = []
+    test_checkout_requests = []
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
     def serve(route):
@@ -26,6 +27,8 @@ def check(browser):
             route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
             return
         name = path.removeprefix("/api/v1/")
+        if name.startswith("billing/test-checkout"):
+            test_checkout_requests.append(name)
         fixtures = {
             "auth/me": {"role": "admin", "name": "Sample"},
             "admin": {"users": 1},
@@ -33,6 +36,7 @@ def check(browser):
             "billing/receipts": {"items": [], "more": False},
             "usage": {
                 "plans": [], "subscription": {}, "activity": {}, "history": [],
+                "billing_enabled": False,
                 "usage": {
                     "documents_processed": 1,
                     "pages_processed": 1,
@@ -260,6 +264,7 @@ def check(browser):
         page.click("#demoStart")
         page.click("#" + choice)
         expect(page.locator("#demoStatus")).to_contain_text("No money was charged")
+    assert not test_checkout_requests
     page.close()
 
 

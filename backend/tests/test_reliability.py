@@ -64,8 +64,7 @@ def test_scheduled_and_checkout(monkeypatch):
     monkeypatch.setattr(settings, "neon_auth_base_url", "")
     monkeypatch.setattr(settings, "billing_enabled", True)
     monkeypatch.setattr(settings, "razorpay_amount_minor", 9900)
-    for name in ("razorpay_plan_id", "razorpay_key_id"):
-        monkeypatch.setattr(settings, name, uuid4().hex)
+    monkeypatch.setattr(settings, "razorpay_plan_id", uuid4().hex)
     monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_" + uuid4().hex)
     for name in ("razorpay_key_secret", "razorpay_webhook_secret"):
         monkeypatch.setattr(settings, name, SecretStr(uuid4().hex))

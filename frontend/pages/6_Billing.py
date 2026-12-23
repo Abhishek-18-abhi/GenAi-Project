@@ -49,23 +49,17 @@ for col, item in zip(st.columns(3), data["plans"]):
             if item["monthly_questions"]
             else "Unlimited questions subject to fair use"
         )
-st.subheader("Razorpay demo")
-st.caption("INR 1 test only. No money moves and your plan stays the same.")
-if data.get("test_checkout"):
-    st.info("Use only Razorpay test details. Never enter real payment information.")
-    if st.button("Create test checkout"):
-        st.session_state.demo_link = api("POST", "billing/test-checkout")
-    if demo := st.session_state.get("demo_link"):
-        st.link_button("Open Razorpay Test Mode", demo["url"])
-        if st.button("Check test status"):
-            result = api("GET", "billing/test-checkout/" + demo["id"])
-            st.write("Test payment status", result["status"])
-else:
-    with st.expander("Try simulated checkout"):
-        st.caption("Simulation only. No request goes to Razorpay.")
-        for outcome in ("success", "failure", "cancellation"):
-            if st.button("Simulate " + outcome):
-                st.info("Simulated " + outcome + ". No money was charged.")
+st.subheader("Checkout simulator · TEST / SIMULATED")
+st.caption(
+    "Try simulated checkout. This browser only demonstration never contacts "
+    "Razorpay, changes your plan, or charges money."
+)
+with st.expander("Try simulated checkout · TEST / SIMULATED"):
+    for outcome in ("success", "failure", "cancellation"):
+        if st.button("Simulate " + outcome):
+            st.info(
+                "Simulated " + outcome + ". No money was charged or plan changed."
+            )
 
 if not sub and not data["billing_enabled"]:
     st.info("Paid upgrades are currently unavailable.")

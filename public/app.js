@@ -1402,7 +1402,6 @@ async function billing() {
     plans,
     subscription: s,
     billing_enabled,
-    test_checkout,
     activity,
     history,
   } = await api("usage");
@@ -1417,10 +1416,9 @@ async function billing() {
  <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}</small></div>`).join("")}</div>
  <div id="billing"></div>
  <section class="panel">
- <h2>Razorpay · ${test_checkout ? "Test Mode" : "Checkout simulator"}</h2>
- <p>INR 1 demo only. No money moves and your plan stays the same.</p>
- <p>${test_checkout ? "Use only Razorpay test details. Never enter real payment information." : "This runs in your browser without contacting Razorpay."}</p>
- <button class="primary" id="demoStart">${test_checkout ? "Create test checkout" : "Try simulated checkout"}</button>
+ <h2>Checkout simulator · TEST / SIMULATED</h2>
+ <p>Try simulated checkout. This browser only demonstration never contacts Razorpay, changes your plan, or charges money.</p>
+ <button class="primary" id="demoStart">Try simulated checkout · TEST / SIMULATED</button>
  <div class="actions" id="demoOptions"></div>
  <p role="status" id="demoStatus"></p>
  </section>
@@ -1440,24 +1438,13 @@ async function billing() {
   const options = $("demoOptions"), status = $("demoStatus");
   click("demoStart", async () => {
     status.textContent = "";
-    if (!test_checkout) {
-      options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
-      for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
-        click(id, () => {
-          options.replaceChildren();
-          status.textContent = "Simulation " + outcome + ". No money was charged.";
-          $("demoStart").hidden = false;
-          $("demoStart").focus();
-        });
-      }
-    } else {
-      const demo = await api("billing/test-checkout", "POST");
-      if (view !== viewVersion) return;
-      options.innerHTML = '<a target="_blank" rel="noopener noreferrer">Open Razorpay Test Mode</a><button id="checkDemo">Check test status</button>';
-      options.querySelector("a").href = demo.url;
-      click("checkDemo", async () => {
-        const result = await api("billing/test-checkout/" + encodeURIComponent(demo.id));
-        status.textContent = "Test payment status: " + result.status + ". No money was charged.";
+    options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
+    for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
+      click(id, () => {
+        options.replaceChildren();
+        status.textContent = "Simulation " + outcome + ". No money was charged or plan changed.";
+        $("demoStart").hidden = false;
+        $("demoStart").focus();
       });
     }
     $("demoStart").hidden = true;

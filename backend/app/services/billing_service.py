@@ -3,9 +3,7 @@
 import hashlib
 import hmac
 import json
-import re
 from typing import Protocol
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -34,78 +32,11 @@ class Billing(Protocol):
     def verify(self, raw: bytes, signature: str) -> dict: ...
 
 
-def test_ready() -> bool:
-    return bool(
-        re.fullmatch(r"rzp_test_[a-zA-Z0-9]+", cfg.razorpay_key_id)
-        and cfg.razorpay_key_secret.get_secret_value()
-    )
-
-
-def checkout_url(url: str) -> bool:
-    parsed = urlsplit(url)
-    return parsed.scheme == "https" and parsed.netloc in {
-        "rzp.io",
-        "razorpay.com",
-        "pages.razorpay.com",
-    }
-
-
-async def test_link(uid: UUID, link: str = "") -> dict:
-    """One-time INR 1 sandbox demo. Never create subscriptions or grant access."""
-    if not test_ready():
-        raise HTTPException(503, "Test checkout is unavailable.")
-    if link and not re.fullmatch(r"plink_[a-zA-Z0-9]+", link):
-        raise HTTPException(404, "Test link not found.")
-    secret = cfg.razorpay_key_secret.get_secret_value()
-    owner = hmac.new(secret.encode(), b"demo:" + uid.bytes, "sha256").hexdigest()
-    base = "https://api.razorpay.com/v1/payment_links"
-    try:
-        async with httpx.AsyncClient(
-            auth=(cfg.razorpay_key_id, secret), timeout=10
-        ) as client:
-            if link:
-                response = await client.get(base + "/" + link)
-            else:
-                response = await client.post(
-                    base,
-                    json={
-                        "amount": 100,
-                        "currency": "INR",
-                        "description": "DocuMind test only - no plan change",
-                        "notify": {"sms": False, "email": False},
-                        "reminder_enable": False,
-                        "notes": {"demo_owner": owner},
-                    },
-                )
-            response.raise_for_status()
-            data = response.json()
-        if not isinstance(data, dict) or not isinstance(data.get("notes"), dict):
-            raise ValueError
-        if data["notes"].get("demo_owner") != owner or (
-            link and data.get("id") != link
-        ):
-            raise HTTPException(404, "Test link not found.")
-        if data["amount"] != 100 or data["currency"] != "INR":
-            raise ValueError
-        if link:
-            if data["status"] not in ("created", "paid", "cancelled", "expired"):
-                raise ValueError
-            return {"status": data["status"]}
-        if not re.fullmatch(r"plink_[a-zA-Z0-9]+", data["id"]) or not checkout_url(
-            data["short_url"]
-        ):
-            raise ValueError
-        return {"id": data["id"], "url": data["short_url"]}
-    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
-        raise HTTPException(502, "Test checkout could not be reached.") from None
-
-
 class Razorpay:
     async def post(self, path: str, body: dict) -> dict:
         secret = cfg.razorpay_key_secret.get_secret_value()
         if not (
-            test_ready()
-            and secret
+            secret
             and cfg.razorpay_plan_id
             and cfg.razorpay_webhook_secret.get_secret_value()
         ):
@@ -185,6 +116,8 @@ async def process(event: dict, event_id: str, digest: str) -> None:
         )
         if not row:
             raise HTTPException(503, "Subscription pending reconciliation.")
+        if (sub.get("notes") or {}).get("account") != str(row["user_id"]):
+            raise HTTPException(403, "Subscription account does not match.")
         inserted = await s.one(
             """INSERT INTO payment_events(event_id,kind,digest,external_id,state)
         VALUES(:id,:kind,:digest,:eid,'received') ON CONFLICT DO NOTHING RETURNING event_id""",

@@ -1,50 +1,108 @@
+"""Billing boundary tests use an in-memory repository and never call Razorpay."""
+
 import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from uuid import uuid4
 
-import httpx
 import pytest
 from app.services import billing_service as billing
 from fastapi import HTTPException
-from pydantic import SecretStr
 
 
-@pytest.mark.parametrize("prefix", ["", "rzp_live_", "other_"])
-def test_refuse_non_test_keys(monkeypatch, prefix):
-    monkeypatch.setattr(
-        billing.cfg, "razorpay_key_id", prefix + uuid4().hex if prefix else ""
-    )
-    monkeypatch.setattr(billing.cfg, "razorpay_key_secret", SecretStr(uuid4().hex))
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: pytest.fail("network"))
-    for task in (billing.test_link(uuid4()), billing.gateway.checkout(uuid4())):
-        with pytest.raises(HTTPException) as exc:
-            asyncio.run(task)
-        assert exc.value.status_code == 503
+class WebhookRepo:
+    def __init__(self, uid):
+        self.uid = uid
+        self.events = {}
+        self.payment_calls = 0
+        self.states = []
+
+    async def one(self, query, **params):
+        if query.startswith("SELECT * FROM subscriptions"):
+            return {"id": "local-sub", "user_id": self.uid}
+        if query.startswith("INSERT INTO payment_events"):
+            if params["id"] in self.events:
+                return None
+            self.events[params["id"]] = params["digest"]
+            return {"event_id": params["id"]}
+        if query.startswith("SELECT digest FROM payment_events"):
+            return {"digest": self.events[params["id"]]}
+        if query.startswith("INSERT INTO payments"):
+            self.payment_calls += 1
+            return {"id": "local-payment"}
+        raise AssertionError(query)
+
+    async def rows(self, query, **params):
+        if "payment_events SET state" in query:
+            state = "rejected" if "state='rejected'" in query else "processed"
+            self.states.append(state)
 
 
-def test_demo_link(monkeypatch):
-    monkeypatch.setattr(billing.cfg, "razorpay_key_id", "rzp_test_" + uuid4().hex)
-    monkeypatch.setattr(billing.cfg, "razorpay_key_secret", SecretStr(uuid4().hex))
+@pytest.fixture
+def event_repo(monkeypatch):
     uid = uuid4()
-    link = {"id": "plink_123", "short_url": "https://rzp.io/demo", "status": "paid"}
+    repo = WebhookRepo(uid)
 
-    async def post(self, url, json):
-        assert url.endswith("/payment_links")
-        assert json["amount"] == 100 and not any(json["notify"].values())
-        link.update(json)
-        return httpx.Response(200, json=link, request=httpx.Request("POST", url))
+    @asynccontextmanager
+    async def fake_db():
+        yield repo
 
-    async def get(self, url):
-        assert url.endswith("/payment_links/plink_123")
-        return httpx.Response(200, json=link, request=httpx.Request("GET", url))
+    monkeypatch.setattr(billing, "db", fake_db)
+    monkeypatch.setattr(billing.cfg, "razorpay_plan_id", "plan_test")
+    monkeypatch.setattr(billing.cfg, "razorpay_amount_minor", 9900)
+    monkeypatch.setattr(billing.cfg, "razorpay_currency", "INR")
+    return uid, repo
 
-    monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    monkeypatch.setattr(httpx.AsyncClient, "get", get)
-    assert asyncio.run(billing.test_link(uid))["id"] == "plink_123"
-    assert asyncio.run(billing.test_link(uid, "plink_123")) == {"status": "paid"}
+
+def make_event(uid, account=None, amount=9900):
+    now = int(datetime.now(timezone.utc).timestamp())
+    return {
+        "event": "subscription.charged",
+        "created_at": now,
+        "payload": {
+            "subscription": {
+                "entity": {
+                    "id": "sub_test123",
+                    "plan_id": "plan_test",
+                    "notes": {"account": str(account or uid)},
+                    "current_start": now,
+                    "current_end": now + 30 * 86400,
+                    "quantity": 1,
+                }
+            },
+            "payment": {
+                "entity": {
+                    "id": "pay_test123",
+                    "amount": amount,
+                    "currency": "INR",
+                    "status": "captured",
+                }
+            },
+        },
+    }
+
+
+def test_valid_webhook_accepted_once_and_replay_ignored(event_repo):
+    uid, repo = event_repo
+    event = make_event(uid)
+    asyncio.run(billing.process(event, "evt-one", "digest-one"))
+    asyncio.run(billing.process(event, "evt-one", "digest-one"))
+    assert repo.payment_calls == 1
+    assert repo.states == ["processed"]
+
+
+def test_invalid_webhook_is_rejected(event_repo):
+    uid, repo = event_repo
+    asyncio.run(billing.process(make_event(uid, amount=1), "evt-bad", "digest-bad"))
+    assert repo.payment_calls == 0
+    assert repo.states == ["rejected"]
+
+
+def test_other_account_webhook_is_rejected(event_repo):
+    uid, repo = event_repo
+    event = make_event(uid, account=uuid4())
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(billing.test_link(uuid4(), "plink_123"))
-    assert exc.value.status_code == 404
-    link["short_url"] = "https://example.org/"
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(billing.test_link(uid))
-    assert exc.value.status_code == 502
+        asyncio.run(billing.process(event, "evt-other", "digest-other"))
+    assert exc.value.status_code == 403
+    assert repo.payment_calls == 0
+    assert not repo.events
