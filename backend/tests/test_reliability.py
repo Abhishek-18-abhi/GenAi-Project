@@ -300,3 +300,27 @@ def test_model_failure_is_retryable(monkeypatch):
                 chars=0,
             ),
         )
+
+
+def test_retry_tenant_setup_without_replaying_writes(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.core import database
+    from sqlalchemy.exc import OperationalError
+
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    failed = OperationalError("connection", {}, Exception())
+    session.execute.side_effect = [failed, None, failed]
+    monkeypatch.setattr(database, "Repository", lambda engine: session)
+    monkeypatch.setattr(database.asyncio, "sleep", AsyncMock())
+
+    async def attempt():
+        async with database.db(uuid4()) as db:
+            await db.execute("write")
+
+    with pytest.raises(OperationalError):
+        asyncio.run(attempt())
+    assert session.execute.await_count == 3
+    assert session.rollback.await_count == 2
+    session.commit.assert_not_awaited()

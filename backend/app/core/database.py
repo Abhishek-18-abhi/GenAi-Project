@@ -44,9 +44,15 @@ class Repository(AsyncSession):
 async def db(uid: UUID | None = None) -> AsyncIterator[Repository]:
     """Retry initial checkout only, never replay writes."""
     async with Repository(engine) as session:
+        tenant = uid or actor.get()
         for retry in range(4):
             try:
                 await session.connection()
+                if tenant:
+                    await session.execute(
+                        text("select set_config('documind.uid',:uid,true)"),
+                        {"uid": str(tenant)},
+                    )
                 break
             except (OperationalError, InterfaceError):
                 await session.rollback()
@@ -54,12 +60,6 @@ async def db(uid: UUID | None = None) -> AsyncIterator[Repository]:
                     raise
                 await asyncio.sleep(2**retry)
         try:
-            tenant = uid or actor.get()
-            if tenant:
-                await session.execute(
-                    text("select set_config('documind.uid',:uid,true)"),
-                    {"uid": str(tenant)},
-                )
             yield session
             await session.commit()
         except BaseException:
