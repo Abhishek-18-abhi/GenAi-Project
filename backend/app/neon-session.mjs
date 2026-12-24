@@ -80,6 +80,15 @@ async function exchange() {
     await auth.signOut();
     return {id,name,email,emailVerified};
   }
+  if (action === "forgot-password" || action === "reset-password") {
+    const { email, otp, password } = credentials;
+    const { data, error } =
+      action === "forgot-password"
+        ? await auth.emailOtp.sendVerificationOtp({ email, type: "forget-password" })
+        : await auth.emailOtp.resetPassword({ email, otp, password });
+    if (error || data?.success !== true) return failure(error);
+    return { ok: true };
+  }
   if (action === "send" || action === "verify") {
     const { email, otp } = credentials;
     const result =
@@ -93,6 +102,7 @@ async function exchange() {
     if (action === "verify") await auth.signOut();
     return { ok: true };
   }
+  if (action !== "signup" && action !== "login") return failure();
   const result =
     action === "signup"
       ? await auth.signUp.email(credentials)

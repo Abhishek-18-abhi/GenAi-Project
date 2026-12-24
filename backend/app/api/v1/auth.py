@@ -1,6 +1,7 @@
 """Password-based identity and revocable sessions."""
 
 import asyncio
+import logging
 import secrets
 import time
 from typing import Literal
@@ -10,13 +11,20 @@ from uuid import UUID, uuid4
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from ...core.config import settings
 from ...core.database import Repository, db
 from ...core.security import CurrentUser, decode, tokens
-from ...schemas.requests import Address, Credentials, Refresh, Signup, Verification
+from ...schemas.requests import (
+    Address,
+    Credentials,
+    PasswordReset,
+    Refresh,
+    Signup,
+    Verification,
+)
 from ...services.billing_service import release_unlinked
 from ...services.limits import limit
 from ...services.neon_identity import authenticate, exchange, profile_id
@@ -48,6 +56,51 @@ async def verify_email(body: Verification) -> dict:
     if not result.get("ok"):
         raise HTTPException(
             400, "That code was invalid or expired. Request another code."
+        )
+    return {"ok": True}
+
+
+def request_reset_code(body: Address) -> None:
+    try:
+        result = exchange("forgot-password", body)
+    except HTTPException:
+        result = {}
+    if result.get("ok") is not True:
+        logging.getLogger(__name__).warning("Password reset code request failed.")
+
+
+@router.post("/forgot-password")
+async def forgot_password(body: Address, background: BackgroundTasks) -> dict:
+    """Keep provider responses and email delivery latency private."""
+    if not settings.neon_auth_base_url:
+        raise HTTPException(503, "Password reset is unavailable.")
+    await limit("reset-send", body.email.lower(), 1)
+    background.add_task(request_reset_code, body)
+    return {"ok": True}
+
+
+@router.post("/reset-password")
+async def reset_password(body: PasswordReset) -> dict:
+    """Revoke active sessions only after Neon has consumed the reset code."""
+    if not settings.neon_auth_base_url:
+        raise HTTPException(503, "Password reset is unavailable.")
+    email = body.email.lower()
+    await limit("reset-attempt", email, 5)
+    result = await asyncio.to_thread(exchange, "reset-password", body)
+    if result.get("ok") is not True:
+        if result.get("status") == 429:
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        if result.get("status") not in (400, 401, 403, 409, 422):
+            raise HTTPException(503, "Password reset is unavailable.")
+        raise HTTPException(
+            400, "That code was invalid or expired. Request another code."
+        )
+    async with db() as s:
+        await s.rows(
+            """DELETE FROM sessions USING users
+            WHERE sessions.user_id=users.id AND users.neon_id IS NOT NULL
+            AND lower(users.email)=:email""",
+            email=email,
         )
     return {"ok": True}
 

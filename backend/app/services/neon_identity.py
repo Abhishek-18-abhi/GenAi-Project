@@ -27,7 +27,7 @@ def exchange(action: str, body: Credentials | Address | dict) -> dict:
         credentials["email"] = body.email.lower()
     if isinstance(body, Credentials):
         credentials["password"] = body.password.get_secret_value()
-    elif isinstance(body, Verification):
+    if isinstance(body, Verification):
         credentials["otp"] = body.otp.get_secret_value()
     if os.getenv("VERCEL"):
         payload = json.dumps(

@@ -30,6 +30,10 @@ class Verification(Address):
     otp: SecretStr = Field(min_length=4, max_length=12)
 
 
+class PasswordReset(Credentials, Verification):
+    """Change a password using a managed reset code."""
+
+
 class Refresh(BaseModel):
     refresh_token: SecretStr
 
