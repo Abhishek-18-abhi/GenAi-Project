@@ -11,6 +11,71 @@ PUBLIC = Path(__file__).resolve().parents[1] / "public"
 BASE = "https://documind.test"
 
 
+def check_password_reset(browser):
+    page = browser.new_page(viewport={"width": 360, "height": 780})
+    email = "sample@example.org"
+    password = "new password"
+    requests = []
+
+    def serve(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if path in ["/", "/style.css", "/app.js", "/favicon.svg"]:
+            route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
+        elif path == "/api/v1/auth/google":
+            route.fulfill(json={"enabled": False})
+        elif path == "/api/v1/auth/forgot-password":
+            assert req.method == "POST" and req.post_data_json == {"email": email}
+            requests.append(path)
+            route.fulfill(json={"ok": True})
+        elif path == "/api/v1/auth/reset-password":
+            assert req.method == "POST"
+            if req.post_data_json["otp"] == "000000":
+                route.fulfill(status=400, json={"detail": "That code was invalid or expired."})
+                return
+            assert req.post_data_json == {"email": email, "otp": "012345", "password": password}
+            route.fulfill(json={"ok": True})
+        else:
+            route.abort()
+
+    def toggle():
+        page.fill("#pass", password)
+        page.get_by_role("button", name="Show password").click()
+        expect(page.locator("#pass")).to_have_attribute("type", "text")
+        page.get_by_role("button", name="Hide password").click()
+        expect(page.locator("#pass")).to_have_attribute("type", "password")
+        expect(page.locator("#pass")).to_have_value(password)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    page.route("**/*", serve)
+    page.goto(BASE)
+    toggle()
+    page.click("#switch")
+    toggle()
+    page.click("#switch")
+    page.fill("#email", email)
+    page.click("#forgot")
+    page.click("#back")
+    expect(page.locator("#email")).to_have_value(email)
+    page.click("#forgot")
+    page.click("#login button[type=submit]")
+    expect(page.locator("#resetStatus")).to_contain_text("If an account")
+    page.click("#again")
+    expect(page.locator("#resetStatus")).to_contain_text("requested again")
+    assert len(requests) == 2
+    page.fill("#otp", "000000")
+    toggle()
+    page.click("#login button[type=submit]")
+    expect(page.locator("#notice")).to_contain_text("invalid or expired")
+    expect(page.locator("#pass")).to_have_value(password)
+    page.fill("#otp", "012345")
+    page.click("#login button[type=submit]")
+    expect(page.locator("#notice")).to_contain_text("Password reset")
+    expect(page.locator("#email")).to_have_value(email)
+    expect(page.locator("#pass")).to_have_value("")
+    page.close()
+
+
 def check(browser):
     page = browser.new_page()
     updated = "### Borrowing rules\n- **Updated** loan period is 21 days.\n<em>Plain text</em>"
@@ -21,6 +86,12 @@ def check(browser):
     billing_mutations = []
     contact_requests = []
     inquiries = []
+    grants = []
+    complimentary = False
+    user = {
+        "id": "u1", "name": "<em>Sample</em>", "email": "sample+team@example.org",
+        "plan": "Free", "complimentary": False, "can_grant": True, "verified": True,
+    }
     email = "sample@example.org"
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
@@ -88,7 +159,28 @@ def check(browser):
                 },
             ],
         }
-        if name == "contact" and req.method == "POST":
+        if name == "usage" and complimentary:
+            usage = fixtures["usage"]
+            usage["subscription"] = {"provider": "complimentary", "status": "active"}
+            usage["usage"]["name"] = "Pro"
+            usage["billing_enabled"] = True
+            route.fulfill(json=usage)
+        elif name == "admin/users":
+            params = parse_qs(urlsplit(req.url).query, keep_blank_values=True)
+            query = params["q"][0]
+            offset = int(params["offset"][0])
+            assert offset in (0, 20)
+            items = [user] if query in ("", user["email"]) else []
+            if offset:
+                items = [{**user, "name": "Paid", "plan": "Pro", "can_grant": False}]
+            route.fulfill(json={"items": items, "more": not query and not offset})
+        elif name == "admin/users/u1/pro" and req.method == "PATCH":
+            enabled = not user["complimentary"]
+            assert req.post_data_json == {"enabled": enabled}
+            grants.append(enabled)
+            user.update(complimentary=enabled, can_grant=not enabled, plan="Pro" if enabled else "Free")
+            route.fulfill(json={"ok": True})
+        elif name == "contact" and req.method == "POST":
             contact_requests.append(req.post_data_json)
             if len(contact_requests) == 1:
                 route.fulfill(status=503, json={"detail": "Please try again."})
@@ -299,8 +391,8 @@ def check(browser):
     expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
     expect(page.locator("#demoStart")).to_have_count(0)
     team = page.locator(".stat").filter(has_text="Team")
-    expect(team).to_contain_text("Coming soon")
-    team.get_by_role("button", name="Contact our team").click()
+    expect(team).to_contain_text("Request access")
+    team.get_by_role("button", name="Choose Team").click()
     expect(page.locator(".team-contact")).to_contain_text(email)
     page.click("#backPlans")
     page.set_viewport_size({"width": 360, "height": 780})
@@ -310,7 +402,7 @@ def check(browser):
     message = "We need shared access.\n<b>Can you help?</b>"
     page.fill("#organization", f" {organization} ")
     page.fill("#teamMessage", "   Short   ")
-    submit = page.get_by_role("button", name="Send message")
+    submit = page.get_by_role("button", name="Send request")
     for size in ("0", "100001", "1.5"):
         page.fill("#teamSize", size)
         submit.click()
@@ -327,14 +419,38 @@ def check(browser):
     expect(page.locator("#teamError")).to_have_text("Please try again.")
     expect(page.locator("#teamMessage")).to_have_value(f" {message} ")
     submit.click()
-    expect(page.locator("#teamStatus")).to_contain_text("Message sent")
+    expect(page.locator("#teamStatus")).to_contain_text("Team request sent")
     expect(submit).to_have_count(0)
     assert contact_requests == [
         {"organization": organization, "team_size": 12, "message": message}
     ] * 2
     assert not billing_mutations
-    page.set_viewport_size({"width": 1280, "height": 720})
     nav("Admin")
+    users = page.locator("#users")
+    expect(users).to_contain_text(user["name"])
+    expect(users.locator("em")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    users.get_by_text("Next").click()
+    expect(users).to_contain_text("Paid")
+    expect(users.get_by_text("Grant Pro")).to_have_count(0)
+    users.get_by_text("Previous").click()
+    expect(users).to_contain_text(user["name"])
+    page.fill("#userQuery", "missing")
+    page.click("#userSearch button")
+    expect(users).to_contain_text("No matching users")
+    page.fill("#userQuery", user["email"])
+    page.click("#userSearch button")
+    page.once("dialog", lambda d: d.dismiss())
+    users.get_by_text("Grant Pro").click()
+    assert not grants
+    page.once("dialog", lambda d: d.accept())
+    users.get_by_text("Grant Pro").click()
+    expect(users).to_contain_text("Complimentary")
+    page.once("dialog", lambda d: d.accept())
+    users.get_by_text("Revoke Pro").click()
+    expect(users).to_contain_text("Free")
+    assert grants == [True, False]
+    page.set_viewport_size({"width": 1280, "height": 720})
     inbox = page.locator("#inquiries")
     expect(inbox).to_contain_text(organization)
     expect(inbox).to_contain_text(email)
@@ -358,6 +474,10 @@ def check(browser):
         page.click("#demoStart")
         page.click("#" + choice)
         expect(page.locator("#demoStatus")).to_contain_text("No money was charged")
+    complimentary = True
+    nav("Plan")
+    expect(page.locator("#billing")).to_contain_text("complimentary Pro")
+    expect(page.locator("#cancel, #upgrade, #choosePro, #demoStart")).to_have_count(0)
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()
@@ -366,8 +486,9 @@ def check(browser):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv("PLAYWRIGHT_CHANNEL") or None)
+        check_password_reset(browser)
         check(browser)
         browser.close()
     print(
-        "PASS navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
+        "PASS password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
     )

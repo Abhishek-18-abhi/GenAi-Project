@@ -151,8 +151,29 @@ main {
   margin-top: 24px;
 }
 .login form {
+  min-width: 0;
   padding: clamp(28px, 4.5vw, 68px);
   align-self: center;
+}
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-right: 6.2rem;
+}
+.login #togglePassword {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  bottom: 4px;
+  margin: 0;
+  width: auto;
+  font-size: 0.875rem;
+}
+.login #forgot {
+  text-align: right;
+  margin-top: 4px;
+  padding-right: 0;
 }
 .login button {
   width: 100%;
@@ -267,6 +288,16 @@ p {
   .team-contact button[type="submit"] {
     width: 100%;
   }
+}
+#userQuery {
+  flex: 1;
+}
+#users {
+  margin: 16px 0 28px;
+  overflow-wrap: anywhere;
+}
+#users .item > div {
+  min-width: 0;
 }
 #inquiries article {
   white-space: normal;

@@ -164,6 +164,23 @@ function form(id, fn) {
     run(fn, e.currentTarget.querySelector("button[type=submit]"));
   };
 }
+function passwordField(isNew, label = "Password") {
+  return `<label for="pass">${label}</label>
+    <div class="password-field">
+      <input type="password" id="pass" minlength="8" maxlength="128" autocomplete="${isNew ? "new" : "current"}-password" placeholder="At least 8 characters" required>
+      <button type="button" id="togglePassword" class="plain" aria-controls="pass" aria-label="Show password">Show</button>
+    </div>`;
+}
+function bindPasswordToggle() {
+  const input = $("pass");
+  const button = $("togglePassword");
+  button.onclick = () => {
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    button.textContent = reveal ? "Hide" : "Show";
+    button.setAttribute("aria-label", button.textContent + " password");
+  };
+}
 function auth(signup) {
   viewVersion++;
   main.innerHTML = `<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
@@ -172,10 +189,13 @@ function auth(signup) {
  <form id="login"><h2>${signup ? "Create your account" : "Welcome back"}</h2><p class="sub">${signup ? "Create a free account to start your PDF library." : "Sign in to your document library."}</p>
  ${signup ? '<label for="name">Full name</label><input id="name" autocomplete="name" maxlength="80" required>' : ""}
  <label for="email">Email address</label><input type="email" autocomplete="email" id="email" placeholder="you@example.com" required>
- <label for="pass">Password</label><input type="password" id="pass" minlength="8" maxlength="128" autocomplete="${signup ? "new" : "current"}-password" placeholder="At least 8 characters" required>
+ ${passwordField(signup)}
+ ${signup ? "" : '<button type="button" id="forgot" class="plain">Forgot password?</button>'}
  <button type="submit" class="primary">${signup ? "Create account" : "Sign in"} &nbsp; →</button>
  <button type="button" id="switch" class="plain">${signup ? "Already registered? Sign in" : "New here? Create account"}</button><button type="button" id="verify-link" class="plain">Verify an existing email</button></form></div>`;
   googleButton($("login"),false);
+  bindPasswordToggle();
+  if (!signup) click("forgot", () => forgotPassword($("email").value.trim()));
   click("switch", () => auth(!signup));
   click("verify-link", () => {
     if (!$("email").reportValidity()) return;
@@ -197,6 +217,65 @@ function auth(signup) {
       throw error;
     }
     await start();
+  });
+}
+function forgotPassword(email) {
+  const box = $("login");
+  const back = () => {
+    auth(false);
+    $("email").value = email;
+    $("email").focus();
+  };
+  box.innerHTML = `<h2>Reset your password</h2>
+    <p class="sub">Enter your email address to request a reset code.</p>
+    <label for="email">Email address</label><input type="email" id="email" autocomplete="email" required>
+    <button type="submit" class="primary">Send reset code</button>
+    <button type="button" class="plain" id="back">Back to sign in</button>`;
+  $("email").value = email;
+  $("email").focus();
+  click("back", () => {
+    email = $("email").value.trim();
+    back();
+  });
+  const send = () => api("auth/forgot-password", "POST", { email });
+  form("login", async () => {
+    email = $("email").value.trim();
+    await send();
+    if (!box.isConnected) return;
+    box.innerHTML = `<h2>Choose a new password</h2>
+      <p id="resetStatus" role="status"></p>
+      <label for="otp">Reset code</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" minlength="4" maxlength="12" required>
+      ${passwordField(true, "New password")}
+      <button type="submit" class="primary">Reset password</button>
+      <button type="button" id="again">Resend code</button>
+      <button type="button" id="changeEmail" class="plain">Change email</button>
+      <button type="button" class="plain" id="back">Back to sign in</button>`;
+    const status = $("resetStatus");
+    const message = "If an account can be reset for this email, we’ll send a code. Check your inbox and spam folder.";
+    status.textContent = message;
+    $("otp").focus();
+    bindPasswordToggle();
+    click("back", back);
+    click("changeEmail", () => forgotPassword(email));
+    click("again", async () => {
+      await send();
+      if (!status.isConnected) return;
+      status.textContent = "Code requested again. " + message;
+      $("otp").value = "";
+      $("otp").focus();
+    });
+    form("login", async () => {
+      const result = await api("auth/reset-password", "POST", {
+        email,
+        otp: $("otp").value.trim(),
+        password: $("pass").value,
+      });
+      if (result.ok !== true) throw Error("Could not reset your password. Please try again.");
+      if (!status.isConnected) return;
+      back();
+      $("pass").focus();
+      notify("Password reset. Sign in with your new password.");
+    });
   });
 }
 async function verify(email) {
@@ -1484,7 +1563,8 @@ async function billing() {
   } = await api("usage");
   if (view !== viewVersion) return;
   const selectedPlan = sessionStorage.getItem("selectedPlan");
-  if (selectedPlan === "Pro" && !s.status) {
+  const complimentary = s.provider === "complimentary";
+  if (selectedPlan === "Pro" && !s.status && !complimentary) {
     const pro = plans.find((p) => p.name === "Pro");
     show(
       "Plan",
@@ -1532,9 +1612,9 @@ async function billing() {
  <h2>Plans</h2>
  <div class="stats plan-cards">${plans.map((p) => `<div class="stat">
    <b>${esc(p.name)}</b>
-   <small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
-   ${p.name === "Pro" && !s.status ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}
-   ${p.name === "Team" ? '<button id="contactTeam">Contact our team</button>' : ""}
+   <small>${p.name === "Team" ? "Request access for your organization" : p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
+   ${p.name === "Pro" && !s.status && !complimentary ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}
+   ${p.name === "Team" ? '<button id="contactTeam">Choose Team</button>' : ""}
  </div>`).join("")}</div>
  <div id="billing"></div>
  <h2>Recent usage</h2>${dataGrid(
@@ -1555,7 +1635,9 @@ async function billing() {
     sessionStorage.setItem("selectedPlan", "Pro");
     billing();
   });
-  if (!s.status && !billing_enabled) {
+  if (complimentary) {
+    $("billing").textContent = "Your administrator has granted you complimentary Pro access.";
+  } else if (!s.status && !billing_enabled) {
     $("billing").textContent = "";
   } else if (!s.status) {
     $("billing").innerHTML =
@@ -1590,8 +1672,8 @@ function contactTeam() {
     `<section class="team-contact">
       <button class="plain" id="backPlans">← Back to plans</button>
       <div class="panel">
-        <h1 tabindex="-1">Contact our team</h1>
-        <p>Tell us how your team would use DocuMind. We’ll reply to <strong>${esc(me.email)}</strong>.</p>
+        <h1 tabindex="-1">Request Team access</h1>
+        <p>Tell us how your team would use DocuMind. An administrator will review your request and reply to <strong>${esc(me.email)}</strong>. You can send a request for free and keep your current plan during review.</p>
         <form id="teamForm">
           <fieldset>
             <div class="team-fields">
@@ -1608,7 +1690,7 @@ function contactTeam() {
             <textarea id="teamMessage" rows="5" required maxlength="2000" aria-describedby="messageHint"></textarea>
             <small id="messageHint">10–2,000 characters</small>
             <p role="alert" id="teamError" class="danger"></p>
-            <button type="submit" class="primary">Send message</button>
+            <button type="submit" class="primary">Send request</button>
           </fieldset>
         </form>
         <p id="teamStatus" role="status"></p>
@@ -1643,7 +1725,7 @@ function contactTeam() {
       if (result.ok !== true) throw Error();
       if (!inquiry.isConnected) return;
       inquiry.remove();
-      status.textContent = "Message sent. Thank you for your interest in the Team plan.";
+      status.textContent = "Team request sent for administrator review.";
       $("backPlans").focus();
     } catch (e) {
       status.textContent = "";
@@ -1702,9 +1784,20 @@ async function admin() {
     "Admin",
     "<h1>Service overview</h1>" +
       stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])) +
+      `<h2>User directory</h2>
+        <form id="userSearch">
+          <label for="userQuery">Search by name or email</label>
+          <div class="actions">
+            <input type="search" id="userQuery" maxlength="320">
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <div id="users" aria-live="polite"></div>` +
       '<h2>Team inquiries</h2><div id="inquiries" aria-live="polite">Loading inquiries…</div>' +
       '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
   );
+  form("userSearch", () => listUsers(0, $("userQuery").value.trim()));
+  run(() => listUsers(0, ""));
   run(() => listInquiries(0));
   const node = $("costs");
   async function draw(offset) {
@@ -1722,6 +1815,55 @@ async function admin() {
     pager(node, offset, 50, more, draw);
   }
   await draw(0);
+}
+async function listUsers(offset, query) {
+  const node = $("users");
+  node.textContent = "Loading users…";
+  $("userSearch").inert = true;
+  try {
+    const params = new URLSearchParams({ offset, q: query });
+    const { items, more } = await api("admin/users?" + params);
+    if (!node.isConnected) return;
+    if (offset && !items.length) return await listUsers(0, query);
+    node.textContent = items.length ? "" : "No matching users.";
+    for (const user of items) {
+      const card = document.createElement("div");
+      card.className = "item row";
+      card.innerHTML = `<div>
+        <strong>${esc(user.name)}</strong>
+        <div>${esc(user.email)}</div>
+        <small>${esc(user.plan)}${user.complimentary ? " · Complimentary" : ""} · ${user.verified ? "Verified" : "Email unverified"}</small>
+      </div>`;
+      if (user.complimentary || user.can_grant) {
+        const button = document.createElement("button");
+        const action = user.complimentary ? "Revoke" : "Grant";
+        button.textContent = action + " Pro";
+        button.setAttribute("aria-label", button.textContent + " for " + user.email);
+        button.onclick = () => run(async () => {
+          if (!confirm(`${action} complimentary Pro access for ${user.email}?`)) return;
+          node.inert = true;
+          $("userSearch").inert = true;
+          try {
+            await api("admin/users/" + encodeURIComponent(user.id) + "/pro", "PATCH", {
+              enabled: !user.complimentary,
+            });
+            if (card.isConnected) await listUsers(offset, query);
+          } finally {
+            node.inert = false;
+            if (node.isConnected) $("userSearch").inert = false;
+          }
+        }, button);
+        card.append(button);
+      }
+      node.append(card);
+    }
+    pager(node, offset, 20, more, (next) => listUsers(next, query));
+  } catch {
+    node.innerHTML = '<p role="alert">Could not load users.</p><button id="retryUsers">Retry</button>';
+    if (node.isConnected) click("retryUsers", () => listUsers(offset, query));
+  } finally {
+    if (node.isConnected) $("userSearch").inert = false;
+  }
 }
 async function listInquiries(offset) {
   const node = $("inquiries");
