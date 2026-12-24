@@ -2,6 +2,35 @@ import streamlit as st
 from utils.api_client import api
 
 st.title("Plan & usage")
+if st.session_state.get("billing_contact"):
+    st.subheader("Contact our team")
+    st.caption("We will use your signed-in account email to reply.")
+    if st.button("Back to plans"):
+        st.session_state.pop("billing_contact", None)
+        st.session_state.pop("billing_contact_sent", None)
+        st.rerun()
+    if st.session_state.get("billing_contact_sent"):
+        st.success("Your inquiry has been sent to our team.")
+        st.stop()
+    with st.form("team_contact"):
+        organization = st.text_input("Organization (optional)", max_chars=120, key="contact_org")
+        team_size = st.number_input("Team size", min_value=1, max_value=100000, value=1, step=1, key="contact_size")
+        message = st.text_area("Message", max_chars=2000, key="contact_message")
+        submit = st.form_submit_button("Send inquiry", type="primary")
+    if submit:
+        if len(message.strip()) < 10:
+            st.error("Please enter a message of at least 10 characters.")
+        else:
+            result = api("POST", "contact", json={
+                "organization": organization.strip(), "team_size": int(team_size),
+                "message": message.strip(),
+            })
+            if result.get("ok"):
+                st.session_state.billing_contact_sent = True
+                st.rerun()
+            st.error("Your inquiry could not be sent. Please retry.")
+    st.stop()
+
 data = api("GET", "usage")
 usage, sub = data["usage"], data["subscription"]
 st.subheader(f"{usage['name']} · resets {usage['period_end']}")
@@ -73,6 +102,11 @@ else:
                 st.caption("Current plan")
             if not item["active"]:
                 st.caption("Coming soon")
+                if item["name"] == "Team" and st.button("Contact our team", key="contact_team"):
+                    for key in ("contact_org", "contact_size", "contact_message"):
+                        st.session_state.pop(key, None)
+                    st.session_state.billing_contact = True
+                    st.rerun()
                 continue
             st.write(f"{item['monthly_documents']} PDFs / month")
             st.write(f"{item['max_pages']} pages · {item['max_mb']} MB each")
