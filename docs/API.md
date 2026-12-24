@@ -21,9 +21,14 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
 | GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, and protected database/runtime health details |
+| POST | /contact | Submit a private Team inquiry with optional `organization`, required `team_size` and `message`. Uses the signed-in account reply address. |
+| GET | /admin/inquiries | Admin-only private inquiry inbox |
+| PATCH | /admin/inquiries/{id} | Admin-only update of `handled` |
 | GET | /billing/receipts | Personal receipts for captured payments |
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
+
+Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
 ## Read a streamed answer
 
