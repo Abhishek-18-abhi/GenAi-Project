@@ -16,6 +16,7 @@ class WebhookRepo:
         self.events = {}
         self.payment_calls = 0
         self.states = []
+        self.db_uids = []
 
     async def one(self, query, **params):
         if query.startswith("SELECT * FROM subscriptions"):
@@ -44,7 +45,8 @@ def event_repo(monkeypatch):
     repo = WebhookRepo(uid)
 
     @asynccontextmanager
-    async def fake_db():
+    async def fake_db(uid):
+        repo.db_uids.append(uid)
         yield repo
 
     monkeypatch.setattr(billing, "db", fake_db)
@@ -87,6 +89,7 @@ def test_valid_webhook_accepted_once_and_replay_ignored(event_repo):
     event = make_event(uid)
     asyncio.run(billing.process(event, "evt-one", "digest-one"))
     asyncio.run(billing.process(event, "evt-one", "digest-one"))
+    assert repo.db_uids == [uid, uid]
     assert repo.payment_calls == 1
     assert repo.states == ["processed"]
 
@@ -106,3 +109,23 @@ def test_other_account_webhook_is_rejected(event_repo):
     assert exc.value.status_code == 403
     assert repo.payment_calls == 0
     assert not repo.events
+
+
+@pytest.mark.parametrize(
+    "account", [None, "", "not-a-uuid", "550e8400-e29b-41d4-a716-446655440000 "]
+)
+def test_missing_or_malformed_webhook_account_is_rejected_before_database(
+    event_repo, account
+):
+    uid, repo = event_repo
+    event = make_event(uid)
+    notes = event["payload"]["subscription"]["entity"].setdefault("notes", {})
+    if account is None:
+        notes.pop("account", None)
+    else:
+        notes["account"] = account
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(billing.process(event, "evt-invalid-account", "digest-invalid"))
+    assert exc.value.status_code == 403
+    assert repo.db_uids == []
+    assert repo.payment_calls == 0

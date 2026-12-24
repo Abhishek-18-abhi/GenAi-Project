@@ -4,13 +4,17 @@ import os
 from datetime import UTC, datetime
 from uuid import uuid4
 
-import psycopg
 import pytest
-from app.api.v1 import auth
 from app.api.v1.billing import receipt
 from app.core.config import settings
 from app.core.database import engine
 from app.main import app
+from conftest import (
+    install_managed_auth,
+    managed_google_proof,
+    managed_signup,
+    owner_connection,
+)
 from fastapi.testclient import TestClient
 
 
@@ -29,27 +33,19 @@ def test_receipt():
 
 @pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Isolated Neon only")
 def test_erasure(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "neon_auth_base_url", "")
+    identities = install_managed_auth(monkeypatch)
     monkeypatch.setattr(settings, "storage", tmp_path)
     address = uuid4().hex + "@example.org"
     second = uuid4().hex + "@example.org"
-    password = uuid4().hex
-    details = {"password": password, "confirmation": "DELETE"}
-    did, subject, pid = uuid4(), uuid4(), uuid4().hex
+    details = {"confirmation": "DELETE"}
+    did, pid = uuid4(), uuid4().hex
     with (
-        TestClient(app) as c,
-        psycopg.connect(
-            settings.database_url.get_secret_value(), autocommit=True
-        ) as conn,
+        TestClient(app, base_url="https://testserver") as c,
+        owner_connection() as conn,
     ):
 
         def signup(email):
-            res = c.post(
-                "/api/v1/auth/signup",
-                json={"email": email, "password": password, "name": "Trust QA"},
-            )
-            assert res.status_code == 201
-            return {"Authorization": "Bearer " + res.json()["access_token"]}
+            return managed_signup(c, email, identities)
 
         def one(sql, *params):
             return conn.execute(sql, params).fetchone()[0]
@@ -63,7 +59,7 @@ def test_erasure(monkeypatch, tmp_path):
             a, b = signup(address), signup(second)
             uid = one("SELECT id FROM users WHERE email=%s", address)
             assert erase(a, confirmation="delete") == 422
-            assert erase(a, password=uuid4().hex) == 403
+            assert erase(a, google=managed_google_proof(c, second)) == 403
             assert c.get("/api/v1/admin/costs", headers=a).status_code == 403
             usage = c.get("/api/v1/usage", headers=a).json()
             rid = usage["usage"]["id"]
@@ -122,11 +118,14 @@ def test_erasure(monkeypatch, tmp_path):
                 ]
                 == "INR 99.00"
             )
-            assert erase(a) == 409 and disk.exists()
+            assert (
+                erase(a, google=managed_google_proof(c, address)) == 409
+                and disk.exists()
+            )
             conn.execute(
                 "UPDATE subscriptions SET status='ended' WHERE user_id=%s", (uid,)
             )
-            assert erase(a) == 200
+            assert erase(a, google=managed_google_proof(c, address)) == 200
             assert not disk.exists()
             assert c.get("/api/v1/auth/me", headers=a).status_code == 401
             for table in (
@@ -146,26 +145,12 @@ def test_erasure(monkeypatch, tmp_path):
                 assert not one(f"SELECT count(*) FROM {table} WHERE user_id=%s", uid)
             assert one("SELECT sum(micros) FROM erased_usage") >= 5000
             assert c.get("/api/v1/auth/me", headers=b).status_code == 200
-            # Verify the managed branch with a synthetic identity and a simulated SDK exchange.
-            conn.execute(
-                'INSERT INTO neon_auth."user"(id,email,name,"emailVerified","createdAt","updatedAt") VALUES(%s,%s,\'QA\',true,now(),now())',
-                (subject, second),
-            )
-            conn.execute(
-                "UPDATE users SET neon_id=%s,verified_at=now() WHERE email=%s",
-                (str(subject), second),
-            )
-            identity = {"id": str(uuid4()), "email": second, "emailVerified": True}
-            monkeypatch.setattr(auth, "exchange", lambda action, body: identity)
-            assert erase(b) == 403
-            identity["id"] = str(subject)
-            assert erase(b) == 200
-            assert not one('SELECT count(*) FROM neon_auth."user" WHERE id=%s', subject)
+            assert erase(b, google=managed_google_proof(c, second)) == 200
         finally:
             c.portal.call(engine.dispose)
             conn.execute(
-                'DELETE FROM neon_auth."user" WHERE id=%s AND email=%s',
-                (subject, second),
+                'DELETE FROM neon_auth."user" WHERE email IN (%s,%s)',
+                (address, second),
             )
             conn.execute(
                 "DELETE FROM documents WHERE user_id IN (SELECT id FROM users WHERE email IN (%s,%s))",

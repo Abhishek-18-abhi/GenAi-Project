@@ -12,6 +12,12 @@ from app.api.v1 import auth
 from app.core.config import settings
 from app.core.database import engine
 from app.main import app
+from conftest import (
+    app_connection,
+    install_managed_auth,
+    managed_signup,
+    owner_connection,
+)
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -35,9 +41,12 @@ def test_developer_key_routes_are_removed(monkeypatch):
     ]
     for method, path in routes:
         assert client.request(method, path).status_code == 404
-        assert client.request(
-            method, path, headers={"X-API-Key": "dm_" + "a" * 43}
-        ).status_code == 404
+        assert (
+            client.request(
+                method, path, headers={"X-API-Key": "dm_" + "a" * 43}
+            ).status_code
+            == 404
+        )
 
 
 def test_google_binding(monkeypatch):
@@ -89,19 +98,13 @@ def test_google_binding(monkeypatch):
 
 @pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Isolated Neon only")
 def test_access(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "neon_auth_base_url", "")
     monkeypatch.setattr(settings, "storage", tmp_path)
     accounts = [uuid4().hex + "@example.org" for _ in range(3)]
-    password = secrets.token_urlsafe()
     with (
         TestClient(
             app, base_url="https://testserver", raise_server_exceptions=False
         ) as c,
-        psycopg.connect(
-            os.environ.get("TEST_OWNER_URL")
-            or settings.database_url.get_secret_value(),
-            autocommit=True,
-        ) as conn,
+        owner_connection() as conn,
     ):
 
         def api(h, path, method="GET", status=200, **payload):
@@ -109,50 +112,10 @@ def test_access(monkeypatch, tmp_path):
             assert res.status_code == status, (method, path, res.status_code)
             return res.json()
 
-        identities = {}
-        if os.getenv("TEST_OWNER_URL"):
-            # Restricted role cannot read or write local password hashes.
-            # Seed managed subjects as fixture owner and use the normal SDK exchange boundary.
-            from app.services import neon_identity
-
-            monkeypatch.setattr(
-                settings, "neon_auth_base_url", "https://auth.example.org"
-            )
-
-            def verified(action, body):
-                email = body.email if hasattr(body, "email") else body["verifier"]
-                return identities[email]
-
-            monkeypatch.setattr(neon_identity, "exchange", verified)
-            monkeypatch.setattr(auth, "exchange", verified)
+        identities = install_managed_auth(monkeypatch)
 
         def signup(email):
-            if os.getenv("TEST_OWNER_URL"):
-                subject = uuid4()
-                conn.execute(
-                    """INSERT INTO neon_auth."user"(id,email,name,"emailVerified","createdAt","updatedAt")
-                    VALUES(%s,%s,'QA',true,now(),now())""",
-                    (subject, email),
-                )
-                identities[email] = dict(
-                    id=str(subject), email=email, emailVerified=True, name="QA"
-                )
-                state = secrets.token_urlsafe(32)
-                c.cookies.set("dm_oauth", auth.oauth_cookie(state, {"test": "fixture"}))
-                result = api(
-                    {}, "auth/google/finish", "POST", state=state, verifier=email
-                )
-                return {"Authorization": "Bearer " + result["access_token"]}
-            result = api(
-                {},
-                "auth/signup",
-                "POST",
-                201,
-                email=email,
-                name="Test",
-                password=password,
-            )
-            return {"Authorization": "Bearer " + result["access_token"]}
+            return managed_signup(c, email, identities)
 
         def doc(owner):
             did = uuid4()
@@ -206,26 +169,15 @@ def test_access(monkeypatch, tmp_path):
             api(a, docs + did, "POST")
             api(a, path + "/members/" + bid, "DELETE")
             api(b, page, status=404)
-            if identities:
-                for email, status in ((accounts[1], 403), (accounts[0], 200)):
-                    state = secrets.token_urlsafe(32)
-                    c.cookies.set(
-                        "dm_oauth", auth.oauth_cookie(state, {"test": "fixture"})
-                    )
-                    api(
-                        a,
-                        "auth/delete-account",
-                        "POST",
-                        status,
-                        google=dict(state=state, verifier=email),
-                        confirmation="DELETE",
-                    )
-            else:
+            for email, status in ((accounts[1], 403), (accounts[0], 200)):
+                state = secrets.token_urlsafe(32)
+                c.cookies.set("dm_oauth", auth.oauth_cookie(state, {"test": "fixture"}))
                 api(
                     a,
                     "auth/delete-account",
                     "POST",
-                    password=password,
+                    status,
+                    google=dict(state=state, verifier=email),
                     confirmation="DELETE",
                 )
             for name in ("workspaces", "workspace_docs"):
@@ -233,13 +185,150 @@ def test_access(monkeypatch, tmp_path):
                     "SELECT 1 FROM " + name + " WHERE owner_id=%s", (uid,)
                 ).fetchone()
         finally:
-            c.portal.call(engine.dispose)
             conn.execute(
                 "DELETE FROM documents WHERE user_id IN (SELECT id FROM users WHERE email=ANY(%s))",
                 (accounts,),
             )
             conn.execute("DELETE FROM users WHERE email=ANY(%s)", (accounts,))
-            if identities:
-                conn.execute(
-                    'DELETE FROM neon_auth."user" WHERE email=ANY(%s)', (accounts,)
+            conn.execute(
+                'DELETE FROM neon_auth."user" WHERE email=ANY(%s)', (accounts,)
+            )
+            c.portal.call(engine.dispose)
+
+
+@pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Disposable database only")
+def test_runtime_rls_boundaries():
+    """The runtime role sees only its tenant, cannot forge rows, and cannot read secrets."""
+    owner_id, other_id, document_id = uuid4(), uuid4(), uuid4()
+    owner_email = f"{owner_id.hex}@example.org"
+    other_email = f"{other_id.hex}@example.org"
+    with owner_connection() as owner:
+        owner.execute(
+            "INSERT INTO users(id,email,password_hash,name) VALUES(%s,%s,'fixture-hash','QA'),(%s,%s,'fixture-hash','QA')",
+            (owner_id, owner_email, other_id, other_email),
+        )
+        owner.execute(
+            "INSERT INTO documents(id,user_id,filename,storage_key,status) VALUES(%s,%s,'rls.pdf',%s,'ready')",
+            (document_id, owner_id, str(document_id)),
+        )
+        plan_id = owner.execute("SELECT id FROM plans WHERE name='Pro'").fetchone()[0]
+        owner.execute(
+            "INSERT INTO subscriptions(user_id,plan_id,provider,external_id,status) VALUES(%s,%s,'qa',%s,'active'),(%s,%s,'qa',%s,'active')",
+            (owner_id, plan_id, str(owner_id), other_id, plan_id, str(other_id)),
+        )
+        owner.execute(
+            "INSERT INTO payments(user_id,amount_minor,provider,external_id,status) VALUES(%s,100,'qa',%s,'captured'),(%s,100,'qa',%s,'captured')",
+            (owner_id, str(owner_id), other_id, str(other_id)),
+        )
+        usage_ids = dict(
+            owner.execute(
+                "INSERT INTO usage_records(user_id,period_start,period_end) "
+                "SELECT uid,date_trunc('month',now()),date_trunc('month',now())+interval '1 month' "
+                "FROM unnest(%s::uuid[]) uid RETURNING user_id,id",
+                ([owner_id, other_id],),
+            ).fetchall()
+        )
+        for uid, usage_id in usage_ids.items():
+            owner.execute(
+                "INSERT INTO ai_charges(user_id,usage_id,operation,model,tokens,micros,state,expires_at) "
+                "VALUES(%s,%s,'qa','qa',1,1,'complete',now())",
+                (uid, usage_id),
+            )
+        foreign_subscription = owner.execute(
+            "SELECT id FROM subscriptions WHERE user_id=%s", (other_id,)
+        ).fetchone()[0]
+    try:
+        with app_connection() as runtime:
+            assert runtime.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
+            assert (
+                runtime.execute("SELECT count(*) FROM subscriptions").fetchone()[0] == 0
+            )
+            assert runtime.execute("SELECT count(*) FROM payments").fetchone()[0] == 0
+            assert (
+                runtime.execute("SELECT count(*) FROM usage_records").fetchone()[0] == 0
+            )
+            assert runtime.execute("SELECT count(*) FROM ai_charges").fetchone()[0] == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                runtime.execute("SELECT password_hash FROM users LIMIT 1")
+            runtime.rollback()
+            with runtime.transaction():
+                runtime.execute(
+                    "SELECT set_config('documind.uid',%s,true)", (str(owner_id),)
                 )
+                assert runtime.execute(
+                    "SELECT id FROM documents WHERE id=%s", (document_id,)
+                ).fetchall() == [(document_id,)]
+                for table in (
+                    "subscriptions",
+                    "payments",
+                    "usage_records",
+                    "ai_charges",
+                ):
+                    assert runtime.execute(
+                        f"SELECT user_id FROM {table}"
+                    ).fetchall() == [(owner_id,)]
+            with runtime.transaction():
+                runtime.execute(
+                    "SELECT set_config('documind.uid',%s,true)", (str(other_id),)
+                )
+                assert (
+                    runtime.execute(
+                        "SELECT id FROM documents WHERE id=%s", (document_id,)
+                    ).fetchall()
+                    == []
+                )
+                for table in (
+                    "subscriptions",
+                    "payments",
+                    "usage_records",
+                    "ai_charges",
+                ):
+                    assert runtime.execute(
+                        f"SELECT user_id FROM {table}"
+                    ).fetchall() == [(other_id,)]
+            with runtime.transaction():
+                runtime.execute("SELECT set_config('documind.uid','not-a-uuid',true)")
+                assert (
+                    runtime.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
+                )
+                for table in (
+                    "subscriptions",
+                    "payments",
+                    "usage_records",
+                    "ai_charges",
+                ):
+                    assert (
+                        runtime.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                        == 0
+                    )
+            with runtime.transaction():
+                runtime.execute(
+                    "SELECT set_config('documind.uid',%s,true)", (str(owner_id),)
+                )
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    runtime.execute(
+                        "INSERT INTO documents(user_id,filename,storage_key) VALUES(%s,'forged.pdf','forged')",
+                        (other_id,),
+                    )
+            with runtime.transaction():
+                runtime.execute(
+                    "SELECT set_config('documind.uid',%s,true)", (str(owner_id),)
+                )
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    runtime.execute(
+                        "INSERT INTO payments(user_id,amount_minor,provider,external_id,status) VALUES(%s,1,'qa',%s,'captured')",
+                        (other_id, uuid4().hex),
+                    )
+            with runtime.transaction():
+                runtime.execute(
+                    "SELECT set_config('documind.uid',%s,true)", (str(owner_id),)
+                )
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    runtime.execute(
+                        "INSERT INTO payments(user_id,subscription_id,amount_minor,provider,external_id,status) "
+                        "VALUES(%s,%s,1,'qa',%s,'captured')",
+                        (owner_id, foreign_subscription, uuid4().hex),
+                    )
+    finally:
+        with owner_connection() as owner:
+            owner.execute("DELETE FROM users WHERE id IN (%s,%s)", (owner_id, other_id))

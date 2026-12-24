@@ -4,13 +4,13 @@ import hashlib
 import os
 from uuid import uuid4
 
-import psycopg
 import pytest
 from app.core.config import settings
 from app.main import app
 from app.services.billing_service import valid_payment
 from app.services.budget import ceiling, price
 from app.services.pdf_parser import inspect_pdf, parse_range
+from conftest import install_managed_auth, managed_pair, owner_connection
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -59,16 +59,14 @@ def test_recovery(monkeypatch):
     from app.core.database import engine
     from app.workers import ingestion
 
-    monkeypatch.setattr(settings, "neon_auth_base_url", "")
+    identities = install_managed_auth(monkeypatch)
     monkeypatch.setattr(ingestion, "embed", lambda texts: [[1.0] * 384 for _ in texts])
     monkeypatch.setattr(settings, "global_monthly_tokens", 0)
     email = uuid4().hex + "@example.org"
     browser = {"X-Documind-Client": "browser"}
     with (
         TestClient(app, base_url="https://testserver") as c,
-        psycopg.connect(
-            settings.database_url.get_secret_value(), autocommit=True
-        ) as conn,
+        owner_connection() as conn,
     ):
 
         def call(path, status=200, **kwargs):
@@ -77,12 +75,7 @@ def test_recovery(monkeypatch):
             return r.json()
 
         try:
-            pair = call(
-                "auth/signup",
-                201,
-                json=dict(email=email, password=uuid4().hex, name="Test"),
-                headers=browser,
-            )
+            pair = managed_pair(c, email, identities, headers=browser)
             assert "refresh_token" not in pair and c.cookies.get("dm_refresh")
             call("auth/refresh", 401, headers=browser)
             pair = call(
@@ -127,6 +120,9 @@ def test_recovery(monkeypatch):
                 conn.execute("GRANT dm_rls_probe TO CURRENT_USER")
                 conn.execute("GRANT USAGE ON SCHEMA public TO dm_rls_probe")
                 conn.execute("GRANT SELECT ON chunks TO dm_rls_probe")
+                conn.execute(
+                    "GRANT EXECUTE ON FUNCTION public.dm_uid() TO dm_rls_probe"
+                )
                 conn.execute("SET LOCAL ROLE dm_rls_probe")
                 assert not conn.execute(
                     "SELECT FROM chunks WHERE document_id=%s", (did,)
@@ -149,5 +145,10 @@ def test_recovery(monkeypatch):
             call("auth/logout", headers=h)
             assert not c.cookies.get("dm_refresh")
         finally:
+            conn.execute(
+                "DELETE FROM documents WHERE user_id=(SELECT id FROM users WHERE email=%s)",
+                (email,),
+            )
             conn.execute("DELETE FROM users WHERE email=%s", (email,))
+            conn.execute('DELETE FROM neon_auth."user" WHERE email=%s', (email,))
             c.portal.call(engine.dispose)

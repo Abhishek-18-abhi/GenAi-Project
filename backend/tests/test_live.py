@@ -3,10 +3,10 @@
 import os
 from uuid import uuid4
 
-import psycopg
 import pytest
 from app.core.config import settings
 from app.main import app
+from conftest import install_managed_auth, managed_pair, owner_connection
 from fastapi.testclient import TestClient
 
 
@@ -29,10 +29,11 @@ def test_live(monkeypatch) -> None:
     if not os.getenv("TEST_MODEL"):
         for module in (chat, summaries):
             monkeypatch.setattr(module, "provider", Mock)
+    identities = install_managed_auth(monkeypatch)
     email = f"{uuid4().hex}@example.org"
     other = f"{uuid4().hex}@example.org"
-    account = {"email": email, "name": "QA", "password": uuid4().hex}
-    with TestClient(app) as client:
+    active_email = f"{uuid4().hex}@example.org"
+    with TestClient(app, base_url="https://testserver") as client:
 
         def req(method, path, status=200, **kw):
             res = client.request(method, "/api/v1/" + path, **kw)
@@ -47,17 +48,15 @@ def test_live(monkeypatch) -> None:
             return {"Authorization": "Bearer " + pair["access_token"]}
 
         try:
-            pair = req("POST", "auth/signup", 201, json=account)
+            pair = managed_pair(client, email, identities)
             assert req("GET", "auth/me", headers=headers(pair))["email"] == email
             token = {"refresh_token": pair["refresh_token"]}
             fresh = req("POST", "auth/refresh", json=token)
             req("POST", "auth/refresh", 401, json=token)
             req("POST", "auth/logout", headers=headers(fresh))
             req("GET", "auth/me", 401, headers=headers(fresh))
-            h = headers(req("POST", "auth/login", json=account))
-            b = headers(
-                req("POST", "auth/signup", 201, json=dict(account, email=other))
-            )
+            h = headers(managed_pair(client, active_email, identities))
+            b = headers(managed_pair(client, other, identities))
             pdf = pymupdf.open()
             pdf.new_page().insert_text(
                 (72, 72), "The Orchid research centre is in Jaipur, Rajasthan."
@@ -113,12 +112,12 @@ def test_live(monkeypatch) -> None:
                     failed = client.post("/api/v1/chat", headers=h, json=question)
                     assert json.loads(failed.text.splitlines()[-1])["status"] == 502
                 assert req("GET", "chat", headers=h) == []
-                with psycopg.connect(settings.database_url.get_secret_value()) as conn:
+                with owner_connection() as conn:
                     assert conn.execute(
                         """SELECT questions_asked,
                         (SELECT count(*) FROM ai_charges WHERE user_id=u.id AND state='reserved')
                         FROM usage_records r JOIN users u ON u.id=r.user_id WHERE u.email=%s""",
-                        (email,),
+                        (active_email,),
                     ).fetchone() == (0, 0)
             overview = dict(question, question="What are the main ideas?")
             req("POST", "chat", 404, json=overview, headers=b)
@@ -175,11 +174,11 @@ def test_live(monkeypatch) -> None:
             ) == {"title": "Revised"}
             hidden = req("GET", "chat/" + cid, 404, headers=b)
             assert hidden == req("GET", "chat/" + str(uuid4()), 404, headers=b)
-            with psycopg.connect(settings.database_url.get_secret_value()) as conn:
+            with owner_connection() as conn:
                 empty = conn.execute(
                     """INSERT INTO conversations(user_id,title)
                 SELECT id,'Empty' FROM users WHERE email=%s RETURNING id""",
-                    (email,),
+                    (active_email,),
                 ).fetchone()[0]
             assert req("GET", "chat/" + str(empty), headers=h) == []
             req("DELETE", "chat/" + str(empty), headers=h)
@@ -280,10 +279,21 @@ def test_live(monkeypatch) -> None:
             from app.core.database import engine
 
             client.portal.call(engine.dispose)
-            with psycopg.connect(settings.database_url.get_secret_value()) as conn:
+            with owner_connection() as conn:
                 for (doc,) in conn.execute(
-                    "SELECT id FROM documents WHERE user_id IN (SELECT id FROM users WHERE email IN (%s,%s))",
-                    (email, other),
+                    "SELECT id FROM documents WHERE user_id IN (SELECT id FROM users WHERE email IN (%s,%s,%s))",
+                    (email, other, active_email),
                 ):
                     (settings.storage / f"{doc}.pdf").unlink(missing_ok=True)
-                conn.execute("DELETE FROM users WHERE email IN (%s,%s)", (email, other))
+                conn.execute(
+                    "DELETE FROM documents WHERE user_id IN (SELECT id FROM users WHERE email IN (%s,%s,%s))",
+                    (email, other, active_email),
+                )
+                conn.execute(
+                    "DELETE FROM users WHERE email IN (%s,%s,%s)",
+                    (email, other, active_email),
+                )
+                conn.execute(
+                    'DELETE FROM neon_auth."user" WHERE email IN (%s,%s,%s)',
+                    (email, other, active_email),
+                )

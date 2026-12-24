@@ -4,7 +4,6 @@ import asyncio
 import os
 from uuid import uuid4
 
-import psycopg
 import pytest
 from app.api.v1 import billing
 from app.core.config import settings
@@ -12,6 +11,7 @@ from app.core.database import engine
 from app.core.origin import deployment_origin
 from app.main import app
 from app.workers import ingestion
+from conftest import install_managed_auth, managed_signup, owner_connection
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -61,7 +61,7 @@ def test_delivery_bounds(monkeypatch):
 
 @pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="isolated database only")
 def test_scheduled_and_checkout(monkeypatch):
-    monkeypatch.setattr(settings, "neon_auth_base_url", "")
+    identities = install_managed_auth(monkeypatch)
     monkeypatch.setattr(settings, "billing_enabled", True)
     monkeypatch.setattr(settings, "razorpay_amount_minor", 9900)
     monkeypatch.setattr(settings, "razorpay_plan_id", uuid4().hex)
@@ -72,13 +72,12 @@ def test_scheduled_and_checkout(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", secret)
     address = uuid4().hex + "@example.org"
     did = uuid4()
-    with TestClient(app) as client, isolated_connection() as conn:
+    with (
+        TestClient(app, base_url="https://testserver") as client,
+        isolated_connection() as conn,
+    ):
         try:
-            signup = client.post(
-                "/api/v1/auth/signup",
-                json={"email": address, "name": "Test", "password": uuid4().hex},
-            )
-            h = {"Authorization": "Bearer " + signup.json()["access_token"]}
+            h = managed_signup(client, address, identities)
             plan = client.get("/api/v1/usage", headers=h).json()["usage"]
             uid = plan["user_id"]
             conn.execute(
@@ -157,21 +156,18 @@ def test_scheduled_and_checkout(monkeypatch):
                 }
 
             monkeypatch.setattr(billing.gateway, "checkout", ok)
-            assert (
-                client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
-            )
+            assert client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
             monkeypatch.setattr(billing.gateway, "checkout", fail)
-            assert (
-                client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
-            )
+            assert client.post(url, headers=h).json()["url"] == "https://rzp.io/pay"
         finally:
             client.portal.call(engine.dispose)
             conn.execute("DELETE FROM documents WHERE id=%s", (did,))
             conn.execute("DELETE FROM users WHERE email=%s", (address,))
+            conn.execute('DELETE FROM neon_auth."user" WHERE email=%s', (address,))
 
 
 def isolated_connection():
-    return psycopg.connect(settings.database_url.get_secret_value(), autocommit=True)
+    return owner_connection()
 
 
 def test_untrusted_evidence():
