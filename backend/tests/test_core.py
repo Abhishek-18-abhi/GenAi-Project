@@ -2,10 +2,12 @@
 
 import asyncio
 import hmac
+import os
 import uuid
 
 import pytest
 from app.core.config import settings
+from app.core.database import db, engine
 from app.core.security import decode, tokens
 from app.llm.base import Usage
 from app.schemas.requests import Question
@@ -13,7 +15,7 @@ from app.services.billing_service import Razorpay
 from app.services.chunker import chunks, split
 from app.services.rag_pipeline import MISSING, answer, sources
 from app.services.summarizer import summarize
-from app.services.usage_service import check
+from app.services.usage_service import check, meter, usage
 from fastapi import HTTPException
 from pydantic import SecretStr
 
@@ -38,11 +40,11 @@ def test_types_and_tampering() -> None:
 @pytest.mark.parametrize(
     "docs,pages,size,questions,expected",
     [
-        (2, 20, 10 * 1024**2, 0, 200),
-        (3, 1, 1, 0, 402),
-        (0, 21, 0, 0, 402),
+        (9, 100, 10 * 1024**2, 0, 200),
+        (10, 1, 1, 0, 402),
+        (0, 101, 0, 0, 402),
         (0, 1, 10 * 1024**2 + 1, 0, 402),
-        (3, 0, 0, 29, 200),
+        (10, 0, 0, 29, 200),
         (0, 0, 0, 30, 402),
         (0, 0, 0, 1000, 429),
     ],
@@ -50,8 +52,8 @@ def test_types_and_tampering() -> None:
 def test_plan(docs: int, pages: int, size: int, questions: int, expected: int) -> None:
     plan = {
         "documents_processed": docs,
-        "monthly_documents": 3,
-        "max_pages": 20,
+        "monthly_documents": 10,
+        "max_pages": 100,
         "max_mb": 10,
         "questions_asked": questions,
         "monthly_questions": None if expected == 429 else 30,
@@ -63,6 +65,39 @@ def test_plan(docs: int, pages: int, size: int, questions: int, expected: int) -
         assert e.status_code == expected
     else:
         assert expected == 200
+
+
+@pytest.mark.skipif(not os.getenv("TEST_PHASE_A"), reason="Disposable database only")
+def test_free_pdf_limits(test_owner_connection) -> None:
+    """Use the migrated plan and the real UTC meter under the runtime role."""
+    uid = uuid.uuid4()
+    test_owner_connection.execute(
+        "INSERT INTO users(id,email,password_hash) VALUES(%s,%s,'fixture-hash')",
+        (uid, f"{uid.hex}@example.org"),
+    )
+
+    async def exercise() -> None:
+        async with db(uid) as session:
+            plan = await usage(session, uid)
+            assert plan["name"] == "Free"
+            assert plan["documents_processed"] == 0
+            with pytest.raises(HTTPException, match="page limit"):
+                check(plan, 101, 1)
+            for _ in range(10):
+                plan = await usage(session, uid)
+                check(plan, 100, 1)
+                await meter(session, uid, plan["id"], 1, 100)
+            plan = await usage(session, uid)
+            assert plan["documents_processed"] == 10
+            assert plan["pages_processed"] == 1000
+            with pytest.raises(HTTPException, match="Monthly document allowance"):
+                check(plan, 1, 1)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        asyncio.run(engine.dispose())
+        test_owner_connection.execute("DELETE FROM users WHERE id=%s", (uid,))
 
 
 def test_signature(monkeypatch) -> None:
