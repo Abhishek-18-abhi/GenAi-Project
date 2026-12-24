@@ -2,7 +2,7 @@
 
 [Course demo](#course-demo) · [Local development](#local-development) · [Production database](#production-database) · [Vercel release](#vercel-release) · [Docker Compose](#docker-compose) · [Release checks](#release-checks) · [Recovery](#recovery)
 
-The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **012**.
+The hosted web client lives in `public/`. The Vercel functions live in `api/` and import the backend. Streamlit is a separate client for local or self-hosted use. Both clients call FastAPI under `/api/v1`. The current database revision is **013**.
 
 ## Course demo
 
@@ -24,7 +24,7 @@ Use this setup to present Python on both sides with the existing hosted backend.
 4. In Plan, show the checkout simulator. It runs in the browser and never contacts Razorpay, changes a plan or charges money.
 5. Sign out and press Ctrl+C in the terminal. Closing the local server leaves hosted files intact. Delete unwanted test documents individually in **Library → More**.
 
-The launcher runs independently of the static web deployment. Directly starting Streamlit from `frontend/` still defaults to a local backend. Updating the course UI does not require changing Google callbacks, rebuilding the search index or running migrations on a database already at revision 012.
+The launcher runs independently of the static web deployment. Directly starting Streamlit from `frontend/` still defaults to a local backend. Updating the course UI does not require changing Google callbacks or rebuilding the search index. Check the database revision before deploying a new backend.
 
 ## Local development
 
@@ -45,13 +45,13 @@ Edit the ignored `.env` locally. Settings in the process environment override `.
 
 | Setting | Value and scope |
 | --- | --- |
-| `DATABASE_URL` | Pooled Postgres URL for `documind`. A private development owner can run the local queue poller. Production requests use the restricted login below. |
-| `DATABASE_URL_UNPOOLED` | Direct owner connection for Alembic only. Keep this outside Vercel runtime settings. |
+| `DATABASE_URL` | Pooled Postgres URL for `documind`, authenticated as the restricted `documind_web` login. Used by application runtime only. |
+| `MIGRATION_DATABASE_URL` | Direct connection as the existing database owner, used by the isolated migration runner only. Never set this in Vercel application runtime. The Alembic fallback `DATABASE_URL_UNPOOLED` is for local setups. |
 | `JWT_SECRET` | Generate 48 random bytes using a password manager and store the encoded value privately. The API requires at least 32 characters. Use a different value per environment. |
 | `NEON_AUTH_BASE_URL` | Managed Auth URL from the same Neon branch. Required on Vercel. Leaving it empty locally selects Argon2 accounts, which are separate identities. |
 | `AUTH_ORIGIN` and `ORIGINS` | For local Streamlit, trust `http://localhost:8502` in Neon and use that origin. CORS origins are comma-separated. See the hosted origin settings below. |
-| `LLM_PROVIDER` | Set `local` for CPU inference. Local Python uses Qwen and Vercel uses SmolLM2. Allow disk space and time for first-use model downloads. |
-| `EMBEDDING_BACKEND` | Use `onnx` for the local ONNX adapter or `sentence-transformers`. The Vercel entry point selects quantized ONNX. |
+| `LLM_PROVIDER` | Local Python defaults to `local` for Qwen2.5-1.5B-Instruct on CPU. Vercel always uses the configured Vercel AI Gateway (`google/gemini-3.1-flash-lite`) with OIDC, regardless of this local setting. |
+| `EMBEDDING_BACKEND` | Local Python defaults to `sentence-transformers`; use `onnx` for the local ONNX adapter. Vercel selects quantized ONNX from the model bundled during build. |
 | `API_URL` | Streamlit process only. Direct Streamlit startup defaults to `http://127.0.0.1:8012`. Omit the `/api/v1` suffix. |
 
 Apply migrations from the repository root. The Windows launcher starts two background processes, reports their PIDs and skips occupied ports.
@@ -72,9 +72,9 @@ For managed authentication, the Node SDK helper signs up or signs in with email,
 
 1. Create a dedicated Neon project or isolated branch and database `documind`. Enable managed Better Auth for that branch, email verification and delivery. Register the exact public HTTPS origin. Verify that a disposable user can receive mail. Use an auth branch dedicated to DocuMind because account deletion removes the managed identity.
 2. For an existing database, take a restorable backup, check the current migration and drain in-flight uploads before changing the schema. Test on an isolated branch first. Keep the existing role and passwords when upgrading.
-3. For a fresh database, provision a login named `documind_web` with a private password, no ownership, no elevated role memberships and no row-security bypass. Create it **before** migrations so conditional grants apply. The migration owner needs access to managed user and credential metadata for `dm_session_ok` and permission to remove the matching managed user and verification rows for `dm_erase`.
-4. Run `python -m alembic -c backend/alembic.ini upgrade head` with the direct migration connection. An empty database receives Free, Pro and inactive Team plans. Upgrade through revision 010 before activating scheduled recovery.
-5. Review the following runtime grants as the owner for a fresh deployment. Migrations 005, 006, 009, 010 and 011 add the job, accounting and function grants if the role already exists. The explicit grants below also cover provisioning the role later. Use the pooled restricted URL for the web app.
+3. For a fresh database, create login `documind_web` with a private password, `NOSUPERUSER NOBYPASSRLS`, no ownership and no elevated role memberships. Create it **before** migrations so conditional grants apply. Do not grant it ownership or membership in the migration owner role. On an upgrade, use the existing runtime login and preserve its credentials. The migration owner needs access to managed user and credential metadata for `dm_session_ok` and permission to remove the matching managed user and verification rows for `dm_erase`.
+4. Prepare and inspect the release build (including the bundled BGE model) on staging before applying the irreversible key deletion. Drain uploads and stop any old deployment or worker that can issue database requests during the migration. Run revisions 012 and 013 with `MIGRATION_DATABASE_URL` as the **same existing owner that owns the current `dm_*` functions**. Never run migrations with the app login or the Neon Auth role. A fresh database also receives Free, Pro and inactive Team plans.
+5. Review the runtime grants below as the owner. Migrations 005, 006, 009, 010, 011 and 013 add job, accounting, tenant and helper grants when the role exists. These explicit grants document the least-privilege target; re-run them after creating the role late. Use the pooled `DATABASE_URL` for application runtime, and keep the direct owner URL only in the isolated migration runner.
 
 ```sql
 GRANT CONNECT ON DATABASE documind TO documind_web;
@@ -94,13 +94,23 @@ GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members,
 GRANT UPDATE (accepted) ON public.workspace_members TO documind_web;
 GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int) TO documind_web;
 GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz),
+  public.dm_uid(), public.dm_budget(), public.dm_admin_stats(), public.dm_admin_costs(integer),
   public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications()
   TO documind_web;
 ```
 
-Keep direct writes to `neon_auth`, password hashes, user deletion and role changes outside the web login. The API handles password confirmation. The deletion function checks the current tenant, session and identity before removing records in a transaction. Keep database credentials private. Test the restricted role with two accounts because table owners bypass normal row policies.
+The table privileges on `users` and `sessions` are needed for signup, login, token refresh and logout before a tenant context exists. Do not grant runtime access to `neon_auth` or managed-auth credential tables. `password_hash` is intentionally excluded from the column grants; app authentication uses managed Neon Auth. Keep password hashes, direct managed-auth writes, user deletion and role changes outside the web login. The deletion function checks the current tenant, session and identity before removing records in a transaction. Keep credentials private. As the runtime connection, check `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;` and verify `documind_web` is not a table owner and does not inherit an owner role. Test two accounts because table owners can bypass normal row policies.
 
-Apply revisions 011 and 012 before deploying this release. Revision 012 removes developer keys and their access functions; those keys cannot be recovered. Keep both revisions installed when rolling back the app. The checkout simulator is enabled by default and runs entirely in the browser. It does not call Razorpay or alter subscriptions. Real checkout is available only when explicitly configured on the backend.
+As the runtime login, the following ownership check should return no rows. Review role memberships separately and remove any elevated memberships before serving traffic.
+
+```sql
+SELECT c.relname, pg_get_userbyid(c.relowner) AS owner
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relrowsecurity
+  AND pg_has_role(current_user, c.relowner, 'MEMBER');
+```
+
+Revision 012 irreversibly drops `developer_keys` and `dm_key`; stored developer keys cannot be recovered. Revision 013 forces row security on document, workspace and billing tables and adds tenant scoped helper functions. Do not deploy the old release against the database after 012. Keep 012 and 013 installed during app rollback; restore only to a release compatible with both revisions. The checkout simulator is enabled by default and runs entirely in the browser. It does not call Razorpay or alter subscriptions. Real checkout is available only when explicitly configured on the backend.
 
 For browser Google sign-in, enable Google under Neon Auth providers, register the exact HTTPS app origin, and configure the callback requested by Neon in the provider console if using custom credentials. The application callback is the root of `DOCUMIND_ORIGIN`. Keep verifier, OAuth initialization URL, cookies and state out of logs. Use an isolated account to check the handoff, return to the library, sign out and sign back in. Email login remains available.
 
@@ -108,9 +118,9 @@ For browser Google sign-in, enable Google under Neon Auth providers, register th
 
 1. Import the repository root. Keep [vercel.json](vercel.json) in control of the static output directory, Node installation, Python bundle, queue subscription and rewrites. Root [requirements.txt](requirements.txt) is the hosted Python dependency list. The larger development requirements stay in `backend/`.
 2. Set `DOCUMIND_ORIGIN` to your canonical production HTTPS origin with no path. The Python and Node functions use this setting, falling back to Vercel's project production URL or deployment URL. Previews use only their own `VERCEL_URL`. Register that origin with Neon before testing auth. Use separate preview credentials and signing keys. Protected previews may block server callbacks, so use a dedicated staging project and domain for an end-to-end check.
-3. Set the pooled `DATABASE_URL`, `NEON_AUTH_BASE_URL`, `JWT_SECRET` and `LLM_PROVIDER=local` in the target environment. Verify that all three functions use the same signing secret. Keep `BILLING_ENABLED=false` until checkout and webhook tests pass. Do not publish `.env` files or copy credentials into `public/`.
+3. Set the pooled `DATABASE_URL` for `documind_web`, `NEON_AUTH_BASE_URL` and `JWT_SECRET` in the target environment. Vercel generation uses AI Gateway with OIDC and the configured Gateway model; local Python defaults to CPU Qwen. Do not configure `MIGRATION_DATABASE_URL` or `DATABASE_URL_UNPOOLED` in Vercel. Verify that all three functions use the same signing secret. Keep `BILLING_ENABLED=false` until checkout and webhook tests pass. Do not publish `.env` files or copy credentials into `public/`.
 4. Generate a separate random `CRON_SECRET` of at least 32 characters and store it as a sensitive production variable. The daily recovery job rejects unauthenticated calls. Confirm the `documind-ingest` queue trigger in [vercel.json](vercel.json) matches the [Python producer](backend/app/workers/ingestion.py). A signed Node callback forwards work to `/api/v1/internal/index`. The static UI, `api/index.py`, `api/identity.mjs` and `api/ingest.mjs` must all be present.
-5. For the linked GitHub repository, pushing `main` triggers a production build. To check a build first, use the linked Vercel CLI from the repository root. The following creates an unpromoted production build with **production settings**. Limit this check to public pages, health and signed-out requests.
+5. For the linked GitHub repository, pushing `main` triggers a production build. Build and inspect the release before database migration, then run 012 and 013 from a separate migration runner as described above. Promote the prepared release promptly after migration so no older app instance can call the dropped developer-key table. To check a build first, use the linked Vercel CLI from the repository root. The following creates an unpromoted production build with **production settings**. Limit this check to public pages, health and signed-out requests.
 
 ```sh
 vercel link
@@ -142,8 +152,8 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 
 ## Release checks
 
-- Public `GET /health` should return only `{"status":"ok"}`. With an admin session, `GET /api/v1/admin/health` should return database and migration details and warn when the runtime database role is unsafe. The home page and `/privacy.html` should return 200. Signed-out requests to `/api/v1/admin/health`, `/api/v1/admin/costs` and `/api/v1/billing/receipts` should return 401.
-- On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Upload the [handbook](docs/handbook.pdf) through the Streamlit dashboard, watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
+- Public `GET /health` should return only `{"status":"ok"}`. With an admin session, `GET /api/v1/admin/health` should report revision 013 and database role flags. Confirm the reported current role is `documind_web`, `rolsuper=false`, `rolbypassrls=false`, and it owns none of the protected tables. The home page and `/privacy.html` should return 200. Signed-out requests to `/api/v1/admin/health`, `/api/v1/admin/costs` and `/api/v1/billing/receipts` should return 401.
+- On an isolated environment, verify signup, email confirmation, login, token refresh and logout. Confirm `/api/v1/admin/health` reports the deployed revision and a ready runtime role before checking admin costs. Upload the [handbook](docs/handbook.pdf) through the Streamlit dashboard, watch indexing reach Ready and check the page 2 citation. Try an English scan and a multipart upload larger than 4 MiB.
 - Confirm a second account cannot access the first account's PDF, citations, tools or receipts. Download a test receipt. Delete a disposable account and check that its sessions, messages, originals, chunks and vectors disappear while the other account still works.
 - Run the [offline checks](README.md#run-and-test). For the database tests, use a disposable migrated Neon branch with managed auth tables, a direct owner connection, a fresh JWT secret, `LLM_PROVIDER=local` and `EMBEDDING_BACKEND=onnx`. Set `TEST_NEON=1` and `TEST_PHASE_A=1` only in that test process. Run `python -m pytest -q` from `backend`. These tests create and delete temporary identities. They simulate the managed SDK exchange and do not exercise real email or card payments.
 
@@ -154,7 +164,7 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 | Authentication unavailable | Confirm the same Auth branch, trusted origin and signing secret in the Python and Node functions. Check the verification email flow. |
 | Upload stays pending | Reopen Library to recover a missed queue notification. Inspect the queue subscription and callback domain. For local deployments check the poller's database access. |
 | New AI calls fail | Check migrations 009 and 010, model availability, reservations, the configured price ceiling and plan limits. Never log raw prompts or tokens. |
-| Unexpected access errors | Verify `documind_web` grants and tenant context. Keep row policies enabled. |
-| Release regression | Restore the last known working application deployment first. Revision 010 adds a function that older releases can ignore. Leave its tables in place while investigating. Downgrading 009 drops anonymous spend totals and cannot restore deleted accounts. |
+| Unexpected access errors | Verify runtime role flags, ownership, `documind_web` grants and tenant context. Keep row policies enabled. |
+| Release regression | Restore a known working application compatible with revisions 012 and 013. Leave both revisions installed while investigating. Revision 012 removes stored developer keys irreversibly. Restore a verified backup only through a planned recovery if the schema must be reverted. |
 
 The [Phase A notes](PHASE_A.md) describe an earlier migration sequence. Use the current release checks above for this revision.
