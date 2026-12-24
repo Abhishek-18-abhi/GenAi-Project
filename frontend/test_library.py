@@ -9,9 +9,9 @@ def test_library_recovery_paging_and_cache_invalidation(monkeypatch):
     plan = {
         "name": "Free",
         "max_mb": 10,
-        "max_pages": 20,
+        "max_pages": 100,
         "documents_processed": 1,
-        "monthly_documents": 3,
+        "monthly_documents": 10,
         "pages_processed": 1,
         "questions_asked": 0,
     }

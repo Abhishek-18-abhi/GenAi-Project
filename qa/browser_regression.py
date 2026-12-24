@@ -39,7 +39,7 @@ def check(browser):
             "billing/receipts": {"items": [], "more": False},
             "usage": {
                 "plans": [
-                    {"name": "Free", "active": True, "monthly_documents": 3, "max_pages": 10, "max_mb": 10, "monthly_questions": 5},
+                    {"name": "Free", "active": True, "monthly_documents": 10, "max_pages": 100, "max_mb": 10, "monthly_questions": 5},
                     {"name": "Pro", "active": True, "monthly_documents": 30, "max_pages": 100, "max_mb": 50, "monthly_questions": 100},
                     {"name": "Team", "active": False, "monthly_documents": 0, "max_pages": 0, "max_mb": 0, "monthly_questions": 0},
                 ], "subscription": {}, "activity": {}, "history": [],
@@ -47,11 +47,11 @@ def check(browser):
                 "usage": {
                     "documents_processed": 1,
                     "pages_processed": 1,
-                    "monthly_documents": 3,
+                    "monthly_documents": 10,
                     "questions_asked": 1,
                     "name": "Free",
                     "period_end": "2026-02-01",
-                    "max_pages": 10,
+                    "max_pages": 100,
                     "max_mb": 10,
                 }
             },
@@ -271,6 +271,7 @@ def check(browser):
         expect(page.locator("#summary")).to_have_text(updated)
         (replay / "summary-recheck.pdf").write_bytes(verify_exports(updated[:25]))
     nav("Plan")
+    expect(page.get_by_text("10 PDFs per month · 100 pages each", exact=False)).to_be_visible()
     expect(page.get_by_text("Current plan", exact=False)).to_be_visible()
     expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
     expect(page.locator("#demoStart")).to_have_count(0)

@@ -11,12 +11,12 @@ from streamlit.testing.v1 import AppTest
 def test_pro_selection_and_simulator_are_local() -> None:
     usage = {
         "name": "Free", "period_end": "2027-01-01", "documents_processed": 0,
-        "monthly_documents": 3, "questions_asked": 0, "monthly_questions": 30,
+        "monthly_documents": 10, "questions_asked": 0, "monthly_questions": 30,
         "pages_processed": 0, "tokens_used": 0, "monthly_tokens": 1000,
         "stored_mb": 100, "summaries_daily": 5, "monthly_cents": 100,
     }
     plans = [
-        {"name": "Free", "active": True, "monthly_documents": 3, "max_pages": 20,
+        {"name": "Free", "active": True, "monthly_documents": 10, "max_pages": 100,
          "max_mb": 10, "monthly_questions": 30},
         {"name": "Pro", "active": True, "monthly_documents": 30, "max_pages": 100,
          "max_mb": 50, "monthly_questions": 300},
@@ -47,6 +47,8 @@ def test_pro_selection_and_simulator_are_local() -> None:
         ).run()
         assert not ui.exception
         assert any("Current plan" in item.value for item in ui.caption)
+        assert any(item.value == "10 PDFs / month" for item in ui.markdown)
+        assert any(item.value == "100 pages · 10 MB each" for item in ui.markdown)
         assert not any("Paid upgrades" in item.value for item in ui.info)
         for outcome in ("success", "failure", "cancellation"):
             ui.button(key="choose_pro").click().run()
