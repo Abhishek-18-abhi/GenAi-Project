@@ -1530,7 +1530,12 @@ async function billing() {
  <p>Workspaces owned · ${Number(activity.owned_spaces || 0)} / 10</p>
  <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
  <h2>Plans</h2>
- <div class="stats">${plans.map((p) => `<div class="stat"><b>${esc(p.name)}</b><small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>${p.name === "Pro" && !s.status ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}</div>`).join("")}</div>
+ <div class="stats plan-cards">${plans.map((p) => `<div class="stat">
+   <b>${esc(p.name)}</b>
+   <small>${p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
+   ${p.name === "Pro" && !s.status ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}
+   ${p.name === "Team" ? '<button id="contactTeam">Contact our team</button>' : ""}
+ </div>`).join("")}</div>
  <div id="billing"></div>
  <h2>Recent usage</h2>${dataGrid(
    ["Month", "PDFs", "Pages", "Questions", "Tokens"],
@@ -1545,7 +1550,8 @@ async function billing() {
  <h2>Payment receipts</h2><div id="receipts"></div>`,
   );
   run(() => listReceipts());
-  click("choosePro", () => {
+  if ($("contactTeam")) click("contactTeam", contactTeam);
+  if ($("choosePro")) click("choosePro", () => {
     sessionStorage.setItem("selectedPlan", "Pro");
     billing();
   });
@@ -1577,6 +1583,75 @@ async function billing() {
       }
     });
   }
+}
+function contactTeam() {
+  show(
+    "Plan",
+    `<section class="team-contact">
+      <button class="plain" id="backPlans">← Back to plans</button>
+      <div class="panel">
+        <h1 tabindex="-1">Contact our team</h1>
+        <p>Tell us how your team would use DocuMind. We’ll reply to <strong>${esc(me.email)}</strong>.</p>
+        <form id="teamForm">
+          <fieldset>
+            <div class="team-fields">
+              <div>
+                <label for="organization">Organization <small>(optional)</small></label>
+                <input id="organization" autocomplete="organization" maxlength="120">
+              </div>
+              <div>
+                <label for="teamSize">Team size</label>
+                <input id="teamSize" type="number" min="1" max="100000" step="1" required>
+              </div>
+            </div>
+            <label for="teamMessage">Message</label>
+            <textarea id="teamMessage" rows="5" required maxlength="2000" aria-describedby="messageHint"></textarea>
+            <small id="messageHint">10–2,000 characters</small>
+            <p role="alert" id="teamError" class="danger"></p>
+            <button type="submit" class="primary">Send message</button>
+          </fieldset>
+        </form>
+        <p id="teamStatus" role="status"></p>
+      </div>
+    </section>`,
+  );
+  const inquiry = $("teamForm");
+  const fields = inquiry.querySelector("fieldset");
+  const status = $("teamStatus");
+  const error = $("teamError");
+  main.querySelector("h1").focus();
+  click("backPlans", async () => {
+    await billing();
+    $("contactTeam")?.focus();
+  });
+  form("teamForm", async () => {
+    const message = $("teamMessage").value.trim();
+    if (Array.from(message).length < 10) {
+      error.textContent = "Enter at least 10 characters, excluding spaces at the start and end.";
+      $("teamMessage").focus();
+      return;
+    }
+    error.textContent = "";
+    fields.disabled = true;
+    status.textContent = "Sending message…";
+    try {
+      const result = await api("contact", "POST", {
+        organization: $("organization").value.trim(),
+        team_size: Number($("teamSize").value),
+        message,
+      });
+      if (result.ok !== true) throw Error();
+      if (!inquiry.isConnected) return;
+      inquiry.remove();
+      status.textContent = "Message sent. Thank you for your interest in the Team plan.";
+      $("backPlans").focus();
+    } catch (e) {
+      status.textContent = "";
+      error.textContent = e.status ? e.message : "Could not send your message. Please try again.";
+    } finally {
+      fields.disabled = false;
+    }
+  });
 }
 function profile(proof = null) {
   show(
@@ -1627,8 +1702,10 @@ async function admin() {
     "Admin",
     "<h1>Service overview</h1>" +
       stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])) +
+      '<h2>Team inquiries</h2><div id="inquiries" aria-live="polite">Loading inquiries…</div>' +
       '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
   );
+  run(() => listInquiries(0));
   const node = $("costs");
   async function draw(offset) {
     const { items, more } = await api("admin/costs?offset=" + offset);
@@ -1645,6 +1722,46 @@ async function admin() {
     pager(node, offset, 50, more, draw);
   }
   await draw(0);
+}
+async function listInquiries(offset) {
+  const node = $("inquiries");
+  node.inert = true;
+  node.setAttribute("aria-busy", "true");
+  try {
+    const { items, more } = await api("admin/inquiries?offset=" + offset);
+    if (!node.isConnected) return;
+    if (offset && !items.length) return await listInquiries(0);
+    node.textContent = items.length ? "" : "No Team inquiries yet.";
+    for (const item of items) {
+      const card = document.createElement("article");
+      card.innerHTML = `<div class="row">
+        <strong>${esc(item.email)}</strong>
+        <small>${esc(new Date(item.created_at).toLocaleString())}</small>
+      </div>
+      <small>${item.organization ? esc(item.organization) + " · " : ""}Team size ${esc(item.team_size)}</small>
+      <p>${esc(item.message)}</p>
+      <div class="actions">
+        <span class="badge">${item.handled ? "Handled" : "Open"}</span>
+        <button>${item.handled ? "Reopen" : "Mark handled"}</button>
+      </div>`;
+      const button = card.querySelector("button");
+      button.onclick = () => run(async () => {
+        await api("admin/inquiries/" + encodeURIComponent(item.id), "PATCH", {
+          handled: !item.handled,
+        });
+        if (!card.isConnected) return;
+        await listInquiries(offset);
+      }, button);
+      node.append(card);
+    }
+    pager(node, offset, 20, more, listInquiries);
+  } catch {
+    node.innerHTML = '<p role="alert">Could not load Team inquiries.</p><button id="retryInquiries">Retry</button>';
+    if (node.isConnected) click("retryInquiries", () => listInquiries(offset));
+  } finally {
+    node.inert = false;
+    node.removeAttribute("aria-busy");
+  }
 }
 function accessRow(parent, title, detail, actions) {
   const row = document.createElement("section");

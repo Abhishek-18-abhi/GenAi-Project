@@ -208,6 +208,75 @@ p {
   font-size: 28px;
   letter-spacing: -1px;
 }
+.plan-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.plan-cards .stat {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.plan-cards small {
+  margin-bottom: 16px;
+}
+.plan-cards button {
+  margin-top: auto;
+}
+.team-contact {
+  max-width: 660px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.team-contact .panel {
+  padding: clamp(20px, 4vw, 38px);
+}
+.team-contact fieldset {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.team-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.team-contact textarea {
+  display: block;
+  resize: vertical;
+  margin-bottom: 4px;
+}
+.team-contact button[type="submit"] {
+  margin-top: 18px;
+}
+.team-contact p:empty {
+  margin: 0;
+}
+#teamStatus:not(:empty) {
+  margin: 18px 0 0;
+  color: var(--green);
+  font-weight: 600;
+}
+@media (max-width: 540px) {
+  .team-fields {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .team-contact button[type="submit"] {
+    width: 100%;
+  }
+}
+#inquiries article {
+  white-space: normal;
+}
+#inquiries article p {
+  white-space: pre-wrap;
+}
+#inquiries {
+  margin-bottom: 28px;
+}
 .badge {
   padding: 4px 10px;
   border-radius: 15px;

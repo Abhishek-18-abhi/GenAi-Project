@@ -19,6 +19,9 @@ def check(browser):
     page_requests = []
     test_checkout_requests = []
     billing_mutations = []
+    contact_requests = []
+    inquiries = []
+    email = "sample@example.org"
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
     def serve(route):
@@ -33,9 +36,10 @@ def check(browser):
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
         fixtures = {
-            "auth/me": {"role": "admin", "name": "Sample"},
+            "auth/me": {"role": "admin", "name": "Sample", "email": email},
             "admin": {"users": 1},
             "admin/costs": {"items": [], "more": False},
+            "admin/inquiries": {"items": inquiries, "more": False},
             "billing/receipts": {"items": [], "more": False},
             "usage": {
                 "plans": [
@@ -84,7 +88,24 @@ def check(browser):
                 },
             ],
         }
-        if name == "chat/a" and req.method == "PATCH":
+        if name == "contact" and req.method == "POST":
+            contact_requests.append(req.post_data_json)
+            if len(contact_requests) == 1:
+                route.fulfill(status=503, json={"detail": "Please try again."})
+                return
+            inquiries.append({
+                **req.post_data_json,
+                "id": "a",
+                "email": email,
+                "created_at": "2026-01-01T12:00:00Z",
+                "handled": False,
+            })
+            route.fulfill(json={"ok": True})
+        elif name == "admin/inquiries/a" and req.method == "PATCH":
+            assert req.post_data_json == {"handled": not inquiries[0]["handled"]}
+            inquiries[0].update(req.post_data_json)
+            route.fulfill(json={"ok": True})
+        elif name == "chat/a" and req.method == "PATCH":
             assert req.post_data_json == {"title": "Revised"}
             threads[0].update(req.post_data_json)
             route.fulfill(json=req.post_data_json)
@@ -139,6 +160,8 @@ def check(browser):
       if(args[0].includes("chunk_id=")) await new Promise(resolve=>window.showHighlight=resolve);
       if(args[0].endsWith('/documents') && !window.releaseDocs)
         await new Promise(resolve=>window.releaseDocs=resolve);
+      if(args[0].endsWith('/contact') && !window.releaseContact)
+        await new Promise(resolve=>window.releaseContact=resolve);
       return response;
     }""")
     page.goto(BASE)
@@ -275,6 +298,53 @@ def check(browser):
     expect(page.get_by_text("Current plan", exact=False)).to_be_visible()
     expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
     expect(page.locator("#demoStart")).to_have_count(0)
+    team = page.locator(".stat").filter(has_text="Team")
+    expect(team).to_contain_text("Coming soon")
+    team.get_by_role("button", name="Contact our team").click()
+    expect(page.locator(".team-contact")).to_contain_text(email)
+    page.click("#backPlans")
+    page.set_viewport_size({"width": 360, "height": 780})
+    page.click("#contactTeam")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    organization = "<em>Sample</em>"
+    message = "We need shared access.\n<b>Can you help?</b>"
+    page.fill("#organization", f" {organization} ")
+    page.fill("#teamMessage", "   Short   ")
+    submit = page.get_by_role("button", name="Send message")
+    for size in ("0", "100001", "1.5"):
+        page.fill("#teamSize", size)
+        submit.click()
+        assert page.locator("#teamSize").evaluate("el => !el.validity.valid")
+    page.fill("#teamSize", "12")
+    submit.click()
+    expect(page.locator("#teamError")).to_contain_text("at least 10 characters")
+    assert not contact_requests
+    page.fill("#teamMessage", f" {message} ")
+    submit.click()
+    expect(submit).to_be_disabled()
+    expect(page.locator("#teamStatus")).to_have_text("Sending message…")
+    page.evaluate("window.releaseContact()")
+    expect(page.locator("#teamError")).to_have_text("Please try again.")
+    expect(page.locator("#teamMessage")).to_have_value(f" {message} ")
+    submit.click()
+    expect(page.locator("#teamStatus")).to_contain_text("Message sent")
+    expect(submit).to_have_count(0)
+    assert contact_requests == [
+        {"organization": organization, "team_size": 12, "message": message}
+    ] * 2
+    assert not billing_mutations
+    page.set_viewport_size({"width": 1280, "height": 720})
+    nav("Admin")
+    inbox = page.locator("#inquiries")
+    expect(inbox).to_contain_text(organization)
+    expect(inbox).to_contain_text(email)
+    expect(inbox.locator("p")).to_have_text(message)
+    expect(inbox.locator("em, b")).to_have_count(0)
+    inbox.get_by_role("button", name="Mark handled").click()
+    expect(inbox.locator(".badge")).to_have_text("Handled")
+    inbox.get_by_role("button", name="Reopen").click()
+    expect(inbox.locator(".badge")).to_have_text("Open")
+    nav("Plan")
     page.click("#choosePro")
     expect(page.get_by_text("Review Pro plan")).to_be_visible()
     expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_be_visible()
@@ -299,5 +369,5 @@ if __name__ == "__main__":
         check(browser)
         browser.close()
     print(
-        "PASS navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views and simulator"
+        "PASS navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
     )
