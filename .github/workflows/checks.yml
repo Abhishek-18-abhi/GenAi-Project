@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Scan commits for exposed secrets
-        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact /repo
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact --gitleaks-ignore-path=/repo/.gitleaksignore /repo
       - name: Check JavaScript dependencies
         if: always()
         run: npm audit --audit-level=high
