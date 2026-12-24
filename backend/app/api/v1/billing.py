@@ -25,7 +25,7 @@ router = APIRouter()
 async def current(s: Repository, uid: UUID) -> dict:
     await release_unlinked(s, uid)
     sub = await s.one(
-        """SELECT status,external_id,checkout_url,period_end FROM subscriptions
+        """SELECT provider,status,external_id,checkout_url,period_end FROM subscriptions
         WHERE user_id=:uid AND status IN ('active','pending','canceling')""",
         uid=uid,
     )
@@ -79,7 +79,11 @@ async def checkout(u: CurrentUser) -> dict:
         await usage(s, uid)
         sub = await current(s, uid)
         if sub:
-            if sub["status"] == "pending" and sub["checkout_url"]:
+            if (
+                sub["provider"] == "razorpay"
+                and sub["status"] == "pending"
+                and sub["checkout_url"]
+            ):
                 return {"url": sub["checkout_url"]}
             raise HTTPException(
                 409, "Subscription active or checkout already in progress."
@@ -112,7 +116,7 @@ async def checkout(u: CurrentUser) -> dict:
         async with db() as s:
             linked = await s.one(
                 """UPDATE subscriptions SET external_id=:eid,checkout_url=:url
-                WHERE user_id=:uid AND external_id=:reservation AND status='pending'
+                WHERE user_id=:uid AND provider='razorpay' AND external_id=:reservation AND status='pending'
                 RETURNING id""",
                 uid=uid,
                 reservation=reservation,
@@ -140,6 +144,7 @@ async def cancel(u: CurrentUser) -> dict:
         sub = await current(s, uid)
         if (
             not sub
+            or sub["provider"] != "razorpay"
             or sub["status"] == "canceling"
             or sub["external_id"].startswith("pending_")
         ):
@@ -147,7 +152,8 @@ async def cancel(u: CurrentUser) -> dict:
         end = sub["status"] == "active"
         await gateway.cancel(sub["external_id"], end)
         await s.rows(
-            "UPDATE subscriptions SET status=:status WHERE user_id=:uid AND external_id=:eid",
+            """UPDATE subscriptions SET status=:status
+               WHERE user_id=:uid AND provider='razorpay' AND external_id=:eid""",
             uid=uid,
             eid=sub["external_id"],
             status="canceling" if end else "ended",

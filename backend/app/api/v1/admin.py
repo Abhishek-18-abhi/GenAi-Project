@@ -1,4 +1,4 @@
-"""Team contact submissions and administrator-only inbox and metrics."""
+"""Team contact submissions, administrator inbox, accounts and metrics."""
 
 from uuid import UUID
 
@@ -12,6 +12,48 @@ from ...core.security import CurrentUser
 from ...services.limits import limit
 
 router = APIRouter()
+
+
+class ProAccess(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
+@router.get("/admin/users")
+async def users(
+    u: CurrentUser,
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    q: str = Query(default="", max_length=320, pattern=r"^[^\x00]*$"),
+) -> dict:
+    if u["role"] != "admin":
+        raise HTTPException(403, "Administrator access required.")
+    async with db(u["id"]) as s:
+        rows = await s.rows(
+            "SELECT * FROM public.dm_admin_users(:offset, :q)",
+            offset=offset,
+            q=q.strip(),
+        )
+    return {"items": rows[:20], "more": len(rows) > 20}
+
+
+@router.patch("/admin/users/{id}/pro")
+async def set_pro(id: UUID, body: ProAccess, u: CurrentUser) -> dict:
+    if u["role"] != "admin":
+        raise HTTPException(403, "Administrator access required.")
+    async with db(u["id"]) as s:
+        result = await s.one(
+            "SELECT public.dm_admin_pro(:target, :enabled) AS status",
+            target=id,
+            enabled=body.enabled,
+        )
+        if result["status"] == "forbidden":
+            raise HTTPException(403, "Administrator access required.")
+        if result["status"] == "missing":
+            raise HTTPException(404, "User not found.")
+        if result["status"] != "ok":
+            raise HTTPException(409, "Subscription or checkout already in progress.")
+    return {"ok": True}
 
 
 class Inquiry(BaseModel):
