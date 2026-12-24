@@ -1,4 +1,4 @@
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import streamlit as st
 from utils.api_client import api
@@ -12,6 +12,59 @@ for i, (label, value) in enumerate(data.items()):
         label.replace("_", " ").title(),
         f"${value:.4f}" if label == "monthly_estimated_usd" else value,
     )
+
+st.subheader("User directory")
+with st.form("admin_user_search"):
+    query = st.text_input("Search by name or email", max_chars=320, key="admin_user_query_input")
+    search = st.form_submit_button("Search users")
+if search:
+    st.session_state.admin_user_query = query.strip()
+    st.session_state.admin_user_offset = 0
+    st.session_state.pop("admin_pro_pending", None)
+    st.rerun()
+
+user_offset = st.session_state.get("admin_user_offset", 0)
+user_query = st.session_state.get("admin_user_query", "")
+users = api("GET", "admin/users?" + urlencode({"offset": user_offset, "q": user_query}))
+pending = st.session_state.get("admin_pro_pending")
+if pending:
+    action = "Grant" if pending["enabled"] else "Revoke"
+    st.warning(f"{action} complimentary Pro access for this user?")
+    st.text(pending["email"])
+    if st.button("Confirm Pro change"):
+        result = api("PATCH", "admin/users/" + quote(pending["id"], safe="") + "/pro",
+                     json={"enabled": pending["enabled"]})
+        if result.get("ok") is True:
+            st.session_state.pop("admin_pro_pending", None)
+            st.rerun()
+        st.error("The Pro access change could not be saved. Please retry.")
+    if st.button("Cancel Pro change"):
+        st.session_state.pop("admin_pro_pending", None)
+        st.rerun()
+if not users["items"]:
+    st.caption("No matching users.")
+for user in users["items"]:
+    with st.container(border=True):
+        st.text(user["name"])
+        st.text(user["email"])
+        st.caption(f"{user['plan']} · {'Complimentary' if user['complimentary'] else 'Standard'} · "
+                   f"{'Verified' if user['verified'] else 'Email unverified'}")
+        if user["complimentary"] or user["can_grant"]:
+            label = "Revoke Pro" if user["complimentary"] else "Grant Pro"
+            if st.button(label, key="admin_pro_" + str(user["id"]), disabled=bool(pending)):
+                st.session_state.admin_pro_pending = {
+                    "id": str(user["id"]), "email": user["email"],
+                    "enabled": not user["complimentary"],
+                }
+                st.rerun()
+if user_offset and st.button("Previous users"):
+    st.session_state.admin_user_offset = max(0, user_offset - 20)
+    st.session_state.pop("admin_pro_pending", None)
+    st.rerun()
+if users["more"] and st.button("Next users"):
+    st.session_state.admin_user_offset = user_offset + 20
+    st.session_state.pop("admin_pro_pending", None)
+    st.rerun()
 
 st.subheader("Account costs this month")
 st.caption(
@@ -27,7 +80,7 @@ if costs["more"] and st.button("Next"):
     st.session_state.cost_offset = offset + 50
     st.rerun()
 
-st.subheader("Private team inquiries")
+st.subheader("Team Plan Inquiries")
 if not st.session_state.get("admin_inbox_open"):
     if st.button("Open inquiry inbox"):
         st.session_state.admin_inbox_open = True

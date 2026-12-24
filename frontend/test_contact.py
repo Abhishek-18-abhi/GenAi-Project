@@ -38,6 +38,8 @@ def test_team_contact_and_private_inbox() -> None:
                 body = {"ok": True}
         elif path == "admin":
             body = {"users": 1}
+        elif path == "admin/users?offset=0&q=":
+            body = {"items": [], "more": False}
         elif path == "admin/costs?offset=0":
             body = {"items": [], "more": False}
         elif path == "admin/inquiries?offset=0":
@@ -62,17 +64,17 @@ def test_team_contact_and_private_inbox() -> None:
         ui = AppTest.from_file(str(pages / "6_Billing.py"))
         ui.session_state["tokens"] = {"access_token": "signed-in", "refresh_token": "refresh"}
         ui.run()
-        assert any(c.value == "Coming soon" for c in ui.caption)
-        button(ui, "Contact our team").click().run()
+        assert any(c.value == "Request access for your organization" for c in ui.caption)
+        button(ui, "Choose Team").click().run()
         ui.text_input[0].set_value("  Org  ")
         ui.number_input[0].set_value(7)
         ui.text_area[0].set_value(" short ")
-        button(ui, "Send inquiry").click().run()
+        button(ui, "Send request").click().run()
         assert ui.error and not any(path == "contact" for _, path, _ in calls)
         ui.text_area[0].set_value("  A longer message  ")
-        button(ui, "Send inquiry").click().run()
+        button(ui, "Send request").click().run()
         assert ui.error and not ui.exception
-        button(ui, "Send inquiry").click().run()
+        button(ui, "Send request").click().run()
         assert ui.success and not ui.exception
         contact = [(m, kw) for m, p, kw in calls if p == "contact"]
         assert len(contact) == 2
@@ -80,11 +82,12 @@ def test_team_contact_and_private_inbox() -> None:
         assert contact[-1][1]["json"] == {"organization": "Org", "team_size": 7, "message": "A longer message"}
         assert contact[-1][1]["headers"]["Authorization"] == "Bearer signed-in"
         button(ui, "Back to plans").click().run()
-        assert button(ui, "Contact our team")
+        assert button(ui, "Choose Team")
 
         admin = AppTest.from_file(str(pages / "7_Admin.py"))
         admin.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         admin.run()
+        assert any(item.value == "Team Plan Inquiries" for item in admin.subheader)
         button(admin, "Open inquiry inbox").click().run()
         assert any(t.value == "<script>literal</script>" for t in admin.text)
         assert any(t.value == "Organization: **Org**" for t in admin.text)

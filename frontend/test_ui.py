@@ -91,6 +91,7 @@ def test_navigation() -> None:
         "chat": [{"id": "c", "title": "Test conversation", "document_id": None}],
         "chat/c": [{"role": "user", "content": "What is this?", "citations": []}],
         "admin": {"users": 1},
+        "admin/users?offset=0&q=": {"items": [], "more": False},
         "summaries/1": {"text": "Summary"},
     }
 

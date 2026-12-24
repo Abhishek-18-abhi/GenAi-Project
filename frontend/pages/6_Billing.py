@@ -3,20 +3,20 @@ from utils.api_client import api
 
 st.title("Plan & usage")
 if st.session_state.get("billing_contact"):
-    st.subheader("Contact our team")
-    st.caption("We will use your signed-in account email to reply.")
+    st.subheader("Request Team access")
+    st.caption("An administrator will review your request and reply to your signed-in account email. You can keep your current plan during review.")
     if st.button("Back to plans"):
         st.session_state.pop("billing_contact", None)
         st.session_state.pop("billing_contact_sent", None)
         st.rerun()
     if st.session_state.get("billing_contact_sent"):
-        st.success("Your inquiry has been sent to our team.")
+        st.success("Team request sent for administrator review.")
         st.stop()
     with st.form("team_contact"):
         organization = st.text_input("Organization (optional)", max_chars=120, key="contact_org")
         team_size = st.number_input("Team size", min_value=1, max_value=100000, value=1, step=1, key="contact_size")
         message = st.text_area("Message", max_chars=2000, key="contact_message")
-        submit = st.form_submit_button("Send inquiry", type="primary")
+        submit = st.form_submit_button("Send request", type="primary")
     if submit:
         if len(message.strip()) < 10:
             st.error("Please enter a message of at least 10 characters.")
@@ -100,13 +100,16 @@ else:
             st.subheader(item["name"])
             if item["name"] == usage["name"]:
                 st.caption("Current plan")
-            if not item["active"]:
-                st.caption("Coming soon")
-                if item["name"] == "Team" and st.button("Contact our team", key="contact_team"):
+            if item["name"] == "Team":
+                st.caption("Request access for your organization")
+                if st.button("Choose Team", key="contact_team"):
                     for key in ("contact_org", "contact_size", "contact_message"):
                         st.session_state.pop(key, None)
                     st.session_state.billing_contact = True
                     st.rerun()
+                continue
+            if not item["active"]:
+                st.caption("Coming soon")
                 continue
             st.write(f"{item['monthly_documents']} PDFs / month")
             st.write(f"{item['max_pages']} pages · {item['max_mb']} MB each")
@@ -120,7 +123,9 @@ else:
                     st.session_state["billing_checkout_plan"] = "Pro"
                     st.rerun()
 
-if not sub:
+if sub and sub.get("provider") == "complimentary":
+    st.info("Your administrator has granted you complimentary Pro access.")
+elif not sub:
     if data["billing_enabled"] and st.button("Upgrade to Pro", type="primary"):
         api("POST", "billing/checkout")
         st.rerun()
