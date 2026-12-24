@@ -1793,7 +1793,7 @@ async function admin() {
           </div>
         </form>
         <div id="users" aria-live="polite"></div>` +
-      '<h2>Team inquiries</h2><div id="inquiries" aria-live="polite">Loading inquiries…</div>' +
+      '<h2>Team Plan Inquiries</h2><div id="inquiries" aria-live="polite">Loading inquiries…</div>' +
       '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
   );
   form("userSearch", () => listUsers(0, $("userQuery").value.trim()));

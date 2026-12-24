@@ -451,6 +451,7 @@ def check(browser):
     expect(users).to_contain_text("Free")
     assert grants == [True, False]
     page.set_viewport_size({"width": 1280, "height": 720})
+    expect(page.get_by_role("heading", name="Team Plan Inquiries", exact=True)).to_be_visible()
     inbox = page.locator("#inquiries")
     expect(inbox).to_contain_text(organization)
     expect(inbox).to_contain_text(email)
