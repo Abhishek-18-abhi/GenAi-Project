@@ -129,12 +129,22 @@ def _metrics(upgrade):
         WHERE {guard}EXISTS(SELECT 1 FROM public.users WHERE id=actor AND role='admin') $$""")
 
 
-def _aggregates():
+def _needs_owner_scopes():
+    # Managed owners with BYPASSRLS do not use exception policies. Neon
+    # disallows installing custom function settings under these roles.
+    return op.get_bind().exec_driver_sql(
+        "SELECT NOT (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname=current_user"
+    ).scalar_one()
+
+
+def _aggregates(scoped):
+    budget_scope = "SET documind.operation='budget'" if scoped else ""
+    admin_scope = "SET documind.operation='admin'" if scoped else ""
     # Return only the current month's service totals and the caller's own usage.
     op.execute(f"""CREATE FUNCTION public.dm_budget()
         RETURNS TABLE(total numeric, spend numeric, personal numeric, cost numeric)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='budget' AS $$
+        {budget_scope} AS $$
         WITH erased AS (SELECT tokens,micros FROM public.erased_usage
             WHERE month=date_trunc('month',now() AT TIME ZONE 'UTC')::date)
         SELECT coalesce(sum(tokens),0)+coalesce((SELECT tokens FROM erased),0),
@@ -148,7 +158,7 @@ def _aggregates():
         RETURNS TABLE(users bigint,tokens numeric,pages bigint,questions bigint,
                       documents bigint,failed_jobs bigint,micros numeric,monthly_micros numeric)
         LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='admin' AS $$
+        {admin_scope} AS $$
         SELECT (SELECT count(*) FROM public.users), r.*, d.*, c.*
         FROM (SELECT coalesce(sum(tokens_used),0),coalesce(sum(pages_processed),0),
                      coalesce(sum(questions_asked),0) FROM public.usage_records) r
@@ -161,7 +171,7 @@ def _aggregates():
         RETURNS TABLE(id uuid,email text,tokens bigint,estimated_usd numeric,
                       requests bigint,unsettled bigint)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='admin' AS $$
+        {admin_scope} AS $$
         SELECT u.id,u.email,coalesce(sum(a.tokens),0)::bigint,
                coalesce(sum(a.micros),0)/1000000.0,count(a.id),
                count(*) FILTER (WHERE a.state IN ('reserved','uncertain'))
@@ -188,7 +198,8 @@ def upgrade():
     _existing_policies(UID)
     _update_context_checks(OLD_UID, "public.dm_uid()")
     _metrics(True)
-    _aggregates()
+    scoped = _needs_owner_scopes()
+    _aggregates(scoped)
     for table in BILLING:
         check = f"user_id={UID}"
         if table == "payments":
@@ -201,7 +212,7 @@ def upgrade():
             USING (user_id={UID}) WITH CHECK ({check})""")
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER FUNCTION public.dm_cleanup() SET search_path=pg_catalog")
-    for signature, scope in SCOPES.items():
+    for signature, scope in (SCOPES.items() if scoped else ()):
         op.execute(
             f"ALTER FUNCTION public.{signature} SET documind.operation='{scope}'"
         )
@@ -219,7 +230,11 @@ def downgrade():
     for table, scope, cmd, _ in EXCEPTIONS:
         op.execute(f"DROP POLICY dm_{scope}_{cmd} ON public.{table}")
     for signature in SCOPES:
-        op.execute(f"ALTER FUNCTION public.{signature} RESET documind.operation")
+        if op.get_bind().exec_driver_sql(
+            f"SELECT EXISTS (SELECT FROM pg_proc, unnest(proconfig) setting "
+            f"WHERE oid='public.{signature}'::regprocedure AND setting LIKE 'documind.operation=%%')"
+        ).scalar_one():
+            op.execute(f"ALTER FUNCTION public.{signature} RESET documind.operation")
     op.execute("ALTER FUNCTION public.dm_cleanup() SET search_path=pg_catalog,public")
     for table in BILLING:
         op.execute(f"ALTER TABLE public.{table} DISABLE ROW LEVEL SECURITY")
