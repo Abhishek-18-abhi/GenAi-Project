@@ -89,7 +89,7 @@ def fixture_responses():
         },
         "study/materials": [],
         "study/exams/attempts": [],
-        "study/flashcards/due": [],
+        "study/flashcards?due_only=true": [],
         "study/plans": [],
         "workspaces": [],
         "billing/receipts?offset=0": {"items": [], "more": False},
