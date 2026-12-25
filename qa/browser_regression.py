@@ -82,6 +82,9 @@ def check_navigation(page):
     titles = ["Library", "Chat", "Summaries", "Tools", "Workspaces", "Plan & usage", "Admin"]
     account = page.locator("#accountButton")
     account_menu = page.locator("#accountMenu")
+    # Appearance is available in Settings only.
+    expect(page.locator("#themeButton")).to_have_count(0)
+    expect(page.locator("#drawerTheme")).to_have_count(0)
     for width, height in [(320, 700), (375, 812), (390, 844), (768, 1024), (844, 390), (1024, 768), (1151, 800), (1280, 800)]:
         page.set_viewport_size({"width": width, "height": height})
         mobile = width < 1024
