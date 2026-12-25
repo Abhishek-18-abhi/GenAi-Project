@@ -810,6 +810,7 @@ html[data-theme="dark"] button {
   background:#22342d; color:#e4eee8; border-color:#455b50;
 }
 html[data-theme="dark"] .history,
+html[data-theme="dark"] .empty,
 html[data-theme="dark"] details,
 html[data-theme="dark"] .chat-room > details,
 html[data-theme="dark"] #suggest button,
@@ -829,6 +830,7 @@ html[data-theme="dark"] .brand,
 html[data-theme="dark"] a,
 html[data-theme="dark"] summary { color:#9ee1c8; }
 html[data-theme="dark"] button:hover,
+html[data-theme="dark"] button.active,
 html[data-theme="dark"] .thread-row:hover,
 html[data-theme="dark"] .thread-row.current,
 html[data-theme="dark"] #turns article.user,
@@ -839,3 +841,4 @@ html[data-theme="dark"] .primary { background:#83d4b9; color:#142820; }
 html[data-theme="dark"] .primary:hover { background:#a4e5ce; }
 html[data-theme="dark"] .brand small { background:#314c40; }
 html[data-theme="dark"] .reader-body { background:#1b2923; }
+html[data-theme="dark"] .danger { color:#ffaaa0; }

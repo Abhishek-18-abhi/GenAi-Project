@@ -1019,7 +1019,12 @@ async function chat(
   };
   $("sourceLang").onchange();
   const historyPanel = $("history");
+  const mobileHistory = window.matchMedia("(max-width: 850px)");
+  const background = document.querySelectorAll("header, .chat-room, footer");
   let historyOverlay;
+  function closeHistory() {
+    toggleHistory(false);
+  }
   function trapHistory(e) {
     if (e.key === "Escape") { e.preventDefault(); toggleHistory(false); return; }
     if (e.key !== "Tab") return;
@@ -1030,8 +1035,9 @@ async function chat(
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
   function toggleHistory(open) {
-    if (open && !window.matchMedia("(max-width: 850px)").matches) return;
+    if (open && !mobileHistory.matches) return;
     if (open) closeMenu();
+    for (const element of background) element.inert = open;
     historyPanel.classList.toggle("expanded", open);
     $("openHistory").setAttribute("aria-expanded", String(open));
     if (open) {
@@ -1040,27 +1046,26 @@ async function chat(
       historyPanel.setAttribute("aria-label", "Chat history");
       historyOverlay = document.createElement("div");
       historyOverlay.className = "history-overlay";
-      historyOverlay.onclick = () => toggleHistory(false);
+      historyOverlay.onclick = closeHistory;
       document.body.append(historyOverlay);
       document.body.classList.add("drawer-open");
-      document.addEventListener("keydown", trapHistory);
-      closeHistoryDrawer = () => toggleHistory(false);
+      historyPanel.addEventListener("keydown", trapHistory);
+      mobileHistory.addEventListener("change", closeHistory);
+      closeHistoryDrawer = closeHistory;
     } else {
       historyPanel.removeAttribute("role");
       historyPanel.removeAttribute("aria-modal");
       historyPanel.removeAttribute("aria-label");
       historyOverlay?.remove();
       document.body.classList.remove("drawer-open");
-      document.removeEventListener("keydown", trapHistory);
+      historyPanel.removeEventListener("keydown", trapHistory);
+      mobileHistory.removeEventListener("change", closeHistory);
       closeHistoryDrawer = null;
     }
     (open ? $("findChat") : $("openHistory")).focus();
   }
   $("openHistory").onclick = () => toggleHistory(true);
-  $("closeHistory").onclick = () => toggleHistory(false);
-  window.matchMedia("(min-width: 851px)").addEventListener("change", () => {
-    if (historyPanel.classList.contains("expanded")) toggleHistory(false);
-  }, { once: true });
+  $("closeHistory").onclick = closeHistory;
   click("newChat", () => chat(did, "", [], $("lang").value, $("easy").checked));
   const dialog = $("renameDialog");
   let editing;
