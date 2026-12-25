@@ -87,8 +87,8 @@ jobs:
               "GRANT CONNECT ON DATABASE documind TO documind_app",
               "GRANT USAGE ON SCHEMA public TO documind_app",
               "GRANT SELECT ON public.alembic_version, public.plans, public.erased_usage TO documind_app",
-              "GRANT SELECT (id, neon_id, email, name, role, verified_at), INSERT (neon_id, email, name, verified_at), UPDATE (email, name, verified_at) ON public.users TO documind_app",
-              "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.documents, public.document_pages, public.document_blobs, public.chunks, public.conversations, public.messages, public.ingestion_jobs, public.upload_intents, public.limit_windows, public.ai_charges, public.payment_events TO documind_app",
+              "GRANT SELECT (id, neon_id, email, name, role, verified_at, preferences, avatar_data), INSERT (neon_id, email, name, verified_at), UPDATE (email, name, verified_at, preferences, avatar_data) ON public.users TO documind_app",
+              "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.documents, public.document_pages, public.document_blobs, public.chunks, public.conversations, public.messages, public.ingestion_jobs, public.upload_intents, public.limit_windows, public.ai_charges, public.payment_events, public.folders, public.annotations, public.notifications TO documind_app",
               "GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_app",
               "GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members, public.workspace_docs TO documind_app",
               "GRANT UPDATE (accepted) ON public.workspace_members TO documind_app",
@@ -100,7 +100,7 @@ jobs:
               for stmt in grants:
                   conn.execute(stmt)
           PY
-          python -m alembic -c backend/alembic.ini downgrade 016
+          python -m alembic -c backend/alembic.ini downgrade 017
           python -m alembic -c backend/alembic.ini upgrade head
       - name: Run database-gated backend integration suites as documind_app
         working-directory: backend

@@ -14,26 +14,29 @@ from ...core.database import db
 from ...core.security import CurrentUser
 from ...llm.base import Usage
 from ...llm.factory import provider
-from ...schemas.requests import ChatRename, Question
+from ...schemas.requests import ChatUpdate, Question
 from ...services.budget import generation
 from ...services.rag_pipeline import answer, followups, retrieve, search_text, sources
 from ...services.usage_service import check, meter, usage
+from .productivity import _ensure_folder
 
 router = APIRouter(prefix="/chat")
 
 
 @router.get("")
 async def chats(u: CurrentUser) -> list[dict]:
-    async with db() as s:
+    async with db(u["id"]) as s:
         return await s.rows(
-            "SELECT id,document_id,title FROM conversations WHERE user_id=:uid ORDER BY updated_at DESC",
+            """SELECT id,document_id,title,folder_id,is_pinned,updated_at
+            FROM conversations WHERE user_id=:uid
+            ORDER BY is_pinned DESC, updated_at DESC""",
             uid=u["id"],
         )
 
 
 @router.get("/{cid}", response_model=list[dict])
 async def history(cid: UUID, u: CurrentUser) -> list[dict] | JSONResponse:
-    async with db() as s:
+    async with db(u["id"]) as s:
         if not await s.one(
             "SELECT id FROM conversations WHERE id=:cid AND user_id=:uid",
             cid=cid,
@@ -42,7 +45,8 @@ async def history(cid: UUID, u: CurrentUser) -> list[dict] | JSONResponse:
             # Keep the per-request trace in X-Request-ID only for indistinguishable 404 bodies.
             return JSONResponse({"detail": "Chat unavailable."}, status_code=404)
         return await s.rows(
-            """SELECT role,content,citations FROM messages WHERE user_id=:uid
+            """SELECT id,role,content,citations,is_saved,feedback,latency_ms,created_at
+            FROM messages WHERE user_id=:uid
             AND conversation_id=:cid ORDER BY created_at,role DESC""",
             uid=u["id"],
             cid=cid,
@@ -50,13 +54,34 @@ async def history(cid: UUID, u: CurrentUser) -> list[dict] | JSONResponse:
 
 
 @router.patch("/{cid}")
-async def rename_chat(cid: UUID, body: ChatRename, u: CurrentUser) -> dict:
-    async with db() as s:
+async def rename_chat(cid: UUID, body: ChatUpdate, u: CurrentUser) -> dict:
+    uid = u["id"]
+    fields = body.model_fields_set
+    if not fields:
+        raise HTTPException(422, "No chat changes provided.")
+    updates: list[str] = []
+    params: dict = {"cid": cid, "uid": uid}
+    async with db(uid) as s:
+        if "title" in fields:
+            if body.title is None:
+                raise HTTPException(422, "Chat title cannot be empty.")
+            updates.append("title=:title")
+            params["title"] = body.title
+        if "folder_id" in fields:
+            if body.folder_id is not None:
+                await _ensure_folder(s, uid, body.folder_id, "chat")
+            updates.append("folder_id=:folder_id")
+            params["folder_id"] = body.folder_id
+        if "is_pinned" in fields:
+            if body.is_pinned is None:
+                raise HTTPException(422, "is_pinned must be a boolean.")
+            updates.append("is_pinned=:is_pinned")
+            params["is_pinned"] = body.is_pinned
+        returning = ", ".join(sorted(fields))
         row = await s.one(
-            "UPDATE conversations SET title=:title WHERE id=:cid AND user_id=:uid RETURNING title",
-            title=body.title,
-            cid=cid,
-            uid=u["id"],
+            f"UPDATE conversations SET {', '.join(updates)} WHERE id=:cid AND user_id=:uid "
+            f"RETURNING {returning}",
+            **params,
         )
         if not row:
             raise HTTPException(404, "Chat unavailable.")
@@ -162,6 +187,8 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
             if not reply.strip():
                 raise ValueError
             refs = sources(rows, reply)
+            assistant_mid = uuid4()
+            latency_ms = max(0, int(round((perf_counter() - started) * 1000)))
             async with db() as s:
                 if body.conversation_id is None:
                     await s.rows(
@@ -173,8 +200,11 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
                         title=body.question[:70],
                     )
                 await s.rows(
-                    """INSERT INTO messages(user_id,conversation_id,role,content,citations,tokens,model)
-                    VALUES(:uid,:cid,'user',:question,'[]',0,NULL),(:uid,:cid,'assistant',:reply,CAST(:refs AS jsonb),:tokens,:model)""",
+                    """INSERT INTO messages(id,user_id,conversation_id,role,content,citations,tokens,model,latency_ms)
+                    VALUES(:user_mid,:uid,:cid,'user',:question,'[]',0,NULL,NULL),
+                          (:assistant_mid,:uid,:cid,'assistant',:reply,CAST(:refs AS jsonb),:tokens,:model,:latency_ms)""",
+                    user_mid=uuid4(),
+                    assistant_mid=assistant_mid,
                     uid=uid,
                     cid=cid,
                     question=body.question,
@@ -182,6 +212,7 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
                     refs=json.dumps(refs),
                     tokens=stats.tokens,
                     model="extractive" if stats.extractive else llm.model,
+                    latency_ms=latency_ms,
                 )
                 await s.rows(
                     "UPDATE conversations SET updated_at=now() WHERE id=:cid AND user_id=:uid",
@@ -216,6 +247,8 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
             and (stats.extractive or getattr(llm, "extractive_chat", False))
             else None,
             conversation_id=cid,
+            message_id=assistant_mid,
+            latency_ms=latency_ms,
             title=body.question[:70] if body.conversation_id is None else None,
             citations=refs,
             followups=followups(refs),

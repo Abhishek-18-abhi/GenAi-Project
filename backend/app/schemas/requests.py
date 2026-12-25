@@ -56,10 +56,59 @@ class Rename(BaseModel):
     filename: Annotated[str, AfterValidator(pdf_filename)]
 
 
+MAX_TAGS = 15
+MAX_TAG_LEN = 32
+
+
+def sanitize_tags(tags: list[str]) -> list[str]:
+    if len(tags) > MAX_TAGS:
+        raise ValueError(f"Use at most {MAX_TAGS} tags.")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in tags:
+        tag = raw.strip()
+        if not tag:
+            continue
+        if len(tag) > MAX_TAG_LEN or not tag.isprintable():
+            raise ValueError(
+                f"Tags must be printable and at most {MAX_TAG_LEN} characters."
+            )
+        key = tag.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(tag)
+    return cleaned
+
+
+class DocumentUpdate(BaseModel):
+    filename: Annotated[str, AfterValidator(pdf_filename)] | None = None
+    folder_id: UUID | None = None
+    tags: Annotated[list[str], AfterValidator(sanitize_tags)] | None = None
+    category: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)
+        ]
+        | None
+    ) = None
+    is_favorite: bool | None = None
+    last_page: int | None = Field(default=None, ge=1)
+
+
 class ChatRename(BaseModel):
     title: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=70)
     ]
+
+
+class ChatUpdate(BaseModel):
+    title: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=70)
+        ]
+        | None
+    ) = None
+    folder_id: UUID | None = None
+    is_pinned: bool | None = None
 
 
 class Question(BaseModel):

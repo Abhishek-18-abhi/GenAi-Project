@@ -21,7 +21,17 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
-from .api.v1 import access, admin, auth, billing, chat, documents, summaries, tools
+from .api.v1 import (
+    access,
+    admin,
+    auth,
+    billing,
+    chat,
+    documents,
+    productivity,
+    summaries,
+    tools,
+)
 from .core.config import settings
 from .core.database import actor
 from .core.health import check_runtime_role, production, role_ready, runtime_ready
@@ -190,5 +200,15 @@ async def health() -> dict:
     return {"status": "ok"}
 
 
-for module in [access, auth, documents, chat, summaries, tools, billing, admin]:
+for module in [
+    access,
+    auth,
+    documents,
+    chat,
+    summaries,
+    tools,
+    billing,
+    admin,
+    productivity,
+]:
     app.include_router(module.router, prefix="/api/v1")
