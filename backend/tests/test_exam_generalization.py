@@ -1,7 +1,7 @@
 import pymupdf
 import pytest
 from app.services.chunker import chunks
-from app.services.pdf_child import extract
+from app.services.pdf_parser import parse
 from app.services.rag_pipeline import exam_field
 
 
@@ -10,9 +10,7 @@ def pdf_rows(*pages):
         for text in pages:
             doc.new_page().insert_text((36, 60), text)
         data = doc.tobytes()
-    with pymupdf.open(stream=data, filetype="pdf") as doc:
-        extracted = extract(doc, 1, len(doc), data)
-    return [dict(page=page, content=text) for page, text in chunks(extracted)]
+    return [dict(page=page, content=text) for page, text in chunks(parse(data))]
 
 
 @pytest.mark.parametrize(
