@@ -28,6 +28,7 @@ else:
         ),
         st.Page("pages/4_Chat.py", title="Chat", icon=":material/forum:"),
         st.Page("pages/5_Summaries.py", title="Summaries", icon=":material/subject:"),
+        st.Page("pages/12_Study.py", title="Study Center", icon=":material/school:"),
     ]
     account = [
         st.Page(

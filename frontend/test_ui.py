@@ -110,6 +110,18 @@ def test_navigation() -> None:
         "notifications": [],
         "folders?kind=document": [],
         "messages/saved": [],
+        "study/overview": {
+            "due_flashcards": 0,
+            "avg_exam_score": None,
+            "streak_days": 0,
+            "weak_topics": [],
+            "achievements": [],
+            "materials": [],
+        },
+        "study/materials": [],
+        "study/exams/attempts": [],
+        "study/flashcards/due": [],
+        "study/plans": [],
         "admin": {"users": 1, "open_inquiries": 0, "global_monthly_usd": 25.0, "global_monthly_tokens": 10000000, "monthly_estimated_usd": 0.0, "estimated_usd": 0.0},
         "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
         "admin/users?offset=0&q=": {"items": [], "more": False},
@@ -161,6 +173,7 @@ def test_navigation() -> None:
             "9_Tools",
             "10_Privacy",
             "11_Workspaces",
+            "12_Study",
         ]:
             ui.switch_page("pages/" + page + ".py").run()
             assert not ui.exception, page
