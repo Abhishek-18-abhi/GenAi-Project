@@ -163,6 +163,7 @@ function navEntries() {
     ["Library", () => library()],
     ["Chat", () => chat()],
     ["Summaries", () => summaries()],
+    ["Study Center", () => studyCenter()],
     ["Tools", () => tools()],
     ["Workspaces", () => spaces()],
     ["Favorites", () => favoritesView()],
@@ -814,6 +815,7 @@ const NAV_ICONS = {
   Library: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 7h8M8 11h8M8 15h5",
   Chat: "M21 11a9 9 0 0 1-9 9H3l2-4a9 9 0 1 1 16-5z",
   Summaries: "M4 6h16M4 12h12M4 18h8",
+  "Study Center": "M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5",
   Tools: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z",
   Workspaces: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87",
   Favorites: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
@@ -874,6 +876,7 @@ function show(title, html) {
   closeNotifMenu();
   closeMenu();
   closeHistoryDrawer?.();
+  clearStudyExamTimer();
   currentTitle = title === "Plan" ? "Plan & usage" : title;
   $("pageTitle").textContent = currentTitle;
   recentPage = null;
@@ -987,6 +990,7 @@ async function dashboard() {
     <button type="button" class="quick-action" id="qaUpload"><strong>Upload PDF</strong><small>Add &amp; index documents</small></button>
     <button type="button" class="quick-action" id="qaChat"><strong>Ask AI Chat</strong><small>Cited Q&amp;A across PDFs</small></button>
     <button type="button" class="quick-action" id="qaSum"><strong>Summaries</strong><small>Briefs &amp; key points</small></button>
+    <button type="button" class="quick-action" id="qaStudy"><strong>Study Center</strong><small>Notes, exams &amp; flashcards</small></button>
     <button type="button" class="quick-action" id="qaTools"><strong>Document Tools</strong><small>Extract, quiz &amp; compare</small></button>
   </div>`;
   const continueHtml = cont
@@ -1036,6 +1040,7 @@ async function dashboard() {
   click("qaUpload", upload);
   click("qaChat", () => chat());
   click("qaSum", () => summaries());
+  click("qaStudy", () => studyCenter());
   click("qaTools", tools);
   if ($("onboardUpload")) click("onboardUpload", upload);
   if ($("resumeReading") && cont) click("resumeReading", () => openReader(cont, null, Number(cont.last_page || 1)));
@@ -4122,6 +4127,1202 @@ async function workspace(id) {
     await api(path,"DELETE");
     await spaces();
   });
+}
+
+/* ============================================================
+   Phase 7: Study Center (Student & Examination Mode)
+   ============================================================ */
+let studyExamTimerId = null;
+function clearStudyExamTimer() {
+  if (studyExamTimerId !== null) {
+    clearInterval(studyExamTimerId);
+    studyExamTimerId = null;
+  }
+}
+function downloadMarkdownFile(filename, markdown) {
+  const safeName = String(filename || "study-notes")
+    .replace(/[^a-z0-9._-]+/gi, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "study-notes";
+  const blob = new Blob([String(markdown ?? "")], { type: "text/markdown;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = safeName.endsWith(".md") ? safeName : safeName + ".md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function formatStudyCountdown(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return String(m).padStart(2, "0") + ":" + String(rem).padStart(2, "0");
+}
+function renderMindmapNodeEl(node, depth = 0) {
+  const label = node?.title || node?.label || node?.topic || node?.name || String(node ?? "Topic");
+  const children = Array.isArray(node?.children)
+    ? node.children
+    : Array.isArray(node?.subtopics)
+      ? node.subtopics
+      : Array.isArray(node?.branches)
+        ? node.branches
+        : [];
+  const page = node?.page || node?.page_number || null;
+  if (!children.length) {
+    const leaf = document.createElement("div");
+    leaf.className = "mindmap-leaf";
+    leaf.textContent = label;
+    if (page) {
+      const citeSpan = document.createElement("span");
+      citeSpan.className = "mindmap-cite";
+      citeSpan.textContent = "(p. " + page + ")";
+      leaf.append(citeSpan);
+    }
+    return leaf;
+  }
+  const details = document.createElement("details");
+  details.className = "mindmap-node";
+  if (depth < 2) details.open = true;
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  if (page) {
+    const citeSpan = document.createElement("span");
+    citeSpan.className = "mindmap-cite";
+    citeSpan.textContent = "(p. " + page + ")";
+    summary.append(citeSpan);
+  }
+  const box = document.createElement("div");
+  box.className = "mindmap-children";
+  for (const child of children) {
+    box.append(renderMindmapNodeEl(child, depth + 1));
+  }
+  details.append(summary, box);
+  return details;
+}
+function parseMindmapFromMarkdown(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const root = [];
+  const stack = [{ indent: -1, children: root }];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const hMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (hMatch) {
+      const level = hMatch[1].length - 1;
+      const node = { title: hMatch[2].trim(), children: [] };
+      while (stack.length > 1 && stack[stack.length - 1].indent >= level) stack.pop();
+      stack[stack.length - 1].children.push(node);
+      stack.push({ indent: level, children: node.children });
+      continue;
+    }
+    const bMatch = /^(\s*)[-*+]\s+(.+)$/.exec(raw);
+    if (bMatch) {
+      const indent = 10 + Math.floor(bMatch[1].length / 2);
+      const node = { title: bMatch[2].trim(), children: [] };
+      while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+      stack[stack.length - 1].children.push(node);
+      stack.push({ indent, children: node.children });
+    }
+  }
+  return root;
+}
+function renderStudyMarkdownFromData(data) {
+  if (typeof data?.markdown === "string" && data.markdown.trim()) return data.markdown;
+  if (typeof data?.content === "string" && data.content.trim()) return data.content;
+  if (typeof data?.text === "string" && data.text.trim()) return data.text;
+  const parts = [];
+  if (data?.title) parts.push("# " + data.title);
+  if (Array.isArray(data?.items)) {
+    for (const item of data.items) {
+      if (typeof item === "string") parts.push("- " + item);
+      else parts.push("- **" + (item.term || item.title || item.heading || "Point") + "**: " + (item.definition || item.content || item.body || ""));
+    }
+  }
+  if (data?.mindmap && typeof data.mindmap === "object") {
+    const walk = (n, depth = 0) => {
+      const prefix = depth === 0 ? "# " : "  ".repeat(depth - 1) + "- ";
+      parts.push(prefix + (n.title || n.label || n.topic || "Node"));
+      for (const c of n.children || n.subtopics || []) walk(c, depth + 1);
+    };
+    walk(data.mindmap, 0);
+  }
+  return parts.join("\n") || JSON.stringify(data, null, 2);
+}
+function renderStudyChips(container, items, variant = "") {
+  container.replaceChildren();
+  if (!items || !items.length) {
+    const none = document.createElement("small");
+    none.textContent = "None recorded yet.";
+    container.append(none);
+    return;
+  }
+  for (const item of items) {
+    const chip = document.createElement("span");
+    chip.className = "study-chip" + (variant ? " " + variant : "");
+    chip.textContent = typeof item === "string" ? item : (item.name || item.title || item.label || item.topic || String(item));
+    container.append(chip);
+  }
+}
+function makeStatusBadge(status) {
+  const s = String(status || "partial").toLowerCase();
+  const badge = document.createElement("span");
+  const cls = s === "covered" ? "status-covered" : s === "missing" ? "status-missing" : "status-partial";
+  badge.className = "status-badge " + cls;
+  badge.textContent = s === "covered" ? "Covered" : s === "missing" ? "Missing" : "Partial";
+  return badge;
+}
+function makePriorityBadge(prio) {
+  const p = String(prio || "medium").toLowerCase();
+  const badge = document.createElement("span");
+  const cls = p === "high" ? "prio-high" : p === "low" ? "prio-low" : "prio-medium";
+  badge.className = "status-badge " + cls;
+  badge.textContent = p === "high" ? "High" : p === "low" ? "Low" : "Medium";
+  return badge;
+}
+function buildDocCheckList(container, docsList, prefix, preselected = []) {
+  container.replaceChildren();
+  if (!docsList.length) {
+    const p = document.createElement("p");
+    p.className = "sub m-0";
+    p.textContent = "Upload and index at least one ready PDF first.";
+    container.append(p);
+    return;
+  }
+  for (const d of docsList) {
+    const label = document.createElement("label");
+    label.className = "study-check-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = d.id;
+    cb.id = prefix + "-" + d.id;
+    if (preselected.includes(d.id)) cb.checked = true;
+    const span = document.createElement("span");
+    span.textContent = d.filename;
+    span.title = d.filename;
+    label.append(cb, span);
+    container.append(label);
+  }
+}
+function selectedCheckValues(container) {
+  return [...container.querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value);
+}
+
+async function studyCenter(initialTab = "overview") {
+  clearStudyExamTimer();
+  const allDocs = await libraryDocuments().catch(() => []);
+  const readyDocs = allDocs.filter((d) => d.status === "ready" && !d.deleted_at);
+  docs = readyDocs;
+  const docChoices = readyDocs.map((d) => [d.id, d.filename]);
+  const tabs = [
+    ["overview", "Overview"],
+    ["notes", "Notes & Guides"],
+    ["syllabus", "Syllabus & PYQ"],
+    ["exams", "Mock Exam & Viva"],
+    ["flashcards", "Flashcards & Planner"],
+  ];
+  let activeTab = tabs.some(([k]) => k === initialTab) ? initialTab : "overview";
+  show(
+    "Study Center",
+    `<div class="study-hero">
+       <div>
+         <span class="eyebrow">Student &amp; examination mode</span>
+         <h1>Study Center</h1>
+       </div>
+       <button type="button" id="studyRefresh" class="plain">Refresh</button>
+     </div>
+     <div class="study-tabs" role="tablist" aria-label="Study Center sections" id="studyTabs"></div>
+     <div id="studyBody" role="tabpanel"></div>`,
+  );
+  const myView = viewVersion;
+  const tabsEl = $("studyTabs");
+  const bodyEl = $("studyBody");
+
+  function drawTabStrip() {
+    tabsEl.replaceChildren();
+    for (const [key, label] of tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.className = "study-tab" + (key === activeTab ? " active" : "");
+      btn.setAttribute("aria-selected", String(key === activeTab));
+      btn.dataset.studyTab = key;
+      btn.textContent = label;
+      btn.onclick = () => {
+        if (key === activeTab) return;
+        clearStudyExamTimer();
+        activeTab = key;
+        drawTabStrip();
+        run(() => renderActiveTab(), btn);
+      };
+      tabsEl.append(btn);
+    }
+  }
+  click("studyRefresh", () => renderActiveTab());
+
+  async function renderActiveTab() {
+    if (myView !== viewVersion || !bodyEl.isConnected) return;
+    clearStudyExamTimer();
+    bodyEl.replaceChildren();
+    if (activeTab === "overview") return renderStudyOverview();
+    if (activeTab === "notes") return renderStudyNotes();
+    if (activeTab === "syllabus") return renderStudySyllabus();
+    if (activeTab === "exams") return renderStudyExams();
+    if (activeTab === "flashcards") return renderStudyFlashcardsPlanner();
+  }
+
+  function jumpTab(tabKey) {
+    activeTab = tabKey;
+    drawTabStrip();
+    run(() => renderActiveTab());
+  }
+
+  /* ---------- TAB 1: Overview ---------- */
+  async function renderStudyOverview() {
+    bodyEl.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Loading study overview…</p></div>`;
+    let ov = null;
+    try {
+      ov = await api("study/overview");
+    } catch {
+      const [materials, cards, exams, plans] = await Promise.all([
+        api("study/materials").catch(() => []),
+        api("study/flashcards").catch(() => []),
+        api("study/exams").catch(() => []),
+        api("study/plans").catch(() => []),
+      ]);
+      const matItems = Array.isArray(materials) ? materials : (materials.items || []);
+      const cardItems = Array.isArray(cards) ? cards : (cards.items || []);
+      const examItems = Array.isArray(exams) ? exams : (exams.items || []);
+      const planItems = Array.isArray(plans) ? plans : (plans.items || []);
+      const nowIso = new Date().toISOString();
+      const dueCount = cardItems.filter((c) => !c.due_at || c.due_at <= nowIso).length;
+      const scores = examItems.map((e) => Number(e.score_pct ?? e.percentage ?? 0)).filter((n) => !Number.isNaN(n));
+      const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+      const weakSet = new Set();
+      for (const e of examItems) for (const w of e.weak_topics || []) weakSet.add(w);
+      ov = {
+        due_flashcards: dueCount,
+        average_exam_score: avgScore,
+        weak_topics: [...weakSet],
+        streak_days: planItems.reduce((m, p) => Math.max(m, Number(p.streak_days || 0)), 0),
+        badges: [],
+        recommended_action: dueCount > 0
+          ? { title: "Review " + dueCount + " due flashcards", detail: "Spaced repetition keeps key definitions fresh.", tab: "flashcards" }
+          : { title: "Generate study notes or a mock exam", detail: "Pick a ready PDF to start a focused study session.", tab: "notes" },
+        materials: matItems,
+      };
+    }
+    if (myView !== viewVersion || activeTab !== "overview" || !bodyEl.isConnected) return;
+    const dueCount = Number(ov.due_flashcards ?? ov.due_count ?? 0);
+    const avgScore = ov.average_exam_score ?? ov.avg_score ?? null;
+    const streak = Number(ov.streak_days ?? ov.streak ?? 0);
+    const badges = Array.isArray(ov.badges) ? ov.badges : (Array.isArray(ov.achievements) ? ov.achievements : []);
+    const weakTopics = Array.isArray(ov.weak_topics) ? ov.weak_topics : [];
+    const materials = Array.isArray(ov.materials) ? ov.materials : (Array.isArray(ov.saved_materials) ? ov.saved_materials : []);
+    const rec = ov.recommended_action || null;
+
+    bodyEl.innerHTML = `
+      <div class="study-stats-grid">
+        <div class="stat"><small>Due flashcards</small><b id="ovDue">${esc(dueCount)}</b></div>
+        <div class="stat"><small>Average exam score</small><b id="ovAvg">${avgScore !== null && avgScore !== undefined ? esc(avgScore + "%") : "—"}</b></div>
+        <div class="stat"><small>Study streak</small><b id="ovStreak">${esc(streak)} day${streak === 1 ? "" : "s"}</b></div>
+        <div class="stat"><small>Saved materials</small><b id="ovMatCount">${esc(materials.length)}</b></div>
+      </div>
+      <section class="study-rec-card" id="ovRec">
+        <div>
+          <span class="eyebrow">Recommended next action</span>
+          <h3>${esc(rec?.title || "Review your weak topics and take a short quiz")}</h3>
+          <p>${esc(rec?.detail || rec?.description || "Build notes, map your syllabus, or drill flashcards from your PDFs.")}</p>
+        </div>
+        <button type="button" class="primary" id="ovRecBtn">Start now</button>
+      </section>
+      <div class="study-grid-2">
+        <section class="panel m-0">
+          <h2>Weak topics</h2>
+          <div class="study-chips" id="ovWeak"></div>
+        </section>
+        <section class="panel m-0">
+          <h2>Streak &amp; badges</h2>
+          <div class="study-chips" id="ovBadges"></div>
+        </section>
+      </div>
+      <section class="panel">
+        <div class="row">
+          <h2 class="m-0">Saved study materials</h2>
+          <button type="button" class="plain" id="ovNewNotes">＋ New guide</button>
+        </div>
+        <div id="ovMaterials"></div>
+      </section>`;
+    click("ovRecBtn", () => jumpTab(rec?.tab || (dueCount > 0 ? "flashcards" : "notes")));
+    click("ovNewNotes", () => jumpTab("notes"));
+    renderStudyChips($("ovWeak"), weakTopics, "weak");
+    const badgeList = [...(streak > 0 ? ["🔥 " + streak + "-day streak"] : []), ...badges];
+    renderStudyChips($("ovBadges"), badgeList, "badge-chip");
+    const matBox = $("ovMaterials");
+    if (!materials.length) {
+      const empty = document.createElement("p");
+      empty.className = "sub mt-3 mb-0";
+      empty.textContent = "No saved study materials yet. Generate notes, mind maps, or guides in Notes & Guides.";
+      matBox.append(empty);
+    } else {
+      for (const m of materials) {
+        const row = document.createElement("div");
+        row.className = "study-material-row";
+        const meta = document.createElement("div");
+        meta.className = "study-material-meta";
+        const title = document.createElement("strong");
+        title.textContent = m.title || m.mode || "Study material";
+        const sub = document.createElement("small");
+        sub.textContent = [m.mode, m.document_name || m.filename, m.created_at ? String(m.created_at).slice(0, 10) : ""].filter(Boolean).join(" · ");
+        meta.append(title, sub);
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const dl = document.createElement("button");
+        dl.type = "button";
+        dl.textContent = "Download .md";
+        dl.onclick = () => downloadMarkdownFile(m.title || m.mode || "study-notes", renderStudyMarkdownFromData(m));
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "plain danger";
+        del.textContent = "Delete";
+        del.onclick = () => run(async () => {
+          await api("study/materials/" + encodeURIComponent(m.id), "DELETE");
+          notify("Study material deleted.");
+          await renderStudyOverview();
+        }, del);
+        actions.append(dl, del);
+        row.append(meta, actions);
+        matBox.append(row);
+      }
+    }
+  }
+
+  /* ---------- TAB 2: Notes & Guides ---------- */
+  async function renderStudyNotes() {
+    if (!readyDocs.length) {
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready PDFs yet</h2><p class="sub">Upload and index a PDF to generate structured notes, formulas, and mind maps.</p><button type="button" class="primary" id="studyGoUpload">Upload PDF</button></div>`;
+      click("studyGoUpload", upload);
+      return;
+    }
+    bodyEl.innerHTML = `
+      <form class="panel" id="studyGenForm">
+        <h2>Generate notes &amp; study guides</h2>
+        <div class="study-form-grid">
+          <div>
+            <label for="studyDocId">Source PDF</label>
+            <select id="studyDocId">${options(docChoices)}</select>
+          </div>
+          <div>
+            <label for="studyMode">Study mode</label>
+            <select id="studyMode">
+              <option value="notes">Structured Notes</option>
+              <option value="concepts">Key Concepts</option>
+              <option value="definitions">Definitions Glossary</option>
+              <option value="formulas">Formulas &amp; Equations</option>
+              <option value="mindmap">Interactive Mind Map</option>
+              <option value="revision">Rapid Revision Sheet</option>
+              <option value="beginner">Beginner Explanation</option>
+              <option value="advanced">Advanced Deep Dive</option>
+              <option value="marks">Exam Marks Answer</option>
+            </select>
+          </div>
+          <div id="studyMarksWrap" hidden>
+            <label for="studyMarks">Marks weightage</label>
+            <select id="studyMarks">
+              <option value="2">2 marks</option>
+              <option value="5" selected>5 marks</option>
+              <option value="8">8 marks</option>
+              <option value="10">10 marks</option>
+            </select>
+          </div>
+          <div>
+            <label for="studyTopic">Topic focus (optional)</label>
+            <input id="studyTopic" type="text" placeholder="e.g., Thermodynamics laws" />
+          </div>
+        </div>
+        <div class="actions mt-4">
+          <button type="submit" class="primary" id="studyGenBtn">Generate guide</button>
+        </div>
+      </form>
+      <section id="studyGenOut" aria-live="polite"></section>`;
+    const modeSel = $("studyMode");
+    const marksWrap = $("studyMarksWrap");
+    const syncMarks = () => { marksWrap.hidden = modeSel.value !== "marks"; };
+    modeSel.onchange = syncMarks;
+    syncMarks();
+
+    form("studyGenForm", async () => {
+      const out = $("studyGenOut");
+      const mode = modeSel.value;
+      const payload = {
+        document_id: $("studyDocId").value,
+        mode,
+        topic: $("studyTopic").value.trim() || undefined,
+        marks: mode === "marks" ? Number($("studyMarks").value) : undefined,
+      };
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Generating ${esc(mode)} from your PDF…</p></div>`;
+      const res = await api("study/generate", "POST", payload);
+      if (myView !== viewVersion || activeTab !== "notes" || !out.isConnected) return;
+      const md = renderStudyMarkdownFromData(res);
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      const head = document.createElement("div");
+      head.className = "study-output-head";
+      const h2 = document.createElement("h2");
+      h2.textContent = res.title || (mode === "mindmap" ? "Interactive Mind Map" : "Generated " + mode);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.id = "studyDownloadMd";
+      dl.textContent = "Download Markdown";
+      dl.onclick = () => downloadMarkdownFile(res.title || ("study-" + mode), md);
+      actions.append(dl);
+      head.append(h2, actions);
+      panel.append(head);
+
+      if (mode === "mindmap") {
+        const treeData = res.mindmap && typeof res.mindmap === "object"
+          ? [res.mindmap]
+          : Array.isArray(res.nodes)
+            ? res.nodes
+            : Array.isArray(res.tree)
+              ? res.tree
+              : parseMindmapFromMarkdown(md);
+        const treeEl = document.createElement("div");
+        treeEl.className = "mindmap-tree";
+        treeEl.id = "mindmapTree";
+        const expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "plain";
+        expandBtn.textContent = "Toggle all branches";
+        let expanded = true;
+        expandBtn.onclick = () => {
+          expanded = !expanded;
+          for (const d of treeEl.querySelectorAll("details")) d.open = expanded;
+        };
+        actions.prepend(expandBtn);
+        if (treeData.length) {
+          for (const node of treeData) treeEl.append(renderMindmapNodeEl(node, 0));
+          panel.append(treeEl);
+        } else {
+          const mdBox = document.createElement("div");
+          mdBox.className = "md-body";
+          renderMarkdownSafe(mdBox, md, res.citations || []);
+          panel.append(mdBox);
+        }
+      } else {
+        const mdBox = document.createElement("div");
+        mdBox.className = "md-body";
+        renderMarkdownSafe(mdBox, md, res.citations || []);
+        panel.append(mdBox);
+      }
+      out.replaceChildren(panel);
+    });
+  }
+
+  /* ---------- TAB 3: Syllabus & PYQ ---------- */
+  async function renderStudySyllabus() {
+    if (!readyDocs.length) {
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready PDFs yet</h2><p class="sub">Upload syllabus PDFs, notes, and past question papers to map coverage and analyze PYQs.</p></div>`;
+      return;
+    }
+    bodyEl.innerHTML = `
+      <form class="panel" id="syllabusMapForm">
+        <h2>Syllabus Mapper</h2>
+        <p class="sub">Compare your syllabus PDF against reference notes to identify Covered, Partial, and Missing topics with page citations.</p>
+        <label for="syllabusDocId">Syllabus PDF</label>
+        <select id="syllabusDocId">${options(docChoices)}</select>
+        <label>Reference PDFs</label>
+        <div class="study-check-list" id="syllabusRefs"></div>
+        <button type="submit" class="primary" id="syllabusMapBtn">Map syllabus coverage</button>
+        <div id="syllabusMapOut" class="mt-4" aria-live="polite"></div>
+      </form>
+      <form class="panel" id="pyqForm">
+        <h2>PYQ Analyzer</h2>
+        <div class="study-disclaimer" role="note">
+          <strong>Disclaimer:</strong> Frequency analysis highlights historical patterns from your uploaded past papers only. It <strong>never guarantees future exam questions</strong>.
+        </div>
+        <label>Past question paper PDFs</label>
+        <div class="study-check-list" id="pyqDocs"></div>
+        <button type="submit" class="primary" id="pyqAnalyzeBtn">Analyze past papers</button>
+        <div id="pyqOut" class="mt-4" aria-live="polite"></div>
+      </form>`;
+    buildDocCheckList($("syllabusRefs"), readyDocs, "sylref", readyDocs.slice(0, 1).map((d) => d.id));
+    buildDocCheckList($("pyqDocs"), readyDocs, "pyqdoc", readyDocs.slice(0, 1).map((d) => d.id));
+
+    form("syllabusMapForm", async () => {
+      const refIds = selectedCheckValues($("syllabusRefs"));
+      if (!refIds.length) return notify("Select at least one reference PDF.");
+      const out = $("syllabusMapOut");
+      out.innerHTML = `<p class="sub">Mapping syllabus topics…</p>`;
+      const res = await api("study/syllabus-map", "POST", {
+        syllabus_document_id: $("syllabusDocId").value,
+        reference_document_ids: refIds,
+      });
+      if (myView !== viewVersion || activeTab !== "syllabus" || !out.isConnected) return;
+      const items = res.topics || res.items || [];
+      out.replaceChildren();
+      if (!items.length) {
+        const p = document.createElement("p");
+        p.className = "sub";
+        p.textContent = "No syllabus topics could be matched.";
+        out.append(p);
+        return;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "grid-scroll";
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const h of ["Topic", "Status", "Matched citations"]) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        hr.append(th);
+      }
+      thead.append(hr);
+      const tbody = document.createElement("tbody");
+      for (const t of items) {
+        const tr = document.createElement("tr");
+        const tdTopic = document.createElement("td");
+        tdTopic.textContent = t.topic || t.title || t.name || "Topic";
+        const tdStatus = document.createElement("td");
+        tdStatus.append(makeStatusBadge(t.status || t.coverage));
+        const tdCite = document.createElement("td");
+        const cites = Array.isArray(t.citations) ? t.citations : [];
+        if (cites.length) {
+          tdCite.textContent = cites.map((c) => (c.document || c.filename || "PDF") + " p. " + (c.page || c.page_number || 1)).join("; ");
+        } else if (Array.isArray(t.pages) && t.pages.length) {
+          tdCite.textContent = "p. " + t.pages.join(", ");
+        } else {
+          tdCite.textContent = t.matched_reference || "—";
+        }
+        tr.append(tdTopic, tdStatus, tdCite);
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      wrap.append(table);
+      out.append(wrap);
+    });
+
+    form("pyqForm", async () => {
+      const ids = selectedCheckValues($("pyqDocs"));
+      if (!ids.length) return notify("Select at least one past paper PDF.");
+      const out = $("pyqOut");
+      out.innerHTML = `<p class="sub">Analyzing past question papers…</p>`;
+      const res = await api("study/pyq-analyze", "POST", { document_ids: ids });
+      if (myView !== viewVersion || activeTab !== "syllabus" || !out.isConnected) return;
+      out.replaceChildren();
+      if (res.disclaimer) {
+        const note = document.createElement("div");
+        note.className = "study-disclaimer";
+        note.textContent = res.disclaimer;
+        out.append(note);
+      }
+      const freqs = res.topic_frequency || res.topics || [];
+      if (freqs.length) {
+        const h3 = document.createElement("h3");
+        h3.textContent = "Topic frequency";
+        out.append(h3);
+        const wrap = document.createElement("div");
+        wrap.className = "grid-scroll";
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const hr = document.createElement("tr");
+        for (const h of ["Topic", "Appearances", "Priority"]) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          hr.append(th);
+        }
+        thead.append(hr);
+        const tbody = document.createElement("tbody");
+        for (const f of freqs) {
+          const tr = document.createElement("tr");
+          const td1 = document.createElement("td");
+          td1.textContent = f.topic || f.name || "Topic";
+          const td2 = document.createElement("td");
+          td2.textContent = String(f.count ?? f.frequency ?? 1);
+          const td3 = document.createElement("td");
+          td3.append(makePriorityBadge(f.priority));
+          tr.append(td1, td2, td3);
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        out.append(wrap);
+      }
+      const repeated = res.repeated_questions || res.questions || [];
+      if (repeated.length) {
+        const h3 = document.createElement("h3");
+        h3.className = "mt-4";
+        h3.textContent = "Repeated questions";
+        out.append(h3);
+        const ul = document.createElement("ul");
+        for (const rq of repeated) {
+          const li = document.createElement("li");
+          const txt = typeof rq === "string" ? rq : (rq.question || rq.text || "");
+          const count = typeof rq === "object" && rq.count ? " (" + rq.count + "×)" : "";
+          li.textContent = txt + count;
+          ul.append(li);
+        }
+        out.append(ul);
+      }
+    });
+  }
+
+  /* ---------- TAB 4: Mock Exam & Viva ---------- */
+  async function renderStudyExams() {
+    if (!readyDocs.length) {
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready PDFs yet</h2><p class="sub">Upload and index a PDF to start a timed mock exam or viva practice.</p></div>`;
+      return;
+    }
+    bodyEl.innerHTML = `
+      <form class="panel" id="examSetupForm">
+        <h2>Mock Exam &amp; Viva Simulator</h2>
+        <div class="study-form-grid">
+          <div>
+            <label for="examDocId">Source PDF</label>
+            <select id="examDocId">${options(docChoices)}</select>
+          </div>
+          <div>
+            <label for="examMode">Mode</label>
+            <select id="examMode">
+              <option value="mock">Mixed Mock Exam</option>
+              <option value="mcq">MCQ Quiz</option>
+              <option value="short">Short Answer</option>
+              <option value="descriptive">Descriptive</option>
+              <option value="viva">Viva Voce</option>
+            </select>
+          </div>
+          <div>
+            <label for="examDiff">Difficulty</label>
+            <select id="examDiff">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+          <div>
+            <label for="examCount">Questions (5–20)</label>
+            <input id="examCount" type="number" min="5" max="20" value="5" required />
+          </div>
+          <div>
+            <label for="examMins">Time limit (mins)</label>
+            <input id="examMins" type="number" min="1" max="180" value="15" required />
+          </div>
+        </div>
+        <div class="actions mt-4">
+          <button type="submit" class="primary" id="examStartBtn">Start exam</button>
+        </div>
+      </form>
+      <section id="examStage" aria-live="polite"></section>
+      <section class="panel" id="examHistoryPanel">
+        <h2>Attempt history</h2>
+        <div id="examHistory"><p class="sub m-0">Loading attempt history…</p></div>
+      </section>`;
+
+    async function loadExamHistory() {
+      const box = $("examHistory");
+      if (!box) return;
+      try {
+        const res = await api("study/exams");
+        if (myView !== viewVersion || activeTab !== "exams" || !box.isConnected) return;
+        const items = Array.isArray(res) ? res : (res.items || []);
+        box.replaceChildren();
+        if (!items.length) {
+          const p = document.createElement("p");
+          p.className = "sub m-0";
+          p.textContent = "No completed exam attempts yet.";
+          box.append(p);
+          return;
+        }
+        const wrap = document.createElement("div");
+        wrap.className = "grid-scroll";
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const hr = document.createElement("tr");
+        for (const h of ["Date", "Mode", "Score", "Weak topics"]) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          hr.append(th);
+        }
+        thead.append(hr);
+        const tbody = document.createElement("tbody");
+        for (const e of items) {
+          const tr = document.createElement("tr");
+          const td1 = document.createElement("td");
+          td1.textContent = String(e.created_at || e.submitted_at || "").slice(0, 10) || "—";
+          const td2 = document.createElement("td");
+          td2.textContent = [e.mode || "mock", e.difficulty || ""].filter(Boolean).join(" · ");
+          const td3 = document.createElement("td");
+          const pctVal = e.score_pct ?? e.percentage ?? (e.total ? Math.round(((e.score || 0) * 100) / e.total) : 0);
+          td3.textContent = (e.score !== undefined && e.total ? e.score + "/" + e.total + " (" + pctVal + "%)" : pctVal + "%");
+          const td4 = document.createElement("td");
+          td4.textContent = Array.isArray(e.weak_topics) && e.weak_topics.length ? e.weak_topics.join(", ") : "—";
+          tr.append(td1, td2, td3, td4);
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        box.append(wrap);
+      } catch {
+        if (box.isConnected) box.innerHTML = `<p class="sub m-0">Attempt history is unavailable right now.</p>`;
+      }
+    }
+    loadExamHistory();
+
+    form("examSetupForm", async () => {
+      clearStudyExamTimer();
+      const stage = $("examStage");
+      const payload = {
+        document_id: $("examDocId").value,
+        mode: $("examMode").value,
+        difficulty: $("examDiff").value,
+        question_count: Math.max(5, Math.min(20, Number($("examCount").value) || 5)),
+        time_limit_minutes: Math.max(1, Math.min(180, Number($("examMins").value) || 15)),
+      };
+      stage.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Preparing exam questions…</p></div>`;
+      const exam = await api("study/exams/generate", "POST", payload);
+      if (myView !== viewVersion || activeTab !== "exams" || !stage.isConnected) return;
+      const questions = Array.isArray(exam.questions) ? exam.questions : (Array.isArray(exam.items) ? exam.items : []);
+      let remaining = Number(exam.time_limit_seconds || payload.time_limit_minutes * 60);
+      const answers = {};
+      stage.replaceChildren();
+
+      const timerBar = document.createElement("div");
+      timerBar.className = "exam-timer-bar";
+      const info = document.createElement("span");
+      info.textContent = (exam.title || "Practice exam") + " · " + questions.length + " questions";
+      const clock = document.createElement("strong");
+      clock.className = "exam-clock";
+      clock.id = "examClock";
+      clock.textContent = formatStudyCountdown(remaining);
+      timerBar.append(info, clock);
+      stage.append(timerBar);
+
+      const qForm = document.createElement("form");
+      qForm.id = "examActiveForm";
+      questions.forEach((q, idx) => {
+        const qId = q.id || "q" + (idx + 1);
+        const card = document.createElement("div");
+        card.className = "exam-q-card";
+        const meta = document.createElement("div");
+        meta.className = "exam-q-meta";
+        const left = document.createElement("span");
+        left.textContent = "Question " + (idx + 1) + (q.topic ? " · " + q.topic : "");
+        const right = document.createElement("span");
+        right.textContent = q.page ? "p. " + q.page : (q.marks ? q.marks + " marks" : "");
+        meta.append(left, right);
+        const h3 = document.createElement("h3");
+        h3.textContent = q.prompt || q.question || "Question";
+        card.append(meta, h3);
+
+        const choices = Array.isArray(q.choices) ? q.choices : (Array.isArray(q.options) ? q.options : []);
+        if (choices.length >= 2) {
+          const group = document.createElement("div");
+          group.className = "exam-choices";
+          choices.forEach((choiceText, ci) => {
+            const label = document.createElement("label");
+            label.className = "exam-choice";
+            const radio = document.createElement("input");
+            radio.type = "radio";
+            radio.name = "ans-" + qId;
+            radio.value = choiceText;
+            radio.id = "ans-" + qId + "-" + ci;
+            radio.onchange = () => { answers[qId] = choiceText; };
+            const span = document.createElement("span");
+            span.textContent = choiceText;
+            label.append(radio, span);
+            group.append(label);
+          });
+          card.append(group);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.rows = 3;
+          ta.id = "ans-" + qId;
+          ta.placeholder = "Type your answer here…";
+          ta.oninput = () => { answers[qId] = ta.value; };
+          card.append(ta);
+        }
+        qForm.append(card);
+      });
+
+      const submitBtn = document.createElement("button");
+      submitBtn.type = "submit";
+      submitBtn.className = "primary";
+      submitBtn.id = "examSubmitBtn";
+      submitBtn.textContent = "Submit exam";
+      qForm.append(submitBtn);
+      stage.append(qForm);
+
+      let submitted = false;
+      async function submitExamNow() {
+        if (submitted) return;
+        submitted = true;
+        clearStudyExamTimer();
+        submitBtn.disabled = true;
+        try {
+          const result = await api("study/exams/submit", "POST", {
+            exam_id: exam.id || exam.exam_id || null,
+            document_id: payload.document_id,
+            mode: payload.mode,
+            difficulty: payload.difficulty,
+            questions,
+            answers,
+          });
+          if (myView !== viewVersion || activeTab !== "exams" || !stage.isConnected) return;
+          const scoreCard = document.createElement("div");
+          scoreCard.className = "exam-score-card";
+          scoreCard.id = "examScoreCard";
+          const pctScore = result.score_pct ?? result.percentage ?? (result.total ? Math.round(((result.score || 0) * 100) / result.total) : 0);
+          const num = document.createElement("div");
+          num.className = "exam-score-num";
+          num.textContent = (result.score !== undefined && result.total ? result.score + " / " + result.total + " (" + pctScore + "%)" : pctScore + "%");
+          const sumP = document.createElement("p");
+          sumP.className = "m-0 mt-2";
+          sumP.textContent = result.summary || "Transparent score breakdown with source page citations.";
+          scoreCard.append(num, sumP);
+          if (Array.isArray(result.weak_topics) && result.weak_topics.length) {
+            const wt = document.createElement("div");
+            wt.className = "study-chips";
+            renderStudyChips(wt, result.weak_topics, "weak");
+            scoreCard.append(wt);
+          }
+          const wrap = document.createElement("div");
+          wrap.append(scoreCard);
+          for (const b of result.breakdown || result.results || []) {
+            const item = document.createElement("div");
+            item.className = "exam-breakdown-item " + (b.correct ? "is-correct" : "is-wrong");
+            const title = document.createElement("strong");
+            title.textContent = (b.correct ? "✓ " : "✕ ") + (b.prompt || b.question || "Question");
+            const ansLine = document.createElement("p");
+            ansLine.className = "sub m-0 mt-1";
+            ansLine.textContent = "Your answer: " + (b.user_answer || b.answer || "—") + (b.correct_answer ? " · Expected: " + b.correct_answer : "");
+            item.append(title, ansLine);
+            if (b.explanation || b.evidence) {
+              const exp = document.createElement("small");
+              exp.textContent = (b.explanation || b.evidence) + (b.page ? " (p. " + b.page + ")" : "");
+              item.append(exp);
+            }
+            wrap.append(item);
+          }
+          stage.replaceChildren(wrap);
+          loadExamHistory();
+        } catch (err) {
+          submitted = false;
+          submitBtn.disabled = false;
+          notify(err.message);
+        }
+      }
+      qForm.onsubmit = (e) => {
+        e.preventDefault();
+        run(submitExamNow, submitBtn);
+      };
+      studyExamTimerId = setInterval(() => {
+        if (myView !== viewVersion || activeTab !== "exams" || !clock.isConnected) {
+          clearStudyExamTimer();
+          return;
+        }
+        remaining--;
+        clock.textContent = formatStudyCountdown(remaining);
+        timerBar.classList.toggle("urgent", remaining <= 60);
+        if (remaining <= 0) {
+          clearStudyExamTimer();
+          run(submitExamNow);
+        }
+      }, 1000);
+    });
+  }
+
+  /* ---------- TAB 5: Flashcards (SM-2) & Study Planner ---------- */
+  async function renderStudyFlashcardsPlanner() {
+    bodyEl.innerHTML = `
+      <section class="panel" id="fcPanel">
+        <div class="row">
+          <h2 class="m-0">Spaced-Repetition Flashcards (SM-2)</h2>
+          <small id="fcDueLabel"></small>
+        </div>
+        <form id="fcGenForm" class="study-form-grid mt-2">
+          <div>
+            <label for="fcDocId">Generate deck from PDF</label>
+            <select id="fcDocId">${options(docChoices)}</select>
+          </div>
+          <div>
+            <label for="fcCount">Cards</label>
+            <input id="fcCount" type="number" min="3" max="30" value="8" />
+          </div>
+          <div class="actions items-end">
+            <button type="submit" class="primary" id="fcGenBtn" ${readyDocs.length ? "" : "disabled"}>Generate deck</button>
+          </div>
+        </form>
+        <div id="fcStage"></div>
+      </section>
+      <section class="panel" id="planPanel">
+        <h2>Study Planner</h2>
+        <form id="planCreateForm">
+          <div class="study-form-grid">
+            <div>
+              <label for="planSubject">Subject</label>
+              <input id="planSubject" type="text" required placeholder="e.g., Operating Systems" />
+            </div>
+            <div>
+              <label for="planDate">Exam date</label>
+              <input id="planDate" type="date" required />
+            </div>
+            <div>
+              <label for="planMinutes">Daily goal (minutes)</label>
+              <input id="planMinutes" type="number" min="10" max="720" value="60" required />
+            </div>
+          </div>
+          <label for="planTopics">Topics (comma or newline separated)</label>
+          <textarea id="planTopics" rows="2" required placeholder="Processes, Threads, Deadlocks, Virtual Memory"></textarea>
+          <button type="submit" class="primary mt-3" id="planCreateBtn">Create study plan</button>
+        </form>
+        <div id="planList" class="mt-4"></div>
+      </section>`;
+
+    let deck = [];
+    let cardIdx = 0;
+    let flipped = false;
+
+    function renderFlashcard() {
+      const stage = $("fcStage");
+      const dueLbl = $("fcDueLabel");
+      if (!stage) return;
+      if (dueLbl) dueLbl.textContent = deck.length + " card" + (deck.length === 1 ? "" : "s") + " in deck";
+      stage.replaceChildren();
+      if (!deck.length) {
+        const p = document.createElement("p");
+        p.className = "sub mt-3 mb-0";
+        p.textContent = "No flashcards yet. Generate a deck from any ready PDF.";
+        stage.append(p);
+        return;
+      }
+      if (cardIdx >= deck.length) cardIdx = 0;
+      const c = deck[cardIdx];
+      const box = document.createElement("div");
+      box.className = "flashcard-stage";
+      const meta = document.createElement("div");
+      meta.className = "row";
+      const pos = document.createElement("small");
+      pos.textContent = "Card " + (cardIdx + 1) + " of " + deck.length + (c.page ? " · p. " + c.page : "");
+      const due = document.createElement("small");
+      due.id = "fcCardDue";
+      due.textContent = c.due_at ? "Due: " + String(c.due_at).slice(0, 10) : "Due now";
+      meta.append(pos, due);
+
+      const face = document.createElement("div");
+      face.className = "flashcard-face";
+      const prompt = document.createElement("h3");
+      prompt.textContent = c.prompt || c.front || c.question || "Flashcard";
+      face.append(prompt);
+      if (flipped) {
+        const ans = document.createElement("div");
+        ans.className = "flashcard-answer";
+        const ansP = document.createElement("p");
+        ansP.className = "m-0";
+        ansP.textContent = c.answer || c.back || "";
+        ans.append(ansP);
+        if (c.evidence || c.snippet) {
+          const ev = document.createElement("blockquote");
+          ev.className = "flashcard-evidence";
+          ev.textContent = (c.evidence || c.snippet) + (c.page ? " (p. " + c.page + ")" : "");
+          ans.append(ev);
+        }
+        face.append(ans);
+      }
+      box.append(meta, face);
+
+      if (!flipped) {
+        const flipBtn = document.createElement("button");
+        flipBtn.type = "button";
+        flipBtn.className = "primary";
+        flipBtn.id = "fcFlipBtn";
+        flipBtn.textContent = "Flip card";
+        flipBtn.onclick = () => {
+          flipped = true;
+          renderFlashcard();
+        };
+        box.append(flipBtn);
+      } else {
+        const ratings = document.createElement("div");
+        ratings.className = "sm2-ratings";
+        const labels = [
+          [1, "Again"],
+          [2, "Hard"],
+          [3, "Good"],
+          [4, "Easy"],
+          [5, "Mastered"],
+        ];
+        for (const [score, name] of labels) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sm2-btn sm2-" + score;
+          btn.dataset.sm2Rating = String(score);
+          btn.innerHTML = `<strong>${esc(score)} · ${esc(name)}</strong>`;
+          btn.onclick = () => run(async () => {
+            const res = await api("study/flashcards/" + encodeURIComponent(c.id) + "/review", "POST", { quality: score, rating: score });
+            const nextDue = res.due_at || res.next_due || res.next_review_at || "";
+            if (nextDue) {
+              c.due_at = nextDue;
+              notify("Rated " + name + ". Next due: " + String(nextDue).slice(0, 10));
+            } else {
+              notify("Rated " + name + ".");
+            }
+            flipped = false;
+            cardIdx = (cardIdx + 1) % deck.length;
+            renderFlashcard();
+          }, btn);
+          ratings.append(btn);
+        }
+        box.append(ratings);
+      }
+      stage.append(box);
+    }
+
+    async function loadDeck() {
+      try {
+        const res = await api("study/flashcards");
+        if (myView !== viewVersion || activeTab !== "flashcards") return;
+        deck = Array.isArray(res) ? res : (res.items || []);
+        cardIdx = 0;
+        flipped = false;
+        renderFlashcard();
+      } catch {
+        deck = [];
+        renderFlashcard();
+      }
+    }
+
+    form("fcGenForm", async () => {
+      const res = await api("study/flashcards/generate", "POST", {
+        document_id: $("fcDocId").value,
+        count: Math.max(3, Math.min(30, Number($("fcCount").value) || 8)),
+      });
+      const created = Array.isArray(res) ? res : (res.items || res.cards || []);
+      deck = created.length ? created : deck;
+      cardIdx = 0;
+      flipped = false;
+      notify("Generated " + created.length + " flashcards.");
+      renderFlashcard();
+    });
+
+    async function loadPlans() {
+      const list = $("planList");
+      if (!list) return;
+      try {
+        const res = await api("study/plans");
+        if (myView !== viewVersion || activeTab !== "flashcards" || !list.isConnected) return;
+        const plans = Array.isArray(res) ? res : (res.items || []);
+        list.replaceChildren();
+        if (!plans.length) {
+          const p = document.createElement("p");
+          p.className = "sub m-0";
+          p.textContent = "No study plans yet. Create one above to track daily progress.";
+          list.append(p);
+          return;
+        }
+        for (const p of plans) {
+          const card = document.createElement("div");
+          card.className = "plan-card";
+          const head = document.createElement("div");
+          head.className = "plan-head";
+          const title = document.createElement("h3");
+          title.textContent = p.subject || "Study Plan";
+          const chips = document.createElement("div");
+          chips.className = "study-chips m-0";
+          const dateChip = document.createElement("span");
+          dateChip.className = "study-chip";
+          dateChip.textContent = "Exam: " + String(p.exam_date || "").slice(0, 10);
+          const goalChip = document.createElement("span");
+          goalChip.className = "study-chip";
+          goalChip.textContent = (p.daily_goal_minutes || 60) + " min/day";
+          const streakChip = document.createElement("span");
+          streakChip.className = "study-chip streak";
+          streakChip.textContent = "🔥 " + (p.streak_days || 0) + "d streak";
+          chips.append(dateChip, goalChip, streakChip);
+          head.append(title, chips);
+          card.append(head);
+
+          const topics = Array.isArray(p.topics) ? p.topics : [];
+          const doneCount = topics.filter((t) => Boolean(t.completed || t.done)).length;
+          const prog = document.createElement("progress");
+          prog.max = Math.max(1, topics.length);
+          prog.value = doneCount;
+          const progLbl = document.createElement("small");
+          progLbl.textContent = doneCount + " / " + topics.length + " topics completed";
+          card.append(progLbl, prog);
+
+          const tList = document.createElement("div");
+          tList.className = "plan-topic-list";
+          topics.forEach((t, ti) => {
+            const label = document.createElement("label");
+            const isDone = Boolean(t.completed || t.done);
+            label.className = "plan-topic-row" + (isDone ? " plan-topic-done" : "");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = isDone;
+            cb.onchange = () => run(async () => {
+              const updatedTopics = topics.map((item, idx) =>
+                idx === ti ? { ...item, completed: cb.checked, done: cb.checked } : item,
+              );
+              const updated = await api("study/plans/" + encodeURIComponent(p.id), "PATCH", {
+                topics: updatedTopics,
+              });
+              Object.assign(p, updated || {}, { topics: updated?.topics || updatedTopics });
+              await loadPlans();
+            });
+            const span = document.createElement("span");
+            span.textContent = typeof t === "string" ? t : (t.title || t.name || t.topic || "Topic");
+            label.append(cb, span);
+            tList.append(label);
+          });
+          card.append(tList);
+
+          if (Array.isArray(p.daily_schedule) && p.daily_schedule.length) {
+            const sh = document.createElement("small");
+            sh.textContent = "Daily schedule";
+            const grid = document.createElement("div");
+            grid.className = "plan-schedule-grid";
+            for (const day of p.daily_schedule.slice(0, 7)) {
+              const dCard = document.createElement("div");
+              dCard.className = "plan-day-card";
+              const st = document.createElement("strong");
+              st.textContent = day.date || day.day || "Day";
+              const body = document.createElement("span");
+              body.textContent = Array.isArray(day.topics) ? day.topics.join(", ") : (day.task || day.topic || "");
+              dCard.append(st, body);
+              grid.append(dCard);
+            }
+            card.append(sh, grid);
+          }
+          list.append(card);
+        }
+      } catch {
+        if (list.isConnected) list.innerHTML = `<p class="sub m-0">Study plans are unavailable right now.</p>`;
+      }
+    }
+
+    form("planCreateForm", async () => {
+      const rawTopics = $("planTopics").value
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!rawTopics.length) return notify("Enter at least one topic.");
+      await api("study/plans", "POST", {
+        subject: $("planSubject").value.trim(),
+        exam_date: $("planDate").value,
+        daily_goal_minutes: Math.max(10, Number($("planMinutes").value) || 60),
+        topics: rawTopics.map((title) => ({ title, completed: false })),
+      });
+      $("planCreateForm").reset();
+      notify("Study plan created.");
+      await loadPlans();
+    });
+
+    await Promise.all([loadDeck(), loadPlans()]);
+  }
+
+  drawTabStrip();
+  await renderActiveTab();
 }
 window.addEventListener("pagehide", () => $("secret")?.remove());
 run(boot);

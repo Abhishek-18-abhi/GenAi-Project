@@ -85,6 +85,7 @@ def check_navigation(page):
         "Library",
         "Chat",
         "Summaries",
+        "Study Center",
         "Tools",
         "Workspaces",
         "Favorites",
@@ -284,6 +285,29 @@ def check(browser, navigation_only=False):
         ],
     }
     open_calls = []
+    study_materials = [
+        {
+            "id": "sm1",
+            "title": "Sample Study Notes",
+            "mode": "notes",
+            "document_name": "Sample.pdf",
+            "markdown": "# Key Points\n- Gate is on the north side.",
+            "created_at": "2026-01-01",
+        }
+    ]
+    study_flashcards = [
+        {
+            "id": "fc1",
+            "prompt": "Where is the box located?",
+            "answer": "Beside the gate.",
+            "evidence": "The box is beside the gate.",
+            "page": 1,
+            "due_at": "2026-01-01T00:00:00Z",
+        }
+    ]
+    study_exams = []
+    study_plans = []
+    study_reviews = []
 
     audit_entries = []
     def serve(route):
@@ -433,6 +457,139 @@ def check(browser, navigation_only=False):
                 assert body["feedback"] in ("up", "down", None)
             msg_state.update(body)
             route.fulfill(json=msg_state)
+        elif name == "study/overview":
+            avg = round(sum(e["score_pct"] for e in study_exams) / len(study_exams)) if study_exams else 82
+            route.fulfill(json={
+                "due_flashcards": len(study_flashcards),
+                "average_exam_score": avg,
+                "streak_days": 4,
+                "badges": ["First Quiz", "Consistent Reader"],
+                "weak_topics": ["Gate Geometry"],
+                "recommended_action": {
+                    "title": "Review due flashcards",
+                    "detail": "Stay ahead of your spaced-repetition queue.",
+                    "tab": "flashcards",
+                },
+                "materials": study_materials,
+            })
+        elif name == "study/materials":
+            route.fulfill(json={"items": study_materials})
+        elif name.startswith("study/materials/") and req.method == "DELETE":
+            mid = name.split("/")[-1]
+            study_materials[:] = [m for m in study_materials if m["id"] != mid]
+            route.fulfill(json={"ok": True})
+        elif name == "study/generate" and req.method == "POST":
+            body = req.post_data_json
+            mode = body.get("mode", "notes")
+            if mode == "mindmap":
+                route.fulfill(json={
+                    "title": "Sample Mind Map",
+                    "mode": "mindmap",
+                    "markdown": "# Sample Map\n- Location\n  - Beside the gate",
+                    "mindmap": {
+                        "title": "Sample Map",
+                        "page": 1,
+                        "children": [
+                            {"title": "Location", "children": [{"title": "Beside the gate", "page": 1}]}
+                        ],
+                    },
+                })
+            else:
+                route.fulfill(json={
+                    "title": f"Study {mode}",
+                    "mode": mode,
+                    "markdown": f"### {mode.title()} Guide\n- **Key fact**: Beside the gate.",
+                })
+        elif name == "study/syllabus-map" and req.method == "POST":
+            route.fulfill(json={
+                "topics": [
+                    {"topic": "Gate Location", "status": "covered", "citations": [{"document": "Sample.pdf", "page": 1}]},
+                    {"topic": "Lock Mechanism", "status": "partial", "pages": [1]},
+                    {"topic": "Alarm System", "status": "missing", "citations": []},
+                ]
+            })
+        elif name == "study/pyq-analyze" and req.method == "POST":
+            route.fulfill(json={
+                "disclaimer": "Historical pattern analysis only; never guarantees future exam questions.",
+                "topic_frequency": [
+                    {"topic": "Gate Location", "count": 4, "priority": "high"},
+                    {"topic": "Storage Rules", "count": 2, "priority": "medium"},
+                ],
+                "repeated_questions": [{"question": "Describe where the box is placed.", "count": 3}],
+            })
+        elif name == "study/exams":
+            route.fulfill(json={"items": study_exams})
+        elif name == "study/exams/generate" and req.method == "POST":
+            route.fulfill(json={
+                "id": "ex1",
+                "title": "Sample Mock Exam",
+                "time_limit_seconds": 600,
+                "questions": [
+                    {
+                        "id": "q1",
+                        "prompt": "Where is the box?",
+                        "topic": "Gate Location",
+                        "page": 1,
+                        "choices": ["Beside the gate", "Inside the hall"],
+                    }
+                ],
+            })
+        elif name == "study/exams/submit" and req.method == "POST":
+            attempt = {
+                "id": "att1",
+                "created_at": "2026-01-02",
+                "mode": "mock",
+                "difficulty": "medium",
+                "score": 1,
+                "total": 1,
+                "score_pct": 100,
+                "weak_topics": [],
+                "breakdown": [
+                    {
+                        "prompt": "Where is the box?",
+                        "correct": True,
+                        "user_answer": "Beside the gate",
+                        "correct_answer": "Beside the gate",
+                        "evidence": "The box is beside the gate.",
+                        "page": 1,
+                    }
+                ],
+            }
+            study_exams.insert(0, attempt)
+            route.fulfill(json=attempt)
+        elif name == "study/flashcards":
+            route.fulfill(json={"items": study_flashcards})
+        elif name == "study/flashcards/generate" and req.method == "POST":
+            route.fulfill(json={"items": study_flashcards})
+        elif name.startswith("study/flashcards/") and name.endswith("/review") and req.method == "POST":
+            body = req.post_data_json
+            study_reviews.append(body)
+            route.fulfill(json={"due_at": "2026-01-10T00:00:00Z", "interval_days": 9})
+        elif name == "study/plans":
+            if req.method == "POST":
+                body = req.post_data_json
+                plan = {
+                    "id": f"pl{len(study_plans) + 1}",
+                    "subject": body["subject"],
+                    "exam_date": body["exam_date"],
+                    "daily_goal_minutes": body["daily_goal_minutes"],
+                    "topics": body["topics"],
+                    "streak_days": 1,
+                    "daily_schedule": [{"day": "Day 1", "topics": [t["title"] for t in body["topics"][:2]]}],
+                }
+                study_plans.append(plan)
+                route.fulfill(json=plan)
+            else:
+                route.fulfill(json={"items": study_plans})
+        elif name.startswith("study/plans/") and req.method == "PATCH":
+            pid = name.split("/")[-1]
+            body = req.post_data_json
+            for p in study_plans:
+                if p["id"] == pid:
+                    p.update(body)
+                    route.fulfill(json=p)
+                    return
+            route.fulfill(status=404, json={"detail": "Not found"})
         elif name == "profile" and req.method == "PATCH":
             profile_state.update(req.post_data_json)
             route.fulfill(json=profile_state)
@@ -873,6 +1030,60 @@ def check(browser, navigation_only=False):
     expect(page.locator("#profileStatus")).to_have_text("Profile saved.")
     expect(page.locator("#accountName")).to_have_text("Updated Name")
     assert profile_state["preferences"] == {"language": "Hindi", "beginner": True}
+    # Phase 7: Study Center flows
+    page.set_viewport_size({"width": 1280, "height": 800})
+    nav("Study Center")
+    expect(page.locator("#ovDue")).to_have_text("1")
+    expect(page.locator("#ovAvg")).to_have_text("82%")
+    expect(page.locator("#ovStreak")).to_contain_text("4 days")
+    expect(page.locator("#ovWeak")).to_contain_text("Gate Geometry")
+    expect(page.locator("#ovMaterials")).to_contain_text("Sample Study Notes")
+    # Notes & Guides + interactive mind map
+    page.locator('[data-study-tab="notes"]').click()
+    page.select_option("#studyMode", "marks")
+    expect(page.locator("#studyMarksWrap")).to_be_visible()
+    page.select_option("#studyMode", "mindmap")
+    expect(page.locator("#studyMarksWrap")).to_be_hidden()
+    page.click("#studyGenBtn")
+    expect(page.locator("#mindmapTree details").first).to_be_visible()
+    expect(page.locator("#mindmapTree")).to_contain_text("Beside the gate")
+    expect(page.locator("#studyDownloadMd")).to_be_visible()
+    # Syllabus Mapper & PYQ Analyzer disclaimer
+    page.locator('[data-study-tab="syllabus"]').click()
+    page.click("#syllabusMapBtn")
+    expect(page.locator("#syllabusMapOut")).to_contain_text("Covered")
+    expect(page.locator("#syllabusMapOut")).to_contain_text("Partial")
+    expect(page.locator("#syllabusMapOut")).to_contain_text("Missing")
+    page.click("#pyqAnalyzeBtn")
+    expect(page.locator("#pyqForm")).to_contain_text("never guarantees future exam questions")
+    expect(page.locator("#pyqOut")).to_contain_text("Gate Location")
+    expect(page.locator("#pyqOut")).to_contain_text("High")
+    # Mock Exam & Viva timer + submit
+    page.locator('[data-study-tab="exams"]').click()
+    page.click("#examStartBtn")
+    expect(page.locator("#examClock")).to_contain_text(":")
+    page.locator("#ans-q1-0").check()
+    page.click("#examSubmitBtn")
+    expect(page.locator("#examScoreCard")).to_contain_text("100%")
+    expect(page.locator("#examHistory")).to_contain_text("1/1 (100%)")
+    # Flashcards SM-2 flip/rate + Study Planner create/toggle
+    page.locator('[data-study-tab="flashcards"]').click()
+    expect(page.locator("#fcStage")).to_contain_text("Where is the box located?")
+    page.click("#fcFlipBtn")
+    expect(page.locator("#fcStage")).to_contain_text("Beside the gate.")
+    page.locator('[data-sm2-rating="5"]').click()
+    expect(page.locator("#notice")).to_contain_text("2026-01-10")
+    assert study_reviews and study_reviews[0]["rating"] == 5
+    page.fill("#planSubject", "Computer Networks")
+    page.fill("#planDate", "2026-05-15")
+    page.fill("#planMinutes", "45")
+    page.fill("#planTopics", "OSI Model, TCP/IP")
+    page.click("#planCreateBtn")
+    expect(page.locator("#planList")).to_contain_text("Computer Networks")
+    page.locator("#planList input[type='checkbox']").first.check()
+    expect(page.locator("#planList")).to_contain_text("1 / 2 topics completed")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.evaluate("document.querySelectorAll('[style]').length === 0")
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()
