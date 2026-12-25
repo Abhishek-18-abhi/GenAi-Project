@@ -68,7 +68,17 @@ def fixture_responses():
             "history": [],
         },
         "documents": [],
+        "folders?kind=document": [],
+        "dashboard": {
+            "stats": {"documents": 0, "pages": 0, "questions": 0, "storage_bytes": 0},
+            "recent_documents": [],
+            "favorites": [],
+            "continue_reading": [],
+            "recent_conversations": [],
+        },
+        "notifications": [],
         "chat": [],
+        "messages/saved": [],
         "workspaces": [],
         "billing/receipts?offset=0": {"items": [], "more": False},
         "admin": {"users": 1},
@@ -156,6 +166,7 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
                     nav = page.get_by_test_id("stSidebarNav")
                     expect(nav).to_be_visible(timeout=30000)
                     destinations = {
+                        "Home": "Welcome back, Test Admin",
                         "Library": "Document library",
                         "Chat": "Ask your library",
                         "Summaries": "Summaries",

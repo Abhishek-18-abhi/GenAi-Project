@@ -14,39 +14,42 @@ def invalidate_library() -> None:
     st.session_state.pop("library_metadata", None)
 
 
+def _send(method: str, path: str, stream: bool = False, **kwargs):
+    extra = kwargs.pop("headers", {})
+    for attempt in range(2):
+        pair = st.session_state.get("tokens")
+        headers = {"Authorization": "Bearer " + pair["access_token"]} if pair else {}
+        result = requests.request(
+            method,
+            base + path,
+            headers={**extra, **headers},
+            timeout=(12, 900),
+            stream=stream,
+            **kwargs,
+        )
+        if result.status_code != 401 or not pair:
+            return result, pair
+        result.close()
+        refresh = requests.post(
+            base + "auth/refresh",
+            json={"refresh_token": pair["refresh_token"]},
+            timeout=30,
+        )
+        if not refresh.ok or attempt:
+            st.session_state.clear()
+            st.rerun()
+        invalidate_library()
+        st.session_state.tokens = refresh.json()
+    return result, st.session_state.get("tokens")
+
+
 def api(method: str, path: str, stream: bool = False, *, on_error=None, **kwargs):
     if method in {"POST", "PATCH", "DELETE"} and (
         path == "documents" or path.startswith("documents/")
     ):
         invalidate_library()
-    extra = kwargs.pop("headers", {})
     try:
-        for attempt in range(2):
-            pair = st.session_state.get("tokens")
-            headers = (
-                {"Authorization": "Bearer " + pair["access_token"]} if pair else {}
-            )
-            result = requests.request(
-                method,
-                base + path,
-                headers={**extra, **headers},
-                timeout=(12, 900),
-                stream=stream,
-                **kwargs,
-            )
-            if result.status_code != 401 or not pair:
-                break
-            result.close()
-            refresh = requests.post(
-                base + "auth/refresh",
-                json={"refresh_token": pair["refresh_token"]},
-                timeout=30,
-            )
-            if not refresh.ok or attempt:
-                st.session_state.clear()
-                st.rerun()
-            invalidate_library()
-            st.session_state.tokens = refresh.json()
+        result, pair = _send(method, path, stream=stream, **kwargs)
         if not result.ok:
             try:
                 detail = result.json().get("detail")
@@ -70,6 +73,51 @@ def api(method: str, path: str, stream: bool = False, *, on_error=None, **kwargs
         if on_error:
             on_error()
         st.stop()
+
+
+def api_optional(method: str, path: str, default=None, **kwargs):
+    """Best-effort request that falls back to default when an endpoint is unavailable."""
+    if method in {"POST", "PATCH", "DELETE"} and (
+        path == "documents" or path.startswith("documents/")
+    ):
+        invalidate_library()
+    try:
+        result, _ = _send(method, path, **kwargs)
+        if not result.ok:
+            return default
+        if not result.content:
+            return {"ok": True} if default is None else default
+        return result.json()
+    except (requests.RequestException, ValueError):
+        return default
+
+
+def api_try(method: str, path: str, **kwargs) -> tuple[bool, object, str | None]:
+    """Perform a request and return (ok, payload, error_message) without stopping."""
+    if method in {"POST", "PATCH", "DELETE"} and (
+        path == "documents" or path.startswith("documents/")
+    ):
+        invalidate_library()
+    try:
+        result, _ = _send(method, path, **kwargs)
+        if not result.ok:
+            try:
+                detail = result.json().get("detail")
+            except ValueError:
+                detail = None
+            message = (
+                detail
+                if isinstance(detail, str)
+                else f"Request failed (HTTP {result.status_code}). Please retry."
+            )
+            return False, None, message
+        if not result.content:
+            return True, {"ok": True}, None
+        return True, result.json(), None
+    except requests.RequestException:
+        return False, None, "The API is unavailable. Check your connection and retry."
+    except ValueError:
+        return True, {"ok": True}, None
 
 
 def library_documents(on_error) -> list[dict]:

@@ -2,14 +2,48 @@ import json
 
 import streamlit as st
 from components.export import downloads
-from utils.api_client import api, select_document
+from utils.api_client import api, api_optional, api_try, select_document
+
+LANGUAGES = [
+    "English",
+    "Hindi",
+    "Gujarati",
+    "Marathi",
+    "Spanish",
+    "French",
+    "German",
+    "Tamil",
+    "Bengali",
+    "Telugu",
+    "Kannada",
+    "Portuguese",
+]
+
+
+def _items(payload) -> list[dict]:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        return payload.get("items") or []
+    return []
+
 
 st.title("Ask your library")
 left, right = st.columns(2)
 with left:
     did = select_document(True)
-chats = {c["id"]: c["title"] for c in api("GET", "chat") if c["document_id"] == did}
-chats = {None: "New conversation", **chats}
+
+raw_chats = [c for c in api("GET", "chat") if c["document_id"] == did]
+# Show pinned conversations first while preserving order within each group.
+raw_chats.sort(key=lambda c: not bool(c.get("is_pinned")))
+chat_map = {c["id"]: c for c in raw_chats}
+chats = {
+    None: "New conversation",
+    **{
+        c["id"]: (f"📌 {c['title']}" if c.get("is_pinned") else c["title"])
+        for c in raw_chats
+    },
+}
 with right:
     key = f"chat_{did}"
     if st.session_state.pop("clear_chat", None) == key:
@@ -17,10 +51,22 @@ with right:
     if selected := st.session_state.pop("selected", None):
         st.session_state[key] = selected
     cid = st.selectbox("Conversation", list(chats), format_func=chats.get, key=key)
+
 if cid:
+    active_chat = chat_map.get(cid, {})
+    is_pinned = bool(active_chat.get("is_pinned"))
+    raw_title = active_chat.get("title") or chats[cid]
+    pin_col, _ = st.columns([1, 3])
+    if pin_col.button(
+        "Unpin conversation" if is_pinned else "Pin conversation",
+        key="pin_" + cid,
+    ):
+        api("PATCH", "chat/" + cid, json={"is_pinned": not is_pinned})
+        st.session_state["selected"] = cid
+        st.rerun()
     with st.expander("Rename conversation"):
         title = st.text_input(
-            "Conversation title", chats[cid], max_chars=70, key="title_" + cid
+            "Conversation title", raw_title, max_chars=70, key="title_" + cid
         ).strip()
         if st.button("Save title", disabled=not title, key="save_" + cid):
             api("PATCH", "chat/" + cid, json={"title": title})
@@ -36,24 +82,16 @@ if cid:
             st.session_state.pop("follow_" + cid, None)
             st.session_state["clear_chat"] = key
             st.rerun()
+
+prefs = (st.session_state.get("me") or {}).get("preferences") or {}
+default_lang = prefs.get("language", "English")
+default_lang_idx = LANGUAGES.index(default_lang) if default_lang in LANGUAGES else 0
+default_beginner = bool(prefs.get("beginner", False))
+
 with st.expander("Answer preferences"):
-    languages = [
-        "English",
-        "Hindi",
-        "Gujarati",
-        "Marathi",
-        "Spanish",
-        "French",
-        "German",
-        "Tamil",
-        "Bengali",
-        "Telugu",
-        "Kannada",
-        "Portuguese",
-    ]
-    lang = st.selectbox("Language", languages)
+    lang = st.selectbox("Language", LANGUAGES, index=default_lang_idx)
     source_lang = st.selectbox(
-        "Question language for English PDFs", ["Original", *languages[1:]]
+        "Question language for English PDFs", ["Original", *LANGUAGES[1:]]
     )
     translation = None
     if source_lang != "Original":
@@ -65,7 +103,27 @@ with st.expander("Answer preferences"):
             ).strip()
             or None
         )
-    beginner = st.toggle("Explain like I’m a beginner")
+    beginner = st.toggle("Explain like I’m a beginner", value=default_beginner)
+
+with st.expander("Saved answers"):
+    saved_answers = _items(api_optional("GET", "messages/saved", default=[]))
+    if not saved_answers:
+        st.caption("Save helpful answers to revisit them here.")
+    for saved in saved_answers:
+        sid = str(saved.get("id", ""))
+        with st.container(border=True):
+            st.text(saved.get("content", ""))
+            if saved.get("conversation_title"):
+                st.caption(saved["conversation_title"])
+            if sid and st.button("Unsave", key="unsave_saved_" + sid):
+                ok, _, err = api_try(
+                    "PATCH", f"messages/{sid}", json={"is_saved": False}
+                )
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(err or "Could not unsave answer.")
+
 if st.session_state.pop("translation_notice", False):
     st.info(
         "The hosted quote model returns original excerpts. On-device translation is available in supported web browsers."
@@ -82,6 +140,8 @@ report = ""
 for message_index, message in enumerate(messages):
     with st.chat_message(message["role"]):
         render(message["content"])
+        if message["role"] == "assistant" and message.get("latency_ms") is not None:
+            st.caption(f"Answered in {float(message['latency_ms']) / 1000.0:.1f}s")
         report += f"## {message['role'].title()}\n\n{message['content']}\n\n"
         for ref in message["citations"]:
             title = f"[{ref['number']}] {ref['document']} · p. {ref['page']}"
@@ -117,6 +177,54 @@ for message_index, message in enumerate(messages):
                                     key="save-" + key,
                                 )
             report += f"{title}\n{ref['snippet']}\n\n"
+        mid = message.get("id")
+        if message["role"] == "assistant" and mid:
+            mid_str = str(mid)
+            is_saved = bool(message.get("is_saved"))
+            fb = message.get("feedback")
+            is_up = fb in ("up", 1, "positive")
+            is_down = fb in ("down", -1, "negative")
+            a1, a2, a3, _ = st.columns([1.2, 0.7, 0.7, 4])
+            if a1.button(
+                "Saved" if is_saved else "Save answer",
+                key="save_msg_" + mid_str,
+            ):
+                ok, _, err = api_try(
+                    "PATCH", f"messages/{mid_str}", json={"is_saved": not is_saved}
+                )
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(err or "Could not update saved state.")
+            if a2.button(
+                "👍✓" if is_up else "👍",
+                key="up_msg_" + mid_str,
+                help="Helpful answer",
+            ):
+                ok, _, err = api_try(
+                    "PATCH",
+                    f"messages/{mid_str}",
+                    json={"feedback": None if is_up else "up"},
+                )
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(err or "Could not save feedback.")
+            if a3.button(
+                "👎✓" if is_down else "👎",
+                key="down_msg_" + mid_str,
+                help="Needs improvement",
+            ):
+                ok, _, err = api_try(
+                    "PATCH",
+                    f"messages/{mid_str}",
+                    json={"feedback": None if is_down else "down"},
+                )
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(err or "Could not save feedback.")
+
 if not messages:
     st.info("Ask about an argument, a figure, or a specific passage.")
 else:

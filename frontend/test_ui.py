@@ -90,6 +90,26 @@ def test_navigation() -> None:
         "workspaces/w/documents/1/pages/1": {"content": "Example page"},
         "chat": [{"id": "c", "title": "Test conversation", "document_id": None}],
         "chat/c": [{"role": "user", "content": "What is this?", "citations": []}],
+        "dashboard": {
+            "stats": {"documents": 1, "pages": 1, "questions": 1, "storage_bytes": 1024},
+            "recent_documents": [
+                {
+                    "id": "1",
+                    "filename": "Demo.pdf",
+                    "created_at": "2026-12-01",
+                    "status": "ready",
+                    "page_count": 1,
+                }
+            ],
+            "favorites": [],
+            "continue_reading": [],
+            "recent_conversations": [
+                {"id": "c", "title": "Test conversation", "document_id": None}
+            ],
+        },
+        "notifications": [],
+        "folders?kind=document": [],
+        "messages/saved": [],
         "admin": {"users": 1, "open_inquiries": 0, "global_monthly_usd": 25.0, "global_monthly_tokens": 10000000, "monthly_estimated_usd": 0.0, "estimated_usd": 0.0},
         "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
         "admin/users?offset=0&q=": {"items": [], "more": False},
@@ -126,9 +146,12 @@ def test_navigation() -> None:
         ui.button[0].click().run()
         assert "tokens" in ui.session_state
         ui.switch_page("app.py").run()
+        assert not ui.exception and ui.title[0].value == "Welcome back, Example"
+        assert not any("Upload" in str(nav) for nav in ui.get("navigation"))
+        assert not any("Developer keys" in str(nav) for nav in ui.get("navigation"))
+        ui.switch_page("pages/2_Dashboard.py").run()
         assert not ui.exception and ui.title[0].value == "Document library"
         assert any(widget.label == "Choose a PDF with text or an English scan" for widget in ui.get("file_uploader"))
-        assert not any("Upload" in str(nav) for nav in ui.get("navigation"))
         for page in [
             "4_Chat",
             "5_Summaries",

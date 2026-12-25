@@ -22,6 +22,7 @@ else:
     me = api("GET", "auth/me")
     st.session_state.me = me
     reading = [
+        st.Page("pages/0_Home.py", title="Home", icon=":material/home:"),
         st.Page(
             "pages/2_Dashboard.py", title="Library", icon=":material/library_books:"
         ),

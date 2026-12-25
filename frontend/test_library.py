@@ -42,6 +42,8 @@ def test_library_recovery_paging_and_cache_invalidation(monkeypatch):
         response.status_code = 200
         if path == "usage":
             body = {"usage": plan}
+        elif path == "folders?kind=document":
+            body = []
         elif path == "documents":
             if calls.count(("GET", "documents")) == 1:
                 raise requests.ConnectionError()
