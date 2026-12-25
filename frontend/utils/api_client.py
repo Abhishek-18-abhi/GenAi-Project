@@ -101,7 +101,7 @@ def select_document(all_docs: bool = False) -> str | None:
     }
     if not options:
         st.info("Upload a PDF and wait until indexing finishes.")
-        st.page_link("pages/3_Upload.py", label="Upload a PDF")
+        st.page_link("pages/2_Dashboard.py", label="Go to Library to upload a PDF")
         st.stop()
     if all_docs:
         options = {None: "All documents", **options}
