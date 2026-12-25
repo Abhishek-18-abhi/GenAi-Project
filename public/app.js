@@ -22,20 +22,11 @@ function applyTheme() {
   for (const choice of document.querySelectorAll("#appearance input")) {
     choice.checked = choice.value === saved;
   }
-  for (const id of ["themeButton", "drawerTheme"]) {
-    $(id).textContent = dark ? "Light mode" : "Dark mode";
-    $(id).setAttribute("aria-pressed", String(dark));
-  }
 }
 function setTheme(value) {
   if (value === "system") localStorage.removeItem("documind-theme");
   else localStorage.setItem("documind-theme", value);
   applyTheme();
-}
-for (const id of ["themeButton", "drawerTheme"]) {
-  $(id).onclick = () => {
-    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-  };
 }
 themePreference.addEventListener("change", applyTheme);
 applyTheme();

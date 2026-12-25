@@ -727,7 +727,6 @@ header .brand, .thread-row button { min-height:44px; }
 header #nav { flex:1; justify-content:center; gap:2px; }
 header #nav button { min-height:44px; padding:8px; font-size:14px; white-space:nowrap; }
 header #nav button.active, #drawerNav button.active { background:#e5efe7; color:#155b4d; }
-.theme-button { min-height:44px; white-space:nowrap; font-size:14px; }
 #accountControls {
   position:relative;
   --account-line:var(--line);
@@ -797,7 +796,6 @@ header #nav button.active, #drawerNav button.active { background:#e5efe7; color:
 #drawerNav { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
 #drawerNav button { text-align:left; min-height:44px; border:0; background:transparent; }
 #drawerNav button.active, #drawerNav button:hover { background:#e5efe7; }
-.drawer-content .theme-button { margin-top:auto; }
 body.drawer-open { overflow:hidden; }
 .history-overlay { position:fixed; inset:0; background:#10282065; z-index:29; }
 :focus-visible { outline:2px solid #459c83; outline-offset:2px; }
@@ -821,7 +819,6 @@ body.drawer-open { overflow:hidden; }
   header #nav, header #account { display:none !important; }
   header .mobile-title { display:block; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
   header .menu-button:not([hidden]) { display:grid; place-items:center; min-width:44px; min-height:44px; padding:0; font-size:20px; }
-  header:has(.menu-button:not([hidden])) > .theme-button { display:none; }
   header .brand svg { width:36px; height:36px; }
   main { margin-top:24px; }
   .history.expanded {
