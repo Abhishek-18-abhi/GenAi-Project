@@ -1,5 +1,68 @@
 # DocuMind retrieval evaluation
 
+## Current main · `cb3f418`
+
+All five measures matched the pre-plan baseline on both sets. The full run used 104 questions across 13 synthetic PDFs. The 56 holdout questions are part of those 104. The PDFs and questions matched the baseline inputs byte for byte.
+
+| Metric | All · before | All · current | Holdout · before | Holdout · current |
+|---|---:|---:|---:|---:|
+| Retrieval hit@1 | 73/78 (93.6%) | 73/78 (93.6%) | 37/42 (88.1%) | 37/42 (88.1%) |
+| Citation accuracy | 71/77 (92.2%) | 71/77 (92.2%) | 35/41 (85.4%) | 35/41 (85.4%) |
+| Citation coverage | 71/78 (91.0%) | 71/78 (91.0%) | 35/42 (83.3%) | 35/42 (83.3%) |
+| Answer evidence match | 71/78 (91.0%) | 71/78 (91.0%) | 35/42 (83.3%) | 35/42 (83.3%) |
+| Not-found accuracy | 22/26 (84.6%) | 22/26 (84.6%) | 10/14 (71.4%) | 10/14 (71.4%) |
+
+Retrieval, citation coverage and answer evidence use the 78 answerable questions (42 holdout). Citation accuracy counts individual references. Not-found accuracy uses the 26 unsupported questions (14 holdout). The [scoring rules](../README.md) check for expected evidence and can miss valid paraphrases.
+
+| Real PDF checks | Before | Current |
+|---|---:|---:|
+| Original document checks | 10/10 | 10/10 |
+| Additional layout checks | 15/15 | 15/15 |
+
+These checks used the [NASA, research paper and IRS excerpts](../real_layout.py) after verifying all three PDF checksums. Each pass required the right page at rank one, a supporting citation and the expected evidence in the answer. No separate `blind/` set was present.
+
+### Scope and reproduction
+
+The current run used the bundled quantized BGE encoder, temporary PostgreSQL tables and the production gateway’s missing-key quotation fallback. It used no paid inference. The results describe offline retrieval and quotations. They do not measure generated gateway answers. The baseline comes from the previous 104-question run. The [saved traces](cases.json) and [viewer](comparison.html) belong to the older two-release comparison below.
+
+From `backend/` in PowerShell, activate the project environment and set `DATABASE_URL` to a disposable local pgvector database named `documind`. Use the pinned BGE bundle and place the three cached source PDFs in `../qa-output/`. The following runs current code. The separate `benchmark.run --expanded` command evaluates the historical revisions and overwrites this report.
+
+```powershell
+$env:VERCEL = '1'
+$env:EMBEDDING_BACKEND = 'onnx'
+$env:MIN_SIMILARITY = '0.48'
+$env:MIN_RELEVANCE = '0.53'
+$env:PYTHONUTF8 = '1'
+$env:HF_HUB_OFFLINE = '1'
+$env:JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+@'
+import asyncio, json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from benchmark import metrics, worker
+from benchmark.corpus import BOOKS, generate
+from benchmark.holdout import HOLDOUT
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    generate(root, BOOKS | HOLDOUT)
+    output = root / "answers.jsonl"
+    asyncio.run(worker.main(root, output))
+    cases = json.loads((root / "questions.json").read_text(encoding="utf8"))
+    results = [json.loads(s) for s in output.read_text(encoding="utf8").splitlines()]
+    for group in ("all", "holdout"):
+        rows = [metrics.score(q, r) for q, r in zip(cases, results, strict=True)
+                if group == "all" or q["document"] in HOLDOUT]
+        print(group, {k: metrics.display(v) for k, v in metrics.aggregate(rows).items()})
+'@ | python -
+python -m benchmark.real_layout
+```
+
+<details>
+<summary>Historical comparison of revisions 7efe3c3 and 03caea4</summary>
+
+# DocuMind retrieval evaluation
+
 104 questions across 13 synthetic PDFs. Phase A (7efe3c3) compared with Phase B (03caea4).
 
 | Metric | Before | After | Change (percentage points) |
@@ -89,3 +152,5 @@ Library searches use all 13 documents. The holdout was written after both revisi
 - choir-negative-0 — How many singers are in the youth choir? (answered without evidence, unsupported citation)
 
 See [scoring rules](../README.md) and [question-level results](cases.json).
+
+</details>

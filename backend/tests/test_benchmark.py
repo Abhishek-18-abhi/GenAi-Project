@@ -187,7 +187,13 @@ def test_saved_expanded_report_is_reproducible(tmp_path):
         (tmp_path / (version + ".jsonl")).write_text("\n".join(traces), encoding="utf8")
     out = tmp_path / "out"
     publish_report(tmp_path, out, True)
-    for name in ("report.md", "cases.json", "comparison.html"):
+    # Only the historical comparison was generated from the published trace pair.
+    current, marker, comparison = (saved / "report.md").read_text(
+        encoding="utf8"
+    ).partition("</summary>\n\n")
+    assert marker and "## Current main" in current
+    assert comparison == (out / "report.md").read_text(encoding="utf8") + "\n</details>\n"
+    for name in ("cases.json", "comparison.html"):
         assert (out / name).read_text(encoding="utf8") == (saved / name).read_text(
             encoding="utf8"
         )
