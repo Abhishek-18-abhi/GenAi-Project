@@ -1,7 +1,8 @@
-"""Run inside one archived application revision. No public tables are written."""
+"""Evaluate current or archived application code. No public tables are written."""
 
 import asyncio
 import json
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -78,15 +79,23 @@ async def candidates(root, questions):
 
 
 async def main(root, output):
-    assert local.CLOUD and settings.embedding_backend == "onnx"
+    assert os.getenv("VERCEL") and settings.embedding_backend == "onnx"
     assert (
         settings.min_similarity == 0.48
         and getattr(settings, "min_relevance", 0.53) == 0.53
     )
     questions = json.loads((root / "questions.json").read_text(encoding="utf8"))
-    local.load()  # missing model must fail rather than silently measuring a download failure
+    if hasattr(local, "CLOUD"):
+        # Archived comparisons require their original decoder and must fail if absent.
+        assert local.CLOUD
+        local.load()
+        model = local.Hosted("SmolLM2-360M-Instruct")
+    else:
+        # Exercise the current production fallback without reading gateway credentials.
+        from app.llm.openai_provider import Gateway
+
+        model = Gateway(Gateway.default_model, key="")
     results = await candidates(root, questions)
-    model = local.Hosted("SmolLM2-360M-Instruct")
     with output.open("w", encoding="utf8") as out:
         for i, (case, question, rows) in enumerate(results, 1):
             usage = Usage()
