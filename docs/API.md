@@ -31,6 +31,8 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
 
+Navigation and theme controls are client-side. The web menu drawer and separate chat history drawer use the same API routes as desktop navigation. Streamlit uses its native expanded sidebar for Read, Organize and Account. Profile is available to signed-in users and Admin is shown to administrators.
+
 The admin interface labels the inquiry inbox **Team Plan Inquiries**. Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
 ## Read a streamed answer

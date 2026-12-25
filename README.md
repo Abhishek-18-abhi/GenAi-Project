@@ -24,13 +24,13 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 | --- | --- |
 | [![Streamlit library with three indexed documents](docs/screenshots/streamlit-library.png)](docs/screenshots/streamlit-library.png) | [![Streamlit workspace showing the library return instructions](docs/screenshots/streamlit-workspace.png)](docs/screenshots/streamlit-workspace.png) |
 
-These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook.
+These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
 
 ## Web demo
 
 ![The handbook answer cites page 2 and offers follow-up questions](docs/screenshots/qa-chat.png)
 
-This Chrome capture shows the local web client using a synthetic reader, FastAPI, an isolated Neon database and a real CPU model. The public deployment may differ until this revision ships.
+This Chrome capture shows the local web client using a synthetic reader, FastAPI, an isolated Neon database and a real CPU model. The public deployment may differ until this revision ships. On smaller screens, use the menu drawer to switch pages. Chat has a separate history drawer. The theme follows the device preference until you choose Dark mode or Light mode, and the browser remembers your choice.
 
 ## Try it with two sample PDFs
 
@@ -114,17 +114,17 @@ Paths are relative to `/api/v1`. See the [request guide](docs/API.md) for bodies
 
 ## Recorded retrieval results
 
-The [104-question evaluation](backend/benchmark/expanded/report.md) compares two hybrid retrieval releases on 13 synthetic English PDFs. The holdout includes 56 questions written after both releases were frozen.
+The [104-question evaluation](backend/benchmark/expanded/report.md) records the earlier comparison on 13 synthetic English PDFs. Its 56-question holdout was written after both releases were frozen. The current main run used the same 13 PDFs and the offline cited-excerpts fallback after [the benchmark worker change](https://github.com/Abhishek-18-abhi/GenAi-Project/commit/cb3f418). It used no metered gateway credentials.
 
-| Metric | All · 7efe3c3 | All · 03caea4 | Holdout · 7efe3c3 | Holdout · 03caea4 |
-| --- | ---: | ---: | ---: | ---: |
-| Correct document and page at rank 1 | 91.0% | 94.9% | 85.7% | 90.5% |
-| Citation accuracy | 85.9% | 89.9% | 82.5% | 81.4% |
-| Questions with a correct citation | 85.9% | 91.0% | 78.6% | 83.3% |
-| Expected evidence in answer text | 74.4% | 59.0% | 64.3% | 50.0% |
-| Correct missing-evidence responses | 73.1% | 80.8% | 71.4% | 64.3% |
+| Current main metric | All 104 | Holdout 56 |
+| --- | ---: | ---: |
+| Correct document and page at rank 1 | 93.6% | 88.1% |
+| Citation accuracy | 92.2% | 85.4% |
+| Questions with a correct citation | 91.0% | 83.3% |
+| Expected evidence in answer text | 91.0% | 83.3% |
+| Correct missing-evidence responses | 84.6% | 71.4% |
 
-These snapshots predate the Phase D fix for line breaks in cited answers. The newer release found more correct pages. On fresh examples, it declined 9 of 14 unsupported questions, down from 10. Some answers stopped before the key detail even when the citation contained it. The answer text check also penalizes valid paraphrases. Review the [scoring rules](backend/benchmark/README.md), [offline comparison](backend/benchmark/expanded/comparison.html) and [earlier six-PDF results](backend/benchmark/results/report.md).
+All five measures matched the pre-plan baseline. Rank 1, citation coverage and answer evidence use the 78 answerable questions (42 holdout). Citation accuracy counts references, and missing-evidence accuracy uses the 26 unsupported questions (14 holdout). The focused checks covered 10 of 10 original real-document cases and 15 of 15 real-layout cases. The current run uses source extracts and does not measure paid model quality or production latency. Literal evidence scoring can miss valid paraphrases. There is no separate blind folder for this run. The [evaluation report](backend/benchmark/expanded/report.md#scope-and-reproduction) includes the current reproduction commands. See the [scoring rules](backend/benchmark/README.md), [historical offline comparison](backend/benchmark/expanded/comparison.html) and [earlier six-PDF results](backend/benchmark/results/report.md).
 
 ## Run and test
 
