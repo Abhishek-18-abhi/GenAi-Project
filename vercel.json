@@ -3,7 +3,7 @@
   "regions": ["sin1"],
   "outputDirectory": "public",
   "installCommand": "npm ci --ignore-scripts",
-  "buildCommand": "python backend/bundle_bge.py",
+  "buildCommand": "npm run build:css && python backend/bundle_bge.py",
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
