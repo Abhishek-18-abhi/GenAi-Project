@@ -5,6 +5,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | Method | Path | Purpose |
 |---|---|---|
 | POST | /auth/signup, /auth/send-code, /auth/verify-email, /auth/login, /auth/refresh, /auth/logout | Session lifecycle |
+| POST | /auth/forgot-password, /auth/reset-password | Request a managed email reset code or reset the password. Successful reset revokes existing app sessions. |
 | GET | /auth/me | Protected profile |
 | GET | /auth/google | Google sign-in availability |
 | POST | /auth/google/start, /auth/google/finish | Start and complete browser sign-in |
@@ -21,6 +22,8 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
 | GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, and protected database/runtime health details |
+| GET | /admin/users | Admin-only searchable, paginated profile directory |
+| PATCH | /admin/users/{id}/pro | Admin-only grant or revoke complimentary Pro access without payment |
 | POST | /contact | Submit a private Team inquiry with optional `organization`, required `team_size` and `message`. Uses the signed-in account reply address. |
 | GET | /admin/inquiries | Admin-only private inquiry inbox |
 | PATCH | /admin/inquiries/{id} | Admin-only update of `handled` |
@@ -28,7 +31,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
 
-Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
+The admin interface labels the inquiry inbox **Team Plan Inquiries**. Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
 ## Read a streamed answer
 
