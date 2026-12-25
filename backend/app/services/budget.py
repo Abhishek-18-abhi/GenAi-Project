@@ -33,6 +33,16 @@ def price(tokens: int) -> int:
     return math.ceil(tokens * settings.usd_per_million_tokens)
 
 
+def _is_local(inner: LLMProvider) -> bool:
+    from ..llm.local import Local
+
+    return (
+        settings.llm_provider == "local"
+        and not os.getenv("VERCEL")
+        and isinstance(inner, Local)
+    )
+
+
 class Budget(LLMProvider):
     def __init__(self, inner, uid: UUID, operation: str):
         super().__init__(inner.model)
@@ -43,7 +53,12 @@ class Budget(LLMProvider):
         self.uid = uid
         self.operation = operation
         self.id = uuid4()
+        self.rid = None
         self.uncertain = False
+        self.paid_dispatched = False
+        self.completed = False
+        self._pending_local_tokens = 0
+        self._finished = False
 
     async def start(self):
         async with db(self.uid) as s:
@@ -121,21 +136,30 @@ class Budget(LLMProvider):
             raise GatewayUnavailable
         n = ceiling(system, prompt, getattr(self.inner, "max_tokens", 900))
         await self.reserve(n)
+        local = _is_local(self.inner)
         prior_uncertain = self.uncertain
-        self.uncertain = True
+        if local:
+            self._pending_local_tokens += n
+        else:
+            self.paid_dispatched = True
+            self.uncertain = True
 
-        # A timed-out call might have been billed. Keep its reservation and
+        # A timed-out paid call might have been billed. Keep its reservation and
         # authorize the second attempt separately, under the same generation slot.
         async def reserve_retry():
             nonlocal prior_uncertain
             await self.reserve(n)
-            prior_uncertain = True
+            if local:
+                self._pending_local_tokens += n
+            else:
+                prior_uncertain = True
 
         stats = Usage(reserve_retry=reserve_retry)
         async for value in self.inner.stream(system, prompt, stats):
             yield value
-        # Keep the full reservation for absent provider usage, disconnects and hard stops.
-        actual = stats.tokens or n
+        # Keep the full reservation for absent paid provider usage, disconnects and hard stops.
+        # Local inference is unbilled, so 0-token completions settle cleanly with actual=0.
+        actual = stats.tokens if local else (stats.tokens or n)
         usage.tokens += actual
         async with db(self.uid) as s:
             await s.rows(
@@ -147,16 +171,37 @@ class Budget(LLMProvider):
                 uid=self.uid,
             )
             await meter(s, self.uid, self.rid, tokens=actual)
-        self.uncertain = prior_uncertain or not stats.tokens
+        if local:
+            self._pending_local_tokens -= n
+        self.completed = True
+        self.uncertain = prior_uncertain if local else (prior_uncertain or not stats.tokens)
 
     async def finish(self):
+        if self._finished:
+            return
+        self._finished = True
+        if self.uncertain:
+            state = "uncertain"
+        elif self.completed or self.paid_dispatched:
+            state = "complete"
+        else:
+            state = "released"
+        release_local = not self.uncertain and self._pending_local_tokens > 0
+        pending = self._pending_local_tokens
         async with db(self.uid) as s:
             await s.rows(
-                """UPDATE ai_charges SET state=:state,expires_at=now() WHERE id=:id AND user_id=:uid""",
-                state="uncertain" if self.uncertain else "complete",
+                """UPDATE ai_charges
+                   SET state=:state,
+                       tokens=CASE WHEN :release_local THEN GREATEST(0, tokens-:pending) ELSE tokens END,
+                       expires_at=now()
+                   WHERE id=:id AND user_id=:uid AND state='reserved'""",
+                state=state,
+                release_local=release_local,
+                pending=pending,
                 id=self.id,
                 uid=self.uid,
             )
+        self._pending_local_tokens = 0
 
 
 @asynccontextmanager

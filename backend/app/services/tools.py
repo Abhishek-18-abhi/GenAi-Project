@@ -73,11 +73,36 @@ def extract(pages, fields_only=False):
     return rows, False
 
 
+_FORMULA_TRIGGERS = ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+
+
+def _strip_leading_ignorable(value: str) -> str:
+    idx = 0
+    length = len(value)
+    while idx < length:
+        ch = value[idx]
+        code = ord(ch)
+        if (
+            code < 32
+            or 0x7F <= code <= 0x9F
+            or ch.isspace()
+            or unicodedata.category(ch) == "Cf"
+        ):
+            idx += 1
+        else:
+            break
+    return value[idx:]
+
+
 def spreadsheet(rows):
     def safe(v):
-        if isinstance(v, str) and unicodedata.normalize("NFKC", v).lstrip(
-            " \t\r\n\ufeff\u200b"
-        ).startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
+        if not isinstance(v, str):
+            return v
+        v = v.replace("\x00", "")
+        if v.startswith(("\t", "\r", "\n")):
+            return "'" + v
+        normalized = unicodedata.normalize("NFKC", v)
+        if _strip_leading_ignorable(normalized).startswith(_FORMULA_TRIGGERS):
             return "'" + v
         return v
 

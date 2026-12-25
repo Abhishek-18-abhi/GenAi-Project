@@ -104,3 +104,57 @@ def test_hosted_guides_use_real_pages():
         result = asyncio.run(summarize(pages, mode, model, Usage()))
         assert heading in result and "450" in result
         assert result.count("[Page 1]") == 4 and "[Page 2]" not in result
+
+
+def test_spreadsheet_formula_hardening():
+    payloads = [
+        "=SUM(1,2)",
+        "+1+1",
+        "-2-3",
+        "@SUM(A1)",
+        "＝cmd|' /C calc'!A0",
+        "＋1",
+        "－1",
+        "＠SUM(A1)",
+        "\ufe66=1+1",
+        "\tcmd",
+        "\rcmd",
+        "\ncmd",
+        " \t\r\n\v\f\ufeff\u200b\u200c\u200d\u200e\u200f=1+1",
+        "\u202a\u202b\u202c\u202d\u202e\u2060+1+1",
+        "\x01\x07\x1f-1",
+        "\x7f\x80\x85\x9f@SUM(1,1)",
+        "\u00ad=HYPERLINK(\"https://example.org\")",
+        "\x00=SUM(1,2)",
+        "\x00\tDDE",
+    ]
+    sample_rows = [
+        {"page": 1, "row": i, "field": p, "value": p}
+        for i, p in enumerate(payloads, 1)
+    ]
+    benign_rows = [
+        {"page": 2, "row": 1, "field": "Price", "value": "7800"},
+        {"page": 2, "row": 2, "field": "Delta", "value": 42},
+        {"page": 2, "row": 3, "field": "NegativeInt", "value": -5},
+        {"page": 2, "row": 4, "field": "Unicode", "value": "मुंबई · café · 日本語"},
+        {"page": 2, "row": 5, "field": "Quoted", "value": 'He said, "hello, world"'},
+        {"page": 2, "row": 6, "field": "Multiline", "value": "Line 1\nLine 2\n=not_leading"},
+        {"page": 2, "row": 7, "field": "NulMid", "value": "safe\x00value"},
+    ]
+    exported_raw = spreadsheet(sample_rows + benign_rows)
+    assert "\x00" not in exported_raw
+    exported = list(csv.DictReader(io.StringIO(exported_raw)))
+
+    for i, raw in enumerate(payloads):
+        expected = "'" + raw.replace("\x00", "")
+        assert exported[i]["field"] == expected, (i, raw, exported[i]["field"])
+        assert exported[i]["value"] == expected, (i, raw, exported[i]["value"])
+
+    tail = {r["field"]: r["value"] for r in exported[len(payloads) :]}
+    assert tail["Price"] == "7800"
+    assert tail["Delta"] == "42"
+    assert tail["NegativeInt"] == "-5"
+    assert tail["Unicode"] == "मुंबई · café · 日本語"
+    assert tail["Quoted"] == 'He said, "hello, world"'
+    assert tail["Multiline"] == "Line 1\nLine 2\n=not_leading"
+    assert tail["NulMid"] == "safevalue"
