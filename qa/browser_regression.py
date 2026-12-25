@@ -336,7 +336,11 @@ def check(browser, navigation_only=False):
         return
 
     def nav(name):
-        page.locator("#nav").get_by_text("Plan & usage" if name == "Plan" else name, exact=True).click()
+        if page.locator("#menuButton").is_visible():
+            page.click("#menuButton")
+        page.locator("nav:visible").get_by_text(
+            "Plan & usage" if name == "Plan" else name, exact=True
+        ).click()
 
     def verify_exports(expected):
         with page.expect_download() as download:
@@ -370,7 +374,7 @@ def check(browser, navigation_only=False):
     nav("Library")
     page.click("#add")
     expect(page.locator("#fileform")).to_be_visible()
-    expect(page.locator("nav .active")).to_have_text("Library")
+    expect(page.locator("nav:visible .active")).to_have_text("Library")
     nav("Chat")
     page.locator(".open-thread").first.click()
     page.click("#renameChat")
