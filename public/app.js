@@ -12,6 +12,64 @@ const esc = (v) =>
       ],
   );
 let viewVersion = 0;
+let closeHistoryDrawer = null;
+let currentTitle = "Workspace";
+const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const saved = localStorage.getItem("documind-theme");
+  const dark = saved ? saved === "dark" : themePreference.matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const id of ["themeButton", "drawerTheme"]) {
+    $(id).textContent = dark ? "Light mode" : "Dark mode";
+    $(id).setAttribute("aria-pressed", String(dark));
+  }
+}
+for (const id of ["themeButton", "drawerTheme"]) {
+  $(id).onclick = () => {
+    localStorage.setItem("documind-theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    applyTheme();
+  };
+}
+themePreference.addEventListener("change", applyTheme);
+applyTheme();
+const menuDialog = $("menuDialog"), menuButton = $("menuButton");
+function closeMenu() {
+  if (menuDialog.open) {
+    menuDialog.close();
+    menuButton.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("drawer-open");
+    if (!menuButton.hidden && menuButton.getClientRects().length) menuButton.focus();
+  }
+}
+menuButton.onclick = () => {
+  closeHistoryDrawer?.();
+  menuDialog.showModal();
+  menuButton.setAttribute("aria-expanded", "true");
+  document.body.classList.add("drawer-open");
+};
+$("closeMenu").onclick = closeMenu;
+menuDialog.addEventListener("close", () => {
+  if (menuDialog.open) return;
+  menuButton.setAttribute("aria-expanded", "false");
+  document.body.classList.remove("drawer-open");
+  if (!menuButton.hidden && menuButton.getClientRects().length) menuButton.focus();
+});
+menuDialog.addEventListener("keydown", e => {
+  if (e.key !== "Tab") return;
+  const targets = [...menuDialog.querySelectorAll("button:not(:disabled)")];
+  if (e.shiftKey && document.activeElement === targets[0]) {
+    e.preventDefault(); targets.at(-1).focus();
+  } else if (!e.shiftKey && document.activeElement === targets.at(-1)) {
+    e.preventDefault(); targets[0].focus();
+  }
+});
+menuDialog.addEventListener("click", e => {
+  if (e.target === menuDialog) closeMenu();
+});
+window.addEventListener("popstate", () => { closeMenu(); closeHistoryDrawer?.(); });
+window.matchMedia("(min-width: 1024px)").addEventListener("change", e => {
+  if (e.matches) closeMenu();
+});
 let recentPage = null;
 let libraryMetadata;
 let libraryVersion = 0;
@@ -56,6 +114,11 @@ function save(pair) {
   else sessionStorage.removeItem("session");
 }
 function reset() {
+  closeMenu();
+  closeHistoryDrawer?.();
+  menuButton.hidden = true;
+  $("pageTitle").textContent = "Workspace";
+  $("drawerNav").replaceChildren();
   recentPage = null;
   save(null);
   me = null;
@@ -182,6 +245,7 @@ function bindPasswordToggle() {
   };
 }
 function auth(signup) {
+  menuButton.hidden = true;
   viewVersion++;
   main.innerHTML = `<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
  <h1>Ask a question.<br><em>Find the page.</em></h1><p>Read across documents, trace answers to their sources and keep the key points close.</p>
@@ -350,32 +414,49 @@ async function boot() {
 async function start() {
   if (!tokens) return auth(false);
   me = await api("auth/me");
-  account.innerHTML = '<button id="profile" class="plain"></button>';
-  $("profile").textContent = me.name;
-  click("profile", () => profile());
+  account.textContent = me.name;
+  menuButton.hidden = false;
   const links = {
     Library: library,
     Chat: chat,
     Summaries: summaries,
     Tools: tools,
     Workspaces: spaces,
-    Plan: billing,
+    "Plan & usage": billing,
+    Profile: () => profile(),
   };
   if (me.role === "admin") links.Admin = admin;
+  links["Sign out"] = signOut;
   nav.replaceChildren();
+  $("drawerNav").replaceChildren();
   for (const [title, fn] of Object.entries(links)) {
-    const b = document.createElement("button");
-    b.textContent = title;
-    b.onclick = () => run(() => fn(), b);
-    nav.append(b);
+    for (const container of [nav, $("drawerNav")]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = title;
+      b.onclick = () => {
+        closeMenu();
+        closeHistoryDrawer?.();
+        run(() => fn(), b);
+      };
+      container.append(b);
+    }
   }
   await library();
 }
 function show(title, html) {
+  closeMenu();
+  closeHistoryDrawer?.();
+  currentTitle = title === "Plan" ? "Plan & usage" : title;
+  $("pageTitle").textContent = currentTitle;
   recentPage = null;
   viewVersion++;
-  for (const b of nav.children)
-    b.classList.toggle("active", b.textContent === title);
+  for (const b of [...nav.children, ...$("drawerNav").children]) {
+    const active = b.textContent === currentTitle;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
   main.innerHTML = html;
   scrollTo(0, 0);
 }
@@ -609,13 +690,13 @@ function options(items, id) {
     )
     .join("");
 }
-async function sources(view) {
+async function sources(view, title) {
   const files = await libraryDocuments();
   if (view !== viewVersion) return false;
   docs = files.filter((d) => d.status === "ready");
   if (!docs.length) {
     show(
-      "",
+      title,
       '<div class="empty"><h2>Add a document first</h2><button class="primary" id="go">Upload PDF</button></div>',
     );
     click("go", upload);
@@ -881,7 +962,7 @@ async function chat(
 ) {
   const view = ++viewVersion;
   const [ready, allThreads, messages] = saved || await Promise.all([
-    sources(view), api("chat"), cid ? api("chat/" + cid) : [],
+    sources(view, "Chat"), api("chat"), cid ? api("chat/" + cid) : [],
   ]);
   if (!ready) return;
   if (view !== viewVersion) return;
@@ -938,14 +1019,48 @@ async function chat(
   };
   $("sourceLang").onchange();
   const historyPanel = $("history");
+  let historyOverlay;
+  function trapHistory(e) {
+    if (e.key === "Escape") { e.preventDefault(); toggleHistory(false); return; }
+    if (e.key !== "Tab") return;
+    const targets = [...historyPanel.querySelectorAll("button:not(:disabled), input:not(:disabled), [tabindex='0']")]
+      .filter(el => el.getClientRects().length);
+    const first = targets[0], last = targets[targets.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
   function toggleHistory(open) {
+    if (open && !window.matchMedia("(max-width: 850px)").matches) return;
+    if (open) closeMenu();
     historyPanel.classList.toggle("expanded", open);
     $("openHistory").setAttribute("aria-expanded", String(open));
+    if (open) {
+      historyPanel.setAttribute("role", "dialog");
+      historyPanel.setAttribute("aria-modal", "true");
+      historyPanel.setAttribute("aria-label", "Chat history");
+      historyOverlay = document.createElement("div");
+      historyOverlay.className = "history-overlay";
+      historyOverlay.onclick = () => toggleHistory(false);
+      document.body.append(historyOverlay);
+      document.body.classList.add("drawer-open");
+      document.addEventListener("keydown", trapHistory);
+      closeHistoryDrawer = () => toggleHistory(false);
+    } else {
+      historyPanel.removeAttribute("role");
+      historyPanel.removeAttribute("aria-modal");
+      historyPanel.removeAttribute("aria-label");
+      historyOverlay?.remove();
+      document.body.classList.remove("drawer-open");
+      document.removeEventListener("keydown", trapHistory);
+      closeHistoryDrawer = null;
+    }
     (open ? $("findChat") : $("openHistory")).focus();
   }
   $("openHistory").onclick = () => toggleHistory(true);
   $("closeHistory").onclick = () => toggleHistory(false);
-  historyPanel.onkeydown = e => { if (e.key === "Escape") toggleHistory(false); };
+  window.matchMedia("(min-width: 851px)").addEventListener("change", () => {
+    if (historyPanel.classList.contains("expanded")) toggleHistory(false);
+  }, { once: true });
   click("newChat", () => chat(did, "", [], $("lang").value, $("easy").checked));
   const dialog = $("renameDialog");
   let editing;
@@ -1184,7 +1299,7 @@ function displaySummary(el, text) {
 }
 async function summaries(did) {
   const view = ++viewVersion;
-  if (!(await sources(view))) return;
+  if (!(await sources(view, "Summaries"))) return;
   show(
     "Summaries",
     `<h1>Summaries</h1><form id="summarize" class="panel"><div class="options"><div><label for="doc">Document</label><select id="doc">${options(
@@ -1245,7 +1360,7 @@ async function summaries(did) {
 }
 async function tools() {
   const view = ++viewVersion;
-  if (!(await sources(view))) return;
+  if (!(await sources(view, "Tools"))) return;
   const choices = docs.map((d) => [d.id, d.filename]);
   show(
     "Tools",
@@ -1737,7 +1852,7 @@ function contactTeam() {
 }
 function profile(proof = null) {
   show(
-    "",
+    "Profile",
     `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="logout">Sign out</button></div></div>
  <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
  <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
@@ -1768,13 +1883,14 @@ function profile(proof = null) {
     reset();
     notify("Your account has been deleted.");
   });
-  click("logout", async () => {
-    try {
-      await api("auth/logout", "POST");
-    } finally {
-      reset();
-    }
-  });
+  click("logout", signOut);
+}
+async function signOut() {
+  try {
+    await api("auth/logout", "POST");
+  } finally {
+    reset();
+  }
 }
 async function admin() {
   const view = ++viewVersion;

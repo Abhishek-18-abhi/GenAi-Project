@@ -1,5 +1,6 @@
 """Run with Python Playwright against the real static files and a synthetic API."""
 
+import argparse
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -76,7 +77,73 @@ def check_password_reset(browser):
     page.close()
 
 
-def check(browser):
+def check_navigation(page):
+    titles = ["Library", "Chat", "Summaries", "Tools", "Workspaces", "Plan & usage", "Profile", "Admin"]
+    for width, height in [(320, 700), (375, 812), (390, 844), (768, 1024), (844, 390), (1024, 768), (1280, 800)]:
+        page.set_viewport_size({"width": width, "height": height})
+        mobile = width < 1024
+        menu = page.locator("#menuButton")
+        expect(menu).to_be_visible() if mobile else expect(menu).to_be_hidden()
+        if mobile:
+            menu.click()
+            dialog = page.locator("#menuDialog")
+            expect(dialog).to_be_visible()
+            expect(menu).to_have_attribute("aria-expanded", "true")
+            assert page.evaluate("getComputedStyle(document.body).overflow") == "hidden"
+            expect(dialog.locator("nav button")).to_have_count(len(titles) + 1)
+            assert dialog.locator("nav button").all_text_contents() == titles + ["Sign out"]
+            page.click("#closeMenu")
+            expect(menu).to_be_focused()
+            menu.click()
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
+            expect(menu).to_be_focused()
+            menu.click()
+            page.mouse.click(1, 100)
+            expect(dialog).to_be_hidden()
+            menu.click()
+            page.keyboard.press("Shift+Tab")
+            assert dialog.evaluate("el => el.contains(document.activeElement)")
+            page.keyboard.press("Escape")
+        for title in titles:
+            if mobile:
+                menu.click()
+                page.locator("#drawerNav").get_by_role("button", name=title, exact=True).click()
+                expect(page.locator("#menuDialog")).to_be_hidden()
+            else:
+                page.locator("#nav").get_by_role("button", name=title, exact=True).click()
+            expect(page.locator("#pageTitle")).to_have_text(title)
+            expect(page.locator("#nav").get_by_text(title, exact=True)).to_have_attribute("aria-current", "page")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, title)
+            if mobile:
+                menu.click()
+                expect(page.locator("#drawerNav").get_by_role("button", name=title, exact=True)).to_have_attribute("aria-current", "page")
+                page.keyboard.press("Escape")
+        if width <= 850:
+            menu.click()
+            page.locator("#drawerNav").get_by_role("button", name="Chat", exact=True).click()
+            page.click("#openHistory")
+            expect(page.locator("#history")).to_have_attribute("role", "dialog")
+            page.keyboard.press("Escape")
+            expect(page.locator("#openHistory")).to_be_focused()
+            page.click("#openHistory")
+            page.locator(".history-overlay").click(position={"x": width - 2, "y": 100})
+            expect(page.locator("#openHistory")).to_be_focused()
+    page.emulate_media(color_scheme="dark")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.click("#themeButton")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.click("#menuButton")
+    page.click("#drawerTheme")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.locator("#drawerNav").get_by_role("button", name="Sign out", exact=True).click()
+    expect(page.locator("#login")).to_be_visible()
+
+
+def check(browser, navigation_only=False):
     page = browser.new_page()
     updated = "### Borrowing rules\n- **Updated** loan period is 21 days.\n<em>Plain text</em>"
     calls = []
@@ -159,7 +226,11 @@ def check(browser):
                 },
             ],
         }
-        if name == "usage" and complimentary:
+        if navigation_only and name == "workspaces":
+            route.fulfill(json=[])
+        elif navigation_only and name == "auth/logout":
+            route.fulfill(json={"ok": True})
+        elif name == "usage" and complimentary:
             usage = fixtures["usage"]
             usage["subscription"] = {"provider": "complimentary", "status": "active"}
             usage["usage"]["name"] = "Pro"
@@ -258,9 +329,14 @@ def check(browser):
     }""")
     page.goto(BASE)
     page.wait_for_function("!!window.releaseDocs")
+    if navigation_only:
+        page.evaluate("window.releaseDocs()")
+        check_navigation(page)
+        page.close()
+        return
 
     def nav(name):
-        page.locator("nav").get_by_text(name, exact=True).click()
+        page.locator("#nav").get_by_text("Plan & usage" if name == "Plan" else name, exact=True).click()
 
     def verify_exports(expected):
         with page.expect_download() as download:
@@ -485,11 +561,17 @@ def check(browser):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--navigation-only", action="store_true")
+    args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv("PLAYWRIGHT_CHANNEL") or None)
-        check_password_reset(browser)
-        check(browser)
+        if args.navigation_only:
+            check(browser, navigation_only=True)
+        else:
+            check_password_reset(browser)
+            check(browser)
         browser.close()
-    print(
+    print("PASS navigation and themes" if args.navigation_only else
         "PASS password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
     )

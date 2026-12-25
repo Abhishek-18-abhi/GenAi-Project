@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>DocuMind AI · PDF workspace</title>
     <link rel="stylesheet" href="/style.css" />
@@ -10,7 +10,7 @@
   </head>
   <body>
     <header>
-      <a class="brand" href="/"
+      <a class="brand" href="/" aria-label="DocuMind AI home"
         ><svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
           <rect width="40" height="40" rx="12" fill="#14574b" />
           <path
@@ -18,11 +18,21 @@
             fill="#f7ffe8"
           />
           <path d="M20 15v16" stroke="#14574b" stroke-width="2" /></svg
-        >DocuMind <small>AI</small></a
+        ><span class="brand-name">DocuMind <small>AI</small></span></a
       >
-      <nav id="nav"></nav>
+      <span id="pageTitle" class="mobile-title" aria-live="polite">Workspace</span>
+      <button id="menuButton" class="menu-button" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menuDialog" hidden><span aria-hidden="true">☰</span> Menu</button>
+      <nav id="nav" aria-label="Main navigation"></nav>
       <span id="account">PDF workspace</span>
+      <button id="themeButton" type="button" class="theme-button">Dark mode</button>
     </header>
+    <dialog id="menuDialog" class="menu-dialog" aria-labelledby="menuHeading">
+      <div class="drawer-content">
+        <div class="drawer-heading"><h2 id="menuHeading">Menu</h2><button id="closeMenu" type="button" aria-label="Close menu">×</button></div>
+        <nav id="drawerNav" aria-label="Main navigation"></nav>
+        <button id="drawerTheme" type="button" class="theme-button">Dark mode</button>
+      </div>
+    </dialog>
     <main id="main"></main>
     <footer class="no-print"><a href="/privacy.html">Privacy policy</a></footer>
     <div id="notice" role="alert" hidden></div>
