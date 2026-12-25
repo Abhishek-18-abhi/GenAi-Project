@@ -43,6 +43,10 @@ This Chrome capture shows the local web client using a synthetic reader, FastAPI
 | --- | --- |
 | [![Highlighted return-box location](docs/screenshots/source.png)](docs/screenshots/source.png) | [![Shipment fields, values and page numbers](docs/screenshots/extract.png)](docs/screenshots/extract.png) |
 
+| Plans & Test Mode billing | Admin health, inquiries & audit log |
+| --- | --- |
+| [![Plan and usage with Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin service overview, system health, inquiries and audit log](docs/screenshots/admin.png)](docs/screenshots/admin.png) |
+
 [View the document library](docs/screenshots/library.png). The two images above and linked library view use a demo account fixture, a [recorded benchmark answer](backend/benchmark/results/cases.json) and data extracted from the included samples.
 
 ## What you can do
