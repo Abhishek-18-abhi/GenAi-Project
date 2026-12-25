@@ -1728,9 +1728,10 @@ async function billing() {
   const selectedPlan = sessionStorage.getItem("selectedPlan");
   const complimentary = s.provider === "complimentary";
   if ((selectedPlan === "Pro" || selectedPlan === "Team") && !s.status && !complimentary) {
-    const isTeam = selectedPlan === "Team";
+    const isBusiness = selectedPlan === "Team";
+    const displayName = isBusiness ? "Business" : "Pro";
     const planObj = plans.find((p) => p.name === selectedPlan);
-    const amount = isTeam ? "₹1,999" : "₹499";
+    const amount = isBusiness ? "₹20,000" : "₹2,499";
     const qrSvg = `<svg viewBox="0 0 180 180" width="168" height="168" role="img" aria-label="Test mode QR code — not a real payment code" style="background:#fff;padding:10px;border-radius:12px;border:2px dashed #6b7280">
       <rect x="8" y="8" width="44" height="44" fill="none" stroke="#111" stroke-width="6"/><rect x="20" y="20" width="20" height="20" fill="#111"/>
       <rect x="128" y="8" width="44" height="44" fill="none" stroke="#111" stroke-width="6"/><rect x="140" y="20" width="20" height="20" fill="#111"/>
@@ -1741,21 +1742,21 @@ async function billing() {
     </svg>`;
     show(
       "Plan",
-      `<h1>${esc(selectedPlan)} checkout <span class="badge">TEST MODE</span></h1>
+      `<h1>${esc(displayName)} checkout <span class="badge">TEST MODE</span></h1>
  <div class="panel" style="border:2px solid #d97706">
    <strong>TEST MODE — NO REAL MONEY WILL BE DEDUCTED</strong>
    <p style="margin:6px 0 0">Do not enter real card or bank details. Paying here runs locally in your browser without contacting any bank or payment gateway.</p>
  </div>
  <div class="panel">
    <div class="row" style="align-items:baseline">
-     <h2 style="margin:0">${esc(selectedPlan)} Plan</h2>
+     <h2 style="margin:0">${esc(displayName)} Plan</h2>
      <strong style="font-size:1.6rem">${amount} <small style="font-weight:400;font-size:.9rem">/ month (test amount)</small></strong>
    </div>
-   <p>${isTeam ? "Shared workspaces, team billing & priority support for your organization." : `${Number(planObj?.monthly_documents || 100)} PDFs per month · ${Number(planObj?.max_pages || 300)} pages per PDF · ${Number(planObj?.max_mb || 50)} MB per upload`}</p>
-   <p>${isTeam ? "Need custom seats or invoicing? You can also submit a team inquiry." : planObj?.monthly_questions ? Number(planObj.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
+   <p>${isBusiness ? "1,000 PDFs per month · Unlimited pages · Shared workspaces & priority support." : `${Number(planObj?.monthly_documents || 100)} PDFs per month · ${Number(planObj?.max_pages || 300)} pages per PDF · ${Number(planObj?.max_mb || 50)} MB per upload`}</p>
+   <p>${isBusiness ? "Need more than 1,000 PDFs/month or custom seats? Contact our team or request access from an admin." : planObj?.monthly_questions ? Number(planObj.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
    <div class="actions">
      <button id="backPlans">← Back to plans</button>
-     ${isTeam ? '<button id="openTeamInquiry">Request Team access instead</button>' : ""}
+     ${isBusiness ? '<button id="openTeamInquiry">Contact team / Request admin access</button>' : ""}
    </div>
  </div>
  <section class="panel" id="testPayPanel">
@@ -1841,7 +1842,7 @@ async function billing() {
       }
       $("demoStatus").innerHTML = `<div class="panel" style="border:2px solid #087e6c">
         <strong>Payment Mode is currently in Test Mode</strong>
-        <p style="margin:6px 0 0">Plan: <strong>${esc(selectedPlan)}</strong> · Amount shown: <strong>${amount}</strong> · No money was deducted from your account and your plan was not changed.</p>
+        <p style="margin:6px 0 0">Plan: <strong>${esc(displayName)}</strong> · Amount shown: <strong>${amount}</strong> · No money was deducted from your account and your plan was not changed.</p>
       </div>`;
     });
     return;
@@ -1854,10 +1855,10 @@ async function billing() {
  <p>Usage resets in UTC. Storage includes reserved uploads. AI budget estimates include outstanding reservations and are separate from subscription payments.</p>
  <h2>Plans</h2>
  <div class="stats plan-cards">${plans.map((p) => `<div class="stat">
-   <b>${esc(p.name)}</b>
-   <small>${p.name === "Team" ? "Request access for your organization" : p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
+   <b>${esc(p.name === "Team" ? "Business" : p.name)}</b>
+   <small>${p.name === "Team" ? "₹20,000 / month · 1,000 PDFs per month · Unlimited pages. Need more? Contact team or request admin." : p.name === "Pro" ? "₹2,499 / month · " + p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
    ${p.name === "Pro" && !s.status && !complimentary ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}
-   ${p.name === "Team" ? '<button id="contactTeam">Choose Team</button>' : ""}
+   ${p.name === "Team" ? '<button id="contactTeam">Choose Business</button>' : ""}
  </div>`).join("")}</div>
  <div id="billing"></div>
  <h2>Recent usage</h2>${dataGrid(

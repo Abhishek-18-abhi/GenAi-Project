@@ -66,18 +66,20 @@ st.subheader("Recent usage")
 st.dataframe(data["history"])
 checkout_plan = st.session_state.get("billing_checkout_plan")
 if checkout_plan in ("Pro", "Team") and not sub:
-    is_team = checkout_plan == "Team"
-    amount = "₹1,999" if is_team else "₹499"
+    is_business = checkout_plan == "Team"
+    display_name = "Business" if is_business else "Pro"
+    amount = "₹20,000" if is_business else "₹2,499"
     plan_info = next((item for item in data["plans"] if item["name"] == checkout_plan), {})
-    st.subheader(f"{checkout_plan} checkout · TEST MODE")
+    st.subheader(f"{display_name} checkout · TEST MODE")
     st.warning(
         "TEST MODE — NO REAL MONEY WILL BE DEDUCTED. Do not enter real card or bank details. "
         "This runs locally without contacting any payment gateway."
     )
-    st.metric(f"{checkout_plan} Plan Amount (Test Mode)", f"{amount} / month")
-    if is_team:
-        st.write("Shared workspaces, team billing & priority support for your organization.")
-        if st.button("Request Team access instead"):
+    st.metric(f"{display_name} Plan Amount (Test Mode)", f"{amount} / month")
+    if is_business:
+        st.write("1,000 PDFs / month · Unlimited pages · Shared workspaces & priority support.")
+        st.caption("Need more than 1,000 PDFs/month? Contact our team or request access from an admin.")
+        if st.button("Contact team / Request admin access"):
             del st.session_state["billing_checkout_plan"]
             st.session_state.billing_contact = True
             st.rerun()
@@ -110,19 +112,23 @@ if checkout_plan in ("Pro", "Team") and not sub:
             st.session_state.pop(k, None)
         st.info(
             f"**Payment Mode is currently in Test Mode**\n\n"
-            f"Plan: {checkout_plan} · Amount shown: {amount} · "
+            f"Plan: {display_name} · Amount shown: {amount} · "
             f"No money was deducted from your account and your plan was not changed."
         )
 else:
     st.subheader("Plan options")
     for col, item in zip(st.columns(3), data["plans"]):
         with col.container(border=True):
-            st.subheader(item["name"])
+            st.subheader("Business" if item["name"] == "Team" else item["name"])
             if item["name"] == usage["name"]:
                 st.caption("Current plan")
+            if item["name"] == "Pro":
+                st.caption("₹2,499 / month")
             if item["name"] == "Team":
-                st.caption("Request access or preview test checkout")
-                if st.button("Choose Team", key="contact_team"):
+                st.caption("Business · ₹20,000 / month")
+                st.write("1,000 PDFs / month · Unlimited pages")
+                st.caption("Need more? Contact team or request access from an admin.")
+                if st.button("Choose Business", key="contact_team"):
                     st.session_state.billing_checkout_plan = "Team"
                     st.rerun()
                 continue
