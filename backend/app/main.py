@@ -29,6 +29,7 @@ from .api.v1 import (
     chat,
     documents,
     productivity,
+    study,
     summaries,
     tools,
 )
@@ -210,5 +211,6 @@ for module in [
     billing,
     admin,
     productivity,
+    study,
 ]:
     app.include_router(module.router, prefix="/api/v1")
