@@ -2,7 +2,7 @@
 
 The database tests use only the disposable Docker container named `documind-test`, published on `127.0.0.1:55432` with database `documind`. They refuse other hosts, ports, or database names. The runtime connection is the restricted `documind_app` role; `TEST_OWNER_URL` is used only for disposable fixture inserts and cleanup. No Neon URL or live service is used.
 
-Run these commands from the repository root in PowerShell after `documind-test` is running and migrated to Alembic revision `013`:
+Run these commands from the repository root in PowerShell after `documind-test` is running and migrated to Alembic revision `017`:
 
 ```powershell
 $env:DATABASE_URL = 'postgresql://documind_app:apptest@127.0.0.1:55432/documind'
@@ -11,6 +11,8 @@ $env:TEST_OWNER_URL = 'postgresql://postgres:testpass@127.0.0.1:55432/documind'
 $env:TEST_NEON = '1'
 $env:TEST_PHASE_A = '1'
 $env:LLM_PROVIDER = 'local'
+$env:EMBEDDING_BACKEND = 'onnx'
+$env:HF_HUB_OFFLINE = '1'
 Remove-Item Env:TEST_MODEL -ErrorAction SilentlyContinue
 Push-Location backend
 ..\.venv\Scripts\python.exe -m pytest -q tests/test_access.py tests/test_live.py tests/test_phase_a.py tests/test_reliability.py tests/test_trust.py

@@ -5,12 +5,33 @@ from utils.api_client import api
 
 st.title("Service overview")
 data = api("GET", "admin")
-for i, (label, value) in enumerate(data.items()):
+hidden_metrics = {"global_monthly_usd", "global_monthly_tokens"}
+visible_items = [(k, v) for k, v in data.items() if k not in hidden_metrics]
+for i, (label, value) in enumerate(visible_items):
     if i % 3 == 0:
         cols = st.columns(3)
     cols[i % 3].metric(
         label.replace("_", " ").title(),
-        f"${value:.4f}" if label == "monthly_estimated_usd" else value,
+        f"${value:.4f}"
+        if label in ("monthly_estimated_usd", "estimated_usd")
+        else f"{value:,}"
+        if isinstance(value, int)
+        else value,
+    )
+
+budget_usd = float(data.get("global_monthly_usd") or 0)
+used_usd = float(data.get("monthly_estimated_usd") or 0)
+if budget_usd > 0:
+    ratio = min(1.0, used_usd / budget_usd)
+    st.progress(ratio, text=f"Global monthly AI budget: ${used_usd:.4f} / ${budget_usd:.2f}")
+
+with st.expander("System health & database runtime role"):
+    health = api("GET", "admin/health")
+    role = health.get("runtime_role", {})
+    st.write(f"Status: **{health.get('status', 'unknown')}** · Role: `{role.get('role', '—')}`")
+    st.caption(
+        f"Superuser: {role.get('superuser')} · BYPASSRLS: {role.get('bypassrls')} · "
+        f"Owned tenant tables: {len(role.get('owned_tenant_tables') or [])}"
     )
 
 st.subheader("User directory")

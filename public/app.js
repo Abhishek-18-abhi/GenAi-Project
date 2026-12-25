@@ -744,13 +744,18 @@ async function sources(view, title) {
   }
   return true;
 }
-function exports(text) {
+function exports(text, name = "") {
   $("exports").innerHTML =
     '<button id="md">Markdown ↓</button><button id="pdf">Print / Save PDF</button>';
+  const slug = String(name || "")
+    .replace(/\.pdf$/i, "")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
   click("md", () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-    a.download = "DocuMind.md";
+    a.download = slug ? `DocuMind-${slug}.md` : "DocuMind.md";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
@@ -1202,6 +1207,29 @@ async function chat(
       report += label + "\n" + ref.snippet + "\n\n";
     }
     if (m.role === "assistant") {
+      if ("speechSynthesis" in window) {
+        const speak = document.createElement("button");
+        speak.type = "button";
+        speak.className = "plain no-print";
+        speak.textContent = "Read aloud";
+        speak.onclick = () => {
+          window.speechSynthesis.cancel();
+          if (speak.dataset.speaking === "1") {
+            delete speak.dataset.speaking;
+            speak.textContent = "Read aloud";
+            return;
+          }
+          const utter = new SpeechSynthesisUtterance(m.content.replace(/\[\d{1,2}\]/g, ""));
+          utter.onend = utter.onerror = () => {
+            delete speak.dataset.speaking;
+            speak.textContent = "Read aloud";
+          };
+          speak.dataset.speaking = "1";
+          speak.textContent = "Stop reading";
+          window.speechSynthesis.speak(utter);
+        };
+        el.append(speak);
+      }
       if (translateLatest && m === messages.at(-1))
         translateQuote(el, m.content, lang, refs);
       else if ("Translator" in window) {
@@ -1223,7 +1251,7 @@ async function chat(
     }
     $("turns").append(el);
   }
-  if (messages.length) exports(report);
+  if (messages.length) exports(report, selected?.title || "chat");
   else
     $("turns").innerHTML =
       '<div class="empty"><img src="/favicon.svg" alt="" width="48" height="48"><h3>What would you like to know?</h3>Ask a question and follow the citations back to your PDF.</div>';
@@ -1394,12 +1422,12 @@ async function summaries(did) {
       rawSummary = text;
       displaySummary(el, text);
       refresh.hidden = false;
-      exports(text);
+      exports(text, $("doc").selectedOptions[0]?.text || "summary");
     } catch (e) {
       if (current !== version || !el.isConnected) return;
       if (previous) displaySummary(el, previous);
       else el.textContent = e.message;
-      if (previous) exports(previous);
+      if (previous) exports(previous, $("doc").selectedOptions[0]?.text || "summary");
       throw e;
     } finally {
       controls.forEach(b => b.disabled = false);
@@ -2038,15 +2066,54 @@ async function signOut() {
     reset();
   }
 }
+function maskEmail(email, mask) {
+  if (!mask || !email || !email.includes("@")) return email || "—";
+  const [local, domain] = email.split("@", 2);
+  return (local.slice(0, 1) || "*") + "***@" + domain;
+}
+function csvCell(value) {
+  const s = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
+function downloadCsv(filename, headers, rows) {
+  const body = [headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv;charset=utf-8" }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 async function admin() {
   const view = ++viewVersion;
   const data = await api("admin");
   if (view !== viewVersion) return;
+  let maskEmails = false;
+  let latestCosts = [];
+  let latestAudit = [];
   const openCount = Number(data.open_inquiries || 0);
+  const budgetUsd = Number(data.global_monthly_usd || 0);
+  const usedUsd = Number(data.monthly_estimated_usd || 0);
+  const budgetTokens = Number(data.global_monthly_tokens || 0);
+  const usedTokens = Number(data.tokens || 0);
+  const hiddenKeys = new Set(["global_monthly_usd", "global_monthly_tokens"]);
+  const statItems = Object.entries(data)
+    .filter(([k]) => !hiddenKeys.has(k))
+    .map(([k, v]) => [
+      k.replaceAll("_", " "),
+      k.endsWith("_usd") ? "$" + Number(v).toFixed(4) : v,
+    ]);
   show(
     "Admin",
-    "<h1>Service overview</h1>" +
-      stats(Object.entries(data).map(([k, v]) => [k.replaceAll("_", " "), v])) +
+    `<div class="row"><h1>Service overview</h1><label style="display:flex;align-items:center;gap:6px;width:auto;font-size:.9rem"><input type="checkbox" id="maskEmailsToggle" style="width:auto"> Mask emails</label></div>` +
+      stats(statItems) +
+      (budgetUsd > 0 || budgetTokens > 0
+        ? `<div class="meters panel">
+            ${budgetUsd > 0 ? `<label>Global monthly AI budget <small>$${usedUsd.toFixed(4)} / $${budgetUsd.toFixed(2)}</small><progress max="${Math.max(1, Math.round(budgetUsd * 10000))}" value="${Math.round(Math.min(usedUsd, budgetUsd) * 10000)}"></progress></label>` : ""}
+            ${budgetTokens > 0 ? `<label>Global monthly tokens <small>${usedTokens.toLocaleString()} / ${budgetTokens.toLocaleString()}</small><progress max="${Math.max(1, budgetTokens)}" value="${Math.min(usedTokens, budgetTokens)}"></progress></label>` : ""}
+          </div>`
+        : "") +
+      `<section class="panel"><h2>System health</h2><div id="adminHealth" aria-live="polite">Checking runtime role…</div></section>` +
       `<h2>User directory</h2>
         <form id="userSearch">
           <label for="userQuery">Search by name or email</label>
@@ -2066,32 +2133,71 @@ async function admin() {
           </select>
         </div>
         <div id="inquiries" aria-live="polite">Loading inquiries…</div>` +
-      '<h2>Admin audit log</h2><div id="auditLog" aria-live="polite">Loading audit log…</div>' +
-      '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
+      `<div class="row"><h2>Admin audit log</h2><button id="exportAuditCsv">Export Audit CSV ↓</button></div><div id="auditLog" aria-live="polite">Loading audit log…</div>` +
+      `<div class="row"><h2>Account costs this month</h2><button id="exportCostsCsv">Export Costs CSV ↓</button></div><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>`,
   );
-  form("userSearch", () => listUsers(0, $("userQuery").value.trim()));
-  $("inquiryFilter").onchange = () => run(() => listInquiries(0, $("inquiryFilter").value));
-  run(() => listUsers(0, ""));
-  run(() => listInquiries(0, "open"));
-  run(() => listAudit(0));
-  const node = $("costs");
-  async function draw(offset) {
-    const { items, more } = await api("admin/costs?offset=" + offset);
+  const redrawCosts = () => {
+    const node = $("costs");
+    if (!node) return;
     node.innerHTML = dataGrid(
       ["Account", "AI requests", "Tokens", "Estimated USD", "Unsettled"],
-      items.map((i) => [
-        i.email,
+      latestCosts.map((i) => [
+        maskEmail(i.email, maskEmails),
         i.requests,
         i.tokens,
         Number(i.estimated_usd).toFixed(6),
         i.unsettled,
       ]),
     );
+  };
+  click("exportCostsCsv", () =>
+    downloadCsv(
+      "documind-admin-costs.csv",
+      ["Account", "AI requests", "Tokens", "Estimated USD", "Unsettled"],
+      latestCosts.map((i) => [maskEmail(i.email, maskEmails), i.requests, i.tokens, Number(i.estimated_usd).toFixed(6), i.unsettled]),
+    ),
+  );
+  click("exportAuditCsv", () =>
+    downloadCsv(
+      "documind-admin-audit.csv",
+      ["Date", "Action", "Actor", "Target", "Reason"],
+      latestAudit.map((e) => [e.created_at, e.action, maskEmail(e.actor_email, maskEmails), maskEmail(e.details?.target_email, maskEmails), e.details?.reason || ""]),
+    ),
+  );
+  $("maskEmailsToggle").onchange = (e) => {
+    maskEmails = e.target.checked;
+    redrawCosts();
+    run(() => listUsers(0, $("userQuery").value.trim(), maskEmails));
+    run(() => listInquiries(0, $("inquiryFilter").value, maskEmails));
+    run(() => listAudit(0, maskEmails, (rows) => (latestAudit = rows)));
+  };
+  run(async () => {
+    const box = $("adminHealth");
+    try {
+      const h = await api("admin/health");
+      if (!box.isConnected) return;
+      const r = h.runtime_role || {};
+      const ok = h.status === "ok" && !r.superuser && !r.bypassrls && !(r.owned_tenant_tables || []).length;
+      box.innerHTML = `<span class="badge">${ok ? "Healthy · RLS Enforced" : "Warning · Check Role"}</span> <small>Role: <code>${esc(r.role || "—")}</code> · Superuser: ${r.superuser ? "Yes" : "No"} · BYPASSRLS: ${r.bypassrls ? "Yes" : "No"} · Owned tenant tables: ${(r.owned_tenant_tables || []).length}</small>`;
+    } catch {
+      if (box.isConnected) box.textContent = "Health check unavailable.";
+    }
+  });
+  form("userSearch", () => listUsers(0, $("userQuery").value.trim(), maskEmails));
+  $("inquiryFilter").onchange = () => run(() => listInquiries(0, $("inquiryFilter").value, maskEmails));
+  run(() => listUsers(0, "", maskEmails));
+  run(() => listInquiries(0, "open", maskEmails));
+  run(() => listAudit(0, maskEmails, (rows) => (latestAudit = rows)));
+  const node = $("costs");
+  async function draw(offset) {
+    const { items, more } = await api("admin/costs?offset=" + offset);
+    latestCosts = items;
+    redrawCosts();
     pager(node, offset, 50, more, draw);
   }
   await draw(0);
 }
-async function listUsers(offset, query) {
+async function listUsers(offset, query, mask = false) {
   const node = $("users");
   node.textContent = "Loading users…";
   $("userSearch").inert = true;
@@ -2099,23 +2205,24 @@ async function listUsers(offset, query) {
     const params = new URLSearchParams({ offset, q: query });
     const { items, more } = await api("admin/users?" + params);
     if (!node.isConnected) return;
-    if (offset && !items.length) return await listUsers(0, query);
+    if (offset && !items.length) return await listUsers(0, query, mask);
     node.textContent = items.length ? "" : "No matching users.";
     for (const user of items) {
+      const shownEmail = maskEmail(user.email, mask);
       const card = document.createElement("div");
       card.className = "item row";
       card.innerHTML = `<div>
         <strong>${esc(user.name)}</strong>
-        <div>${esc(user.email)}</div>
+        <div>${esc(shownEmail)}</div>
         <small>${esc(user.plan)}${user.complimentary ? " · Complimentary" : ""} · ${user.verified ? "Verified" : "Email unverified"}</small>
       </div>`;
       if (user.complimentary || user.can_grant) {
         const button = document.createElement("button");
         const action = user.complimentary ? "Revoke" : "Grant";
         button.textContent = action + " Pro";
-        button.setAttribute("aria-label", button.textContent + " for " + user.email);
+        button.setAttribute("aria-label", button.textContent + " for " + shownEmail);
         button.onclick = () => run(async () => {
-          if (!confirm(`${action} complimentary Pro access for ${user.email}?`)) return;
+          if (!confirm(`${action} complimentary Pro access for ${shownEmail}?`)) return;
           const reason = prompt("Optional reason (saved to audit log):", "");
           if (reason === null) return;
           node.inert = true;
@@ -2125,8 +2232,8 @@ async function listUsers(offset, query) {
             if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
             await api("admin/users/" + encodeURIComponent(user.id) + "/pro", "PATCH", payload);
             if (card.isConnected) {
-              await listUsers(offset, query);
-              run(() => listAudit(0));
+              await listUsers(offset, query, mask);
+              run(() => listAudit(0, mask));
             }
           } finally {
             node.inert = false;
@@ -2137,15 +2244,15 @@ async function listUsers(offset, query) {
       }
       node.append(card);
     }
-    pager(node, offset, 20, more, (next) => listUsers(next, query));
+    pager(node, offset, 20, more, (next) => listUsers(next, query, mask));
   } catch {
     node.innerHTML = '<p role="alert">Could not load users.</p><button id="retryUsers">Retry</button>';
-    if (node.isConnected) click("retryUsers", () => listUsers(offset, query));
+    if (node.isConnected) click("retryUsers", () => listUsers(offset, query, mask));
   } finally {
     if (node.isConnected) $("userSearch").inert = false;
   }
 }
-async function listInquiries(offset, status = "open") {
+async function listInquiries(offset, status = "open", mask = false) {
   const node = $("inquiries");
   node.inert = true;
   node.setAttribute("aria-busy", "true");
@@ -2156,12 +2263,12 @@ async function listInquiries(offset, status = "open") {
     if ($("openInquiryCount") && typeof open_count === "number") {
       $("openInquiryCount").textContent = open_count + " open";
     }
-    if (offset && !items.length) return await listInquiries(0, status);
+    if (offset && !items.length) return await listInquiries(0, status, mask);
     node.textContent = items.length ? "" : status === "all" ? "No Team inquiries yet." : `No ${status} inquiries.`;
     for (const item of items) {
       const card = document.createElement("article");
       card.innerHTML = `<div class="row">
-        <strong>${esc(item.email)}</strong>
+        <strong>${esc(maskEmail(item.email, mask))}</strong>
         <small>${esc(new Date(item.created_at).toLocaleString())}</small>
       </div>
       <small>${item.organization ? esc(item.organization) + " · " : ""}Team size ${esc(item.team_size)}</small>
@@ -2176,26 +2283,27 @@ async function listInquiries(offset, status = "open") {
           handled: !item.handled,
         });
         if (!card.isConnected) return;
-        await listInquiries(offset, status);
+        await listInquiries(offset, status, mask);
       }, button);
       node.append(card);
     }
-    pager(node, offset, 20, more, (next) => listInquiries(next, status));
+    pager(node, offset, 20, more, (next) => listInquiries(next, status, mask));
   } catch {
     node.innerHTML = '<p role="alert">Could not load Team inquiries.</p><button id="retryInquiries">Retry</button>';
-    if (node.isConnected) click("retryInquiries", () => listInquiries(offset, status));
+    if (node.isConnected) click("retryInquiries", () => listInquiries(offset, status, mask));
   } finally {
     node.inert = false;
     node.removeAttribute("aria-busy");
   }
 }
-async function listAudit(offset) {
+async function listAudit(offset, mask = false, onRows = null) {
   const node = $("auditLog");
   if (!node) return;
   try {
     const { items, more } = await api("admin/audit?offset=" + offset);
     if (!node.isConnected) return;
-    if (offset && !items.length) return await listAudit(0);
+    if (onRows) onRows(items);
+    if (offset && !items.length) return await listAudit(0, mask, onRows);
     node.textContent = items.length ? "" : "No admin actions recorded yet.";
     for (const entry of items) {
       const details = entry.details || {};
@@ -2204,15 +2312,15 @@ async function listAudit(offset) {
       card.className = "item row";
       card.innerHTML = `<div>
         <strong>${esc(label)}</strong> · <small>${esc(new Date(entry.created_at).toLocaleString())}</small>
-        <div><small>Actor: ${esc(entry.actor_email || "—")} · Target: ${esc(details.target_email || details.target_user_id || "—")}</small></div>
+        <div><small>Actor: ${esc(maskEmail(entry.actor_email, mask))} · Target: ${esc(maskEmail(details.target_email, mask) || details.target_user_id || "—")}</small></div>
         ${details.reason ? `<small>Reason: ${esc(details.reason)}</small>` : ""}
       </div>`;
       node.append(card);
     }
-    pager(node, offset, 20, more, listAudit);
+    pager(node, offset, 20, more, (next) => listAudit(next, mask, onRows));
   } catch {
     node.innerHTML = '<p role="alert">Could not load audit log.</p><button id="retryAudit">Retry</button>';
-    if (node.isConnected) click("retryAudit", () => listAudit(offset));
+    if (node.isConnected) click("retryAudit", () => listAudit(offset, mask, onRows));
   }
 }
 function accessRow(parent, title, detail, actions) {

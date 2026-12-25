@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from ...core.config import settings
 from ...core.database import db
 from ...core.health import check_runtime_role, production, role_ready
 from ...core.security import CurrentUser
@@ -204,6 +205,8 @@ async def stats(u: CurrentUser) -> dict:
     row["estimated_usd"] = float(row.pop("micros")) / 1_000_000
     row["monthly_estimated_usd"] = float(row.pop("monthly_micros")) / 1_000_000
     row["open_inquiries"] = counts["open_inquiries"] if counts else 0
+    row["global_monthly_usd"] = settings.global_monthly_cents / 100
+    row["global_monthly_tokens"] = settings.global_monthly_tokens
     return row
 
 
