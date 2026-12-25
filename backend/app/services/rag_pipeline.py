@@ -113,19 +113,43 @@ def exam_field(question, rows):
     )
     if not (code or marks):
         return None
-    field = (
-        r"\bcourse\s+code\s*[:=-]\s*[a-z0-9-]{3,30}\b"
+    label = r"course\s+code" if code else r"(?:max(?:imum)?\.?|total)\s+marks"
+    value = (
+        r"[a-z0-9]+(?:[-_/][a-z0-9]+)*(?:[ \t]+\d[a-z0-9]*)?"
         if code
-        else r"\b(?:max(?:imum)?\.?|total)\s+marks\s*[:=-]\s*\d{1,5}\b"
+        else r"\d{1,5}(?:\.\d+)?"
     )
+    # Keep a field on one line and avoid quoting a prefix of a longer value.
+    field = (
+        rf"\b{label}[ \t]*[:=-][ \t]*({value})"
+        r"(?=$|\s|[,;|)]|\.(?:\s|$))(?![ \t]*[/_-]|[ \t]+\d)"
+    )
+    subject = code[1] if code else None
     found = []
     for row in rows:
         if row["page"] != 1:
             continue
         text = row["content"]
-        if code and code[1] and code[1] not in " ".join(text.casefold().split()):
-            continue
+        if subject:
+            headings = re.split(r"[\r\n\f]|\bcourse\s+code\b", text.casefold())
+            if not any(
+                re.sub(
+                    r"^(?:course (?:name|title)|subject)\s*[:=-]\s*",
+                    "",
+                    " ".join(line.split()),
+                )
+                == subject
+                for line in headings
+            ):
+                continue
         for match in re.finditer(field, text, re.I):
+            token = match[1]
+            if code and (
+                not 2 <= len(token) <= 30
+                or token.casefold() in {"pending", "unknown", "none", "n/a", "tba", "tbd"}
+                or (not any(c.isdigit() for c in token) and not token.isupper())
+            ):
+                continue
             if screened(match[0]) == match[0]:
                 found.append(dict(row, excerpt=match[0], offset=match.start()))
     return found if len(found) == 1 else None
