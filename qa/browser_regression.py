@@ -150,6 +150,7 @@ def check_navigation(page):
         page.locator("#accountProfile").click()
         expect(page.locator("#pageTitle")).to_have_text("Profile")
         expect(account_menu).to_be_hidden()
+        expect(page.locator("#profile").get_by_role("button", name="Sign out", exact=True)).to_have_count(0)
         account.click()
         page.locator("#accountSettings").click()
         expect(page.locator("#pageTitle")).to_have_text("Settings")
