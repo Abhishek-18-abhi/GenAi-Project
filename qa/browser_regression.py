@@ -88,6 +88,11 @@ def check_navigation(page):
         menu = page.locator("#menuButton")
         expect(menu).to_be_visible() if mobile else expect(menu).to_be_hidden()
         if mobile:
+            expect(page.get_by_role("button", name="Menu", exact=True)).to_be_visible()
+            assert menu.inner_text().strip() == "☰", width
+            expect(menu.locator('[aria-hidden="true"]')).to_have_text("☰")
+            target = menu.bounding_box()
+            assert target and target["width"] >= 44 and target["height"] >= 44, (width, target)
             menu.click()
             dialog = page.locator("#menuDialog")
             expect(dialog).to_be_visible()
