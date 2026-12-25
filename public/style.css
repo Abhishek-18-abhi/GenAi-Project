@@ -820,7 +820,7 @@ body.drawer-open { overflow:hidden; }
   }
   header #nav, header #account { display:none !important; }
   header .mobile-title { display:block; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
-  header .menu-button:not([hidden]) { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; }
+  header .menu-button:not([hidden]) { display:grid; place-items:center; min-width:44px; min-height:44px; padding:0; font-size:20px; }
   header:has(.menu-button:not([hidden])) > .theme-button { display:none; }
   header .brand svg { width:36px; height:36px; }
   main { margin-top:24px; }
