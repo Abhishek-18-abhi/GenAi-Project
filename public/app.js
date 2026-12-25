@@ -14,6 +14,12 @@ const esc = (v) =>
 let viewVersion = 0;
 let closeHistoryDrawer = null;
 let currentTitle = "Workspace";
+let avatarObjectUrl = null;
+let cachedThreads = [];
+let unreadNotifCount = 0;
+let cachedNotifications = [];
+let libraryViewMode = localStorage.getItem("documind-library-view") || "grid";
+let sidebarCollapsed = localStorage.getItem("documind-sidebar") === "1";
 const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const saved = localStorage.getItem("documind-theme") || "system";
@@ -31,27 +37,331 @@ function setTheme(value) {
 themePreference.addEventListener("change", applyTheme);
 applyTheme();
 const accountButton = $("accountButton"), accountMenu = $("accountMenu");
+const notifButton = $("notifButton"), notifMenu = $("notifMenu");
+const commandDialog = $("commandDialog"), commandInput = $("commandInput"), commandResults = $("commandResults");
+const sidebar = $("sidebar"), sidebarToggle = $("sidebarToggle");
+function applySidebarState() {
+  if (!sidebar || !sidebarToggle) return;
+  sidebar.classList.toggle("collapsed", sidebarCollapsed);
+  sidebarToggle.setAttribute("aria-expanded", String(!sidebarCollapsed));
+  sidebarToggle.setAttribute("aria-label", sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar");
+}
+if (sidebarToggle) {
+  sidebarToggle.onclick = () => {
+    sidebarCollapsed = !sidebarCollapsed;
+    localStorage.setItem("documind-sidebar", sidebarCollapsed ? "1" : "0");
+    applySidebarState();
+  };
+}
+applySidebarState();
 function closeAccountMenu() {
   accountMenu.hidden = true;
   accountButton.setAttribute("aria-expanded", "false");
 }
+function closeNotifMenu() {
+  if (!notifMenu || !notifButton) return;
+  notifMenu.hidden = true;
+  notifButton.setAttribute("aria-expanded", "false");
+}
 accountButton.onclick = () => {
   if (!accountMenu.hidden) return closeAccountMenu();
+  closeNotifMenu();
   closeMenu();
   closeHistoryDrawer?.();
   accountMenu.hidden = false;
   accountButton.setAttribute("aria-expanded", "true");
   $("accountProfile").focus();
 };
+if (notifButton) {
+  notifButton.onclick = () => {
+    if (!notifMenu.hidden) return closeNotifMenu();
+    closeAccountMenu();
+    closeMenu();
+    closeHistoryDrawer?.();
+    notifMenu.hidden = false;
+    notifButton.setAttribute("aria-expanded", "true");
+    run(loadNotifications);
+  };
+}
+if ($("notifReadAll")) {
+  click("notifReadAll", async () => {
+    await api("notifications/read-all", "POST").catch(() => {});
+    cachedNotifications = cachedNotifications.map((n) => ({ ...n, is_read: true, read_at: n.read_at || new Date().toISOString() }));
+    unreadNotifCount = 0;
+    renderNotifications();
+  });
+}
+function renderNotifications() {
+  const badge = $("notifBadge"), list = $("notifList");
+  if (!badge || !list) return;
+  badge.hidden = unreadNotifCount <= 0;
+  badge.textContent = unreadNotifCount > 99 ? "99+" : String(unreadNotifCount);
+  list.replaceChildren();
+  if (!cachedNotifications.length) {
+    const empty = document.createElement("p");
+    empty.className = "notif-empty";
+    empty.textContent = "No notifications yet.";
+    list.append(empty);
+    return;
+  }
+  for (const item of cachedNotifications) {
+    const isRead = Boolean(item.is_read || item.read_at);
+    const row = document.createElement("div");
+    row.className = "notif-item" + (isRead ? "" : " unread");
+    const body = document.createElement("div");
+    const msg = document.createElement("p");
+    msg.textContent = item.title || item.message || item.body || "Notification";
+    body.append(msg);
+    if (item.body && item.title) {
+      const sub = document.createElement("small");
+      sub.textContent = item.body;
+      body.append(sub);
+    } else if (item.created_at) {
+      const sub = document.createElement("small");
+      sub.textContent = new Date(item.created_at).toLocaleString();
+      body.append(sub);
+    }
+    row.append(body);
+    if (!isRead && item.id) {
+      const mark = document.createElement("button");
+      mark.type = "button";
+      mark.className = "plain";
+      mark.textContent = "Read";
+      mark.onclick = () => run(async () => {
+        await api("notifications/" + encodeURIComponent(item.id) + "/read", "PATCH");
+        item.is_read = true;
+        item.read_at = new Date().toISOString();
+        unreadNotifCount = Math.max(0, unreadNotifCount - 1);
+        renderNotifications();
+      }, mark);
+      row.append(mark);
+    }
+    list.append(row);
+  }
+}
+async function loadNotifications() {
+  if (!tokens) return;
+  try {
+    const res = await api("notifications");
+    const items = Array.isArray(res) ? res : (res.items || []);
+    cachedNotifications = items;
+    unreadNotifCount = typeof res.unread_count === "number"
+      ? res.unread_count
+      : items.filter((n) => !n.is_read && !n.read_at).length;
+    renderNotifications();
+  } catch {
+    renderNotifications();
+  }
+}
+let cmdTimer = null;
+let cmdSelectedIndex = 0;
+let cmdOptions = [];
+let cmdReturnFocus = null;
+function navEntries() {
+  const entries = [
+    ["Dashboard", () => dashboard()],
+    ["Library", () => library()],
+    ["Chat", () => chat()],
+    ["Summaries", () => summaries()],
+    ["Tools", () => tools()],
+    ["Workspaces", () => spaces()],
+    ["Favorites", () => favoritesView()],
+    ["Recent", () => recentView()],
+    ["Trash", () => trashView()],
+    ["Plan & usage", () => billing()],
+  ];
+  if (me?.role === "admin") entries.push(["Admin", () => admin()]);
+  return entries;
+}
+function closeCommandPalette() {
+  if (commandDialog?.open) {
+    commandDialog.close();
+    if (cmdReturnFocus?.isConnected) cmdReturnFocus.focus();
+    cmdReturnFocus = null;
+  }
+}
+function openCommandPalette() {
+  if (!tokens || !me || !commandDialog) return;
+  closeAccountMenu();
+  closeNotifMenu();
+  closeMenu();
+  closeHistoryDrawer?.();
+  if (!commandDialog.open) {
+    cmdReturnFocus = document.activeElement;
+    commandDialog.showModal();
+  }
+  commandInput.value = "";
+  renderCommandResults("");
+  commandInput.focus();
+}
+function highlightCommandOption(index) {
+  cmdSelectedIndex = index;
+  const nodes = commandResults.querySelectorAll(".command-option");
+  nodes.forEach((n, i) => {
+    n.classList.toggle("selected", i === index);
+    n.setAttribute("aria-selected", String(i === index));
+  });
+  nodes[index]?.scrollIntoView({ block: "nearest" });
+}
+function addCommandGroup(title, items) {
+  if (!items.length) return;
+  const heading = document.createElement("div");
+  heading.className = "command-group";
+  heading.textContent = title;
+  commandResults.append(heading);
+  for (const item of items) {
+    const idx = cmdOptions.length;
+    cmdOptions.push(item);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "command-option" + (idx === 0 ? " selected" : "");
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(idx === 0));
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    b.append(label);
+    if (item.meta) {
+      const small = document.createElement("small");
+      small.textContent = item.meta;
+      b.append(small);
+    }
+    b.onclick = () => {
+      closeCommandPalette();
+      run(item.action);
+    };
+    commandResults.append(b);
+  }
+}
+async function renderCommandResults(rawQuery) {
+  const q = rawQuery.trim();
+  const ql = q.toLowerCase();
+  commandResults.replaceChildren();
+  cmdOptions = [];
+  cmdSelectedIndex = 0;
+  const navMatches = navEntries()
+    .filter(([title]) => !ql || title.toLowerCase().includes(ql))
+    .map(([title, fn]) => ({ label: title, meta: "Jump to", action: fn }));
+  if (!ql) {
+    addCommandGroup("Quick navigation", [
+      { label: "Upload PDF", meta: "Action", action: upload },
+      ...navMatches,
+      { label: "Profile", meta: "Account", action: () => profile() },
+      { label: "Settings", meta: "Account", action: settings },
+    ]);
+    return;
+  }
+  try {
+    const res = await api("search?q=" + encodeURIComponent(q));
+    if (commandInput.value.trim() !== q) return;
+    const docsFound = (res.documents || []).map((d) => ({
+      label: d.filename,
+      meta: d.page_count ? d.page_count + " pages" : "Document",
+      action: () => d.status === "ready" ? openReader(d, null) : library(d.filename),
+    }));
+    const chatsFound = (res.conversations || []).map((c) => ({
+      label: c.title,
+      meta: "Conversation",
+      action: () => chat(c.document_id || "", c.id),
+    }));
+    const foldersFound = (res.folders || []).map((f) => ({
+      label: f.name,
+      meta: f.kind === "chat" ? "Chat folder" : "Folder",
+      action: () => f.kind === "chat" ? chat() : library("", 20, "all", f.id),
+    }));
+    const notesFound = (res.annotations || res.notes || []).map((a) => {
+      const pNum = a.page_number || a.page || 1;
+      return {
+        label: (a.content || a.note || a.quote || a.snippet || "Note").slice(0, 80),
+        meta: "Note · p. " + pNum,
+        action: () => a.document_id ? openReader({ id: a.document_id, filename: a.filename || "Document", page_count: pNum }, null, pNum, "notes") : library(),
+      };
+    });
+    addCommandGroup("Documents", docsFound);
+    addCommandGroup("Conversations", chatsFound);
+    addCommandGroup("Folders", foldersFound);
+    addCommandGroup("Notes & bookmarks", notesFound);
+    addCommandGroup("Navigation", navMatches);
+  } catch {
+    if (commandInput.value.trim() !== q) return;
+    const files = await libraryDocuments().catch(() => []);
+    const docsFound = files
+      .filter((d) => d.filename.toLowerCase().includes(ql))
+      .slice(0, 6)
+      .map((d) => ({
+        label: d.filename,
+        meta: "Document",
+        action: () => d.status === "ready" ? openReader(d, null) : library(d.filename),
+      }));
+    const chatsFound = cachedThreads
+      .filter((c) => (c.title || "").toLowerCase().includes(ql))
+      .slice(0, 5)
+      .map((c) => ({ label: c.title, meta: "Conversation", action: () => chat(c.document_id || "", c.id) }));
+    addCommandGroup("Documents", docsFound);
+    addCommandGroup("Conversations", chatsFound);
+    addCommandGroup("Navigation", navMatches);
+  }
+  if (!cmdOptions.length) {
+    const empty = document.createElement("div");
+    empty.className = "command-empty";
+    empty.textContent = "No matching documents, chats, folders or notes.";
+    commandResults.append(empty);
+  }
+}
+if ($("commandButton")) $("commandButton").onclick = openCommandPalette;
+if ($("closeCommand")) $("closeCommand").onclick = closeCommandPalette;
+if (commandInput) {
+  commandInput.oninput = () => {
+    clearTimeout(cmdTimer);
+    cmdTimer = setTimeout(() => renderCommandResults(commandInput.value), 160);
+  };
+  commandDialog.addEventListener("click", (e) => {
+    if (e.target === commandDialog) closeCommandPalette();
+  });
+  commandDialog.addEventListener("close", () => {
+    if (cmdReturnFocus?.isConnected) cmdReturnFocus.focus();
+    cmdReturnFocus = null;
+  });
+  commandDialog.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeCommandPalette();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (cmdOptions.length) highlightCommandOption((cmdSelectedIndex + 1) % cmdOptions.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (cmdOptions.length) highlightCommandOption((cmdSelectedIndex - 1 + cmdOptions.length) % cmdOptions.length);
+    } else if (e.key === "Enter" && cmdOptions[cmdSelectedIndex]) {
+      e.preventDefault();
+      const chosen = cmdOptions[cmdSelectedIndex];
+      closeCommandPalette();
+      run(chosen.action);
+    }
+  });
+}
 function dismissOutside(event) {
   if (!accountMenu.hidden && !$("accountControls").contains(event.target)) closeAccountMenu();
+  if (notifMenu && !notifMenu.hidden && !$("notifWrap").contains(event.target)) closeNotifMenu();
 }
 document.addEventListener("pointerdown", dismissOutside);
 document.addEventListener("focusin", dismissOutside);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !accountMenu.hidden) {
-    closeAccountMenu();
-    accountButton.focus();
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    if (tokens && me) {
+      event.preventDefault();
+      if (commandDialog?.open) closeCommandPalette();
+      else openCommandPalette();
+    }
+    return;
+  }
+  if (event.key === "Escape") {
+    if (!accountMenu.hidden) {
+      closeAccountMenu();
+      accountButton.focus();
+    } else if (notifMenu && !notifMenu.hidden) {
+      closeNotifMenu();
+      notifButton.focus();
+    }
   }
 });
 for (const [id, action] of [["accountProfile", profile], ["accountSettings", settings], ["accountSignOut", signOut]]) {
@@ -96,7 +406,7 @@ menuDialog.addEventListener("keydown", e => {
 menuDialog.addEventListener("click", e => {
   if (e.target === menuDialog) closeMenu();
 });
-window.addEventListener("popstate", () => { closeAccountMenu(); closeMenu(); closeHistoryDrawer?.(); });
+window.addEventListener("popstate", () => { closeAccountMenu(); closeNotifMenu(); closeCommandPalette(); closeMenu(); closeHistoryDrawer?.(); });
 window.matchMedia("(min-width: 1024px)").addEventListener("change", e => {
   if (e.matches) closeMenu();
 });
@@ -143,13 +453,61 @@ function save(pair) {
   if (pair) sessionStorage.setItem("session", JSON.stringify(pair));
   else sessionStorage.removeItem("session");
 }
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(2) + " GB";
+}
+function setAccountInitial(name, url = null) {
+  const slot = $("accountInitial");
+  if (!slot) return;
+  slot.replaceChildren();
+  if (url) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "";
+    img.className = "account-avatar-img";
+    slot.append(img);
+  } else {
+    slot.textContent = Array.from(name || "?")[0].toUpperCase();
+  }
+}
+async function refreshAvatar() {
+  if (!tokens || !me) return;
+  const name = me.name?.trim() || me.email;
+  if (avatarObjectUrl) {
+    URL.revokeObjectURL(avatarObjectUrl);
+    avatarObjectUrl = null;
+  }
+  const dataUrl = me.avatar_data || me.avatar_url;
+  if (dataUrl && /^(data:image\/(png|jpeg|webp);base64,|https?:\/\/)/i.test(dataUrl)) {
+    setAccountInitial(name, dataUrl);
+    return;
+  }
+  setAccountInitial(name, null);
+}
 function reset() {
+  closeAccountMenu();
+  closeNotifMenu();
+  closeCommandPalette();
   closeMenu();
   closeHistoryDrawer?.();
+  if (avatarObjectUrl) {
+    URL.revokeObjectURL(avatarObjectUrl);
+    avatarObjectUrl = null;
+  }
+  document.body.classList.remove("signed-in");
+  if (sidebar) sidebar.hidden = true;
+  if ($("headerUtils")) $("headerUtils").hidden = true;
   menuButton.hidden = true;
   $("pageTitle").textContent = "Workspace";
   $("drawerNav").replaceChildren();
   recentPage = null;
+  cachedThreads = [];
+  cachedNotifications = [];
+  unreadNotifCount = 0;
   save(null);
   me = null;
   docs = [];
@@ -275,6 +633,11 @@ function bindPasswordToggle() {
 }
 function auth(signup) {
   closeAccountMenu();
+  closeNotifMenu();
+  closeCommandPalette();
+  document.body.classList.remove("signed-in");
+  if (sidebar) sidebar.hidden = true;
+  if ($("headerUtils")) $("headerUtils").hidden = true;
   $("accountControls").hidden = true;
   account.hidden = false;
   for (const id of ["accountName", "accountFullName", "accountInitial", "accountRole", "accountEmail"]) {
@@ -446,45 +809,69 @@ async function boot() {
   await start();
 }
 
+const NAV_ICONS = {
+  Dashboard: "M3 12 12 3l9 9M5 10v10h14V10",
+  Library: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 7h8M8 11h8M8 15h5",
+  Chat: "M21 11a9 9 0 0 1-9 9H3l2-4a9 9 0 1 1 16-5z",
+  Summaries: "M4 6h16M4 12h12M4 18h8",
+  Tools: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z",
+  Workspaces: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87",
+  Favorites: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+  Recent: "M12 8v4l3 3M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  Trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
+  "Plan & usage": "M18 20V10M12 20V4M6 20v-6",
+  Admin: "M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z",
+};
+function navIconSvg(title) {
+  const d = NAV_ICONS[title] || NAV_ICONS.Library;
+  return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
 async function start() {
   if (!tokens) return auth(false);
   me = await api("auth/me");
   const name = me.name?.trim() || me.email;
   $("accountName").textContent = $("accountFullName").textContent = name;
-  $("accountInitial").textContent = Array.from(name)[0].toUpperCase();
+  setAccountInitial(name, null);
   $("accountEmail").textContent = me.email;
   $("accountRole").textContent = me.role;
   account.hidden = true;
   $("accountControls").hidden = false;
+  if ($("headerUtils")) $("headerUtils").hidden = false;
+  if (sidebar) sidebar.hidden = false;
+  document.body.classList.add("signed-in");
   menuButton.hidden = false;
-  const links = {
-    Library: library,
-    Chat: chat,
-    Summaries: summaries,
-    Tools: tools,
-    Workspaces: spaces,
-    "Plan & usage": billing,
-  };
-  if (me.role === "admin") links.Admin = admin;
+  applySidebarState();
+  const links = navEntries();
   nav.replaceChildren();
   $("drawerNav").replaceChildren();
-  for (const [title, fn] of Object.entries(links)) {
-    for (const container of [nav, $("drawerNav")]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = title;
-      b.onclick = () => {
-        closeMenu();
-        closeHistoryDrawer?.();
-        run(() => fn(), b);
-      };
-      container.append(b);
-    }
+  for (const [title, fn] of links) {
+    const desk = document.createElement("button");
+    desk.type = "button";
+    desk.innerHTML = navIconSvg(title) + `<span>${esc(title)}</span>`;
+    desk.title = title;
+    desk.onclick = () => {
+      closeMenu();
+      closeHistoryDrawer?.();
+      run(() => fn(), desk);
+    };
+    nav.append(desk);
+    const mob = document.createElement("button");
+    mob.type = "button";
+    mob.textContent = title;
+    mob.onclick = () => {
+      closeMenu();
+      closeHistoryDrawer?.();
+      run(() => fn(), mob);
+    };
+    $("drawerNav").append(mob);
   }
-  await library();
+  run(loadNotifications);
+  run(refreshAvatar);
+  await dashboard();
 }
 function show(title, html) {
   closeAccountMenu();
+  closeNotifMenu();
   closeMenu();
   closeHistoryDrawer?.();
   currentTitle = title === "Plan" ? "Plan & usage" : title;
@@ -492,13 +879,209 @@ function show(title, html) {
   recentPage = null;
   viewVersion++;
   for (const b of [...nav.children, ...$("drawerNav").children]) {
-    const active = b.textContent === currentTitle;
+    const active = b.textContent.trim() === currentTitle;
     b.classList.toggle("active", active);
     if (active) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   }
   main.innerHTML = html;
   scrollTo(0, 0);
+}
+function pct(value, max) {
+  const m = Math.max(1, Number(max || 0));
+  return Math.min(100, Math.round((Number(value || 0) * 100) / m));
+}
+async function dashboard() {
+  const firstName = (me?.name?.trim() || me?.email || "there").split(/\s+/)[0];
+  show(
+    "Dashboard",
+    `<div class="dash-hero">
+       <div><span class="eyebrow">Workspace overview</span><h1>Welcome back, ${esc(firstName)}</h1></div>
+       <button id="dashUpload" class="primary">＋ Upload PDF</button>
+     </div>
+     <div id="dashBody" aria-busy="true"><div class="panel" role="status"><progress></progress><p class="sub m-0">Loading your dashboard…</p></div></div>`,
+  );
+  click("dashUpload", upload);
+  const active = viewVersion;
+  const body = $("dashBody");
+  let data = null;
+  try {
+    data = await api("dashboard");
+  } catch {
+    try {
+      const [usageRes, files, threads] = await Promise.all([
+        api("usage"),
+        libraryDocuments(),
+        api("chat").catch(() => []),
+      ]);
+      if (active !== viewVersion) return;
+      cachedThreads = Array.isArray(threads) ? threads : [];
+      const u = usageRes.usage || {};
+      const a = usageRes.activity || {};
+      const ready = files.filter((d) => !d.deleted_at);
+      const continueDoc = [...ready]
+        .filter((d) => d.status === "ready" && (d.last_opened_at || d.last_page))
+        .sort((x, y) => String(y.last_opened_at || "").localeCompare(String(x.last_opened_at || "")))[0]
+        || ready.find((d) => d.status === "ready")
+        || null;
+      data = {
+        stats: {
+          documents: ready.length,
+          pages_indexed: ready.reduce((sum, d) => sum + Number(d.page_count || 0), 0),
+          questions_asked: Number(u.questions_asked || 0),
+          storage_bytes: Number(a.storage_bytes || 0),
+        },
+        usage: {
+          documents_processed: Number(u.documents_processed || 0),
+          monthly_documents: Number(u.monthly_documents || 1),
+          questions_asked: Number(u.questions_asked || 0),
+          monthly_questions: Number(u.monthly_questions || u.fair_use || 1),
+          storage_bytes: Number(a.storage_bytes || 0),
+          stored_mb: Number(u.stored_mb || 1),
+          tokens_used: Number(a.budget_tokens || 0),
+          monthly_tokens: Number(u.monthly_tokens || 1),
+          plan_name: u.name || "Free",
+        },
+        continue_reading: continueDoc,
+        favorites: ready.filter((d) => d.is_favorite).slice(0, 6),
+        recent_documents: ready.slice(0, 5),
+        recent_conversations: cachedThreads.slice(0, 5),
+      };
+    } catch {
+      if (active !== viewVersion) return;
+      body.removeAttribute("aria-busy");
+      body.innerHTML = `<div class="panel" role="alert"><p>Could not load your dashboard right now.</p><button id="retryDash" class="primary">Retry</button></div>`;
+      click("retryDash", dashboard);
+      return;
+    }
+  }
+  if (active !== viewVersion) return;
+  body.removeAttribute("aria-busy");
+  const st = data.stats || {};
+  const u = data.usage || {};
+  const totalDocs = Number(st.documents ?? st.documents_total ?? 0);
+  const pagesIndexed = Number(st.pages ?? st.pages_indexed ?? 0);
+  const questionsAsked = Number(st.questions ?? st.questions_asked ?? u.questions_asked ?? 0);
+  const storageBytes = Number(st.storage_bytes ?? u.storage_bytes ?? 0);
+  if (data.greeting_name && main.querySelector("h1")) {
+    main.querySelector("h1").textContent = "Welcome back, " + String(data.greeting_name).split(/\s+/)[0];
+  }
+  const storedMb = Number(u.stored_mb || 1);
+  const docsUsed = Number(u.documents_processed ?? totalDocs);
+  const docsLimit = Number(u.monthly_documents || 1);
+  const qUsed = Number(u.questions_asked ?? questionsAsked);
+  const qLimit = Number(u.monthly_questions || u.fair_use || 1);
+  const tokensUsed = Number(u.tokens_used ?? u.budget_tokens ?? 0);
+  const tokensLimit = Number(u.monthly_tokens || 1);
+  const cont = data.continue_reading || null;
+  const favs = data.favorites || [];
+  const recDocs = data.recent_documents || [];
+  const recChats = data.recent_conversations || [];
+  const metersHtml = `<div class="meters panel">
+    <label>PDFs (${esc(docsUsed)} / ${esc(docsLimit)})<small>${pct(docsUsed, docsLimit)}% of monthly allowance</small><progress max="${Math.max(1, docsLimit)}" value="${Math.min(docsUsed, docsLimit)}"></progress></label>
+    <label>Questions (${esc(qUsed)} / ${esc(qLimit)})<small>${pct(qUsed, qLimit)}% used</small><progress max="${Math.max(1, qLimit)}" value="${Math.min(qUsed, qLimit)}"></progress></label>
+    <label>Storage (${esc(formatBytes(storageBytes))} / ${esc(storedMb)} MB)<small>${pct(storageBytes / 1048576, storedMb)}% used</small><progress max="${Math.max(1, Math.round(storedMb * 100))}" value="${Math.round((storageBytes / 1048576) * 100)}"></progress></label>
+    <label>Tokens (${tokensUsed.toLocaleString()} / ${tokensLimit.toLocaleString()})<small>${pct(tokensUsed, tokensLimit)}% used</small><progress max="${Math.max(1, tokensLimit)}" value="${Math.min(tokensUsed, tokensLimit)}"></progress></label>
+  </div>`;
+  const quickHtml = `<div class="quick-actions">
+    <button type="button" class="quick-action" id="qaUpload"><strong>Upload PDF</strong><small>Add &amp; index documents</small></button>
+    <button type="button" class="quick-action" id="qaChat"><strong>Ask AI Chat</strong><small>Cited Q&amp;A across PDFs</small></button>
+    <button type="button" class="quick-action" id="qaSum"><strong>Summaries</strong><small>Briefs &amp; key points</small></button>
+    <button type="button" class="quick-action" id="qaTools"><strong>Document Tools</strong><small>Extract, quiz &amp; compare</small></button>
+  </div>`;
+  const continueHtml = cont
+    ? `<section class="continue-card">
+         <div>
+           <span class="eyebrow">Continue reading</span>
+           <h3>${esc(cont.filename)}</h3>
+           <small>${Number(cont.page_count || 0)} pages · Last on page ${Number(cont.last_page || 1)}</small>
+         </div>
+         <button type="button" class="primary" id="resumeReading">Resume page ${Number(cont.last_page || 1)}</button>
+       </section>`
+    : "";
+  const onboardHtml = totalDocs === 0 && !recDocs.length
+    ? `<section class="onboarding-card">
+         <h2>Get started with DocuMind AI</h2>
+         <p>Upload your first PDF to unlock cited Q&amp;A, side-by-side split reading, summaries, flashcards, and instant search across pages.</p>
+         <button type="button" class="primary" id="onboardUpload">Upload your first PDF →</button>
+       </section>`
+    : "";
+  const favHtml = favs.length
+    ? `<section class="panel"><div class="row"><h2 class="m-0">Favorites</h2><button type="button" class="plain" id="dashAllFavs">View all</button></div>
+         <div class="fav-strip mt-3">${favs.map((d, i) => `<button type="button" class="fav-chip" id="dfav${i}">★ ${esc(d.filename)}</button>`).join("")}</div>
+       </section>`
+    : "";
+  body.innerHTML = `
+    <div class="dash-stats">
+      <div class="stat"><small>Documents</small><b>${esc(totalDocs)}</b></div>
+      <div class="stat"><small>Pages indexed</small><b>${esc(pagesIndexed)}</b></div>
+      <div class="stat"><small>Questions asked</small><b>${esc(questionsAsked)}</b></div>
+      <div class="stat"><small>Storage used</small><b>${esc(formatBytes(storageBytes))}</b></div>
+    </div>
+    ${onboardHtml}
+    ${continueHtml}
+    ${quickHtml}
+    ${metersHtml}
+    ${favHtml}
+    <div class="dash-grid">
+      <section class="panel">
+        <div class="row"><h2 class="m-0">Recent documents</h2><button type="button" class="plain" id="dashAllDocs">Open library</button></div>
+        <div id="dashRecDocs"></div>
+      </section>
+      <section class="panel">
+        <div class="row"><h2 class="m-0">Recent conversations</h2><button type="button" class="plain" id="dashAllChats">Open chat</button></div>
+        <div id="dashRecChats"></div>
+      </section>
+    </div>`;
+  click("qaUpload", upload);
+  click("qaChat", () => chat());
+  click("qaSum", () => summaries());
+  click("qaTools", tools);
+  if ($("onboardUpload")) click("onboardUpload", upload);
+  if ($("resumeReading") && cont) click("resumeReading", () => openReader(cont, null, Number(cont.last_page || 1)));
+  if ($("dashAllFavs")) click("dashAllFavs", favoritesView);
+  click("dashAllDocs", () => library());
+  click("dashAllChats", () => chat());
+  favs.forEach((d, i) => click("dfav" + i, () => d.status === "ready" ? openReader(d, null) : library(d.filename)));
+  const docsBox = $("dashRecDocs");
+  if (!recDocs.length) {
+    docsBox.innerHTML = '<p class="sub mt-3 mb-0">No documents yet. Upload a PDF to begin.</p>';
+  } else {
+    for (const d of recDocs) {
+      const row = document.createElement("div");
+      row.className = "dash-list-item";
+      row.innerHTML = `<div><strong>${esc(d.filename)}</strong><small>${Number(d.page_count || 0)} pages · ${esc(d.status || "ready")}</small></div><div class="actions"></div>`;
+      if (d.status === "ready") {
+        const readBtn = document.createElement("button");
+        readBtn.type = "button";
+        readBtn.textContent = "Read";
+        readBtn.onclick = () => openReader(d, null, Number(d.last_page || 1));
+        const chatBtn = document.createElement("button");
+        chatBtn.type = "button";
+        chatBtn.className = "plain";
+        chatBtn.textContent = "Chat";
+        chatBtn.onclick = () => run(() => chat(d.id), chatBtn);
+        row.lastElementChild.append(readBtn, chatBtn);
+      }
+      docsBox.append(row);
+    }
+  }
+  const chatsBox = $("dashRecChats");
+  if (!recChats.length) {
+    chatsBox.innerHTML = '<p class="sub mt-3 mb-0">No conversations yet. Ask a question about your PDFs.</p>';
+  } else {
+    for (const c of recChats) {
+      const row = document.createElement("div");
+      row.className = "dash-list-item";
+      row.innerHTML = `<div><strong>${esc(c.title || "Untitled chat")}</strong><small>${c.is_pinned ? "Pinned · " : ""}${esc(c.updated_at ? c.updated_at.slice(0, 10) : "Recent")}</small></div>`;
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.textContent = "Open";
+      openBtn.onclick = () => run(() => chat(c.document_id || "", c.id), openBtn);
+      row.append(openBtn);
+      chatsBox.append(row);
+    }
+  }
 }
 function stats(items) {
   return (
@@ -512,22 +1095,69 @@ function stats(items) {
     "</div>"
   );
 }
-async function library(query = "", visible = 20) {
+function favoritesView() {
+  return library("", 20, "favorites");
+}
+function recentView() {
+  return library("", 20, "recent");
+}
+function trashView() {
+  return library("", 20, "trash");
+}
+function parseTags(raw) {
+  return String(raw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
+async function library(query = "", visible = 20, mode = "all", activeFolder = "") {
+  const isTrash = mode === "trash";
+  const isFav = mode === "favorites";
+  const isRecent = mode === "recent";
+  const titleMap = { all: "Library", favorites: "Favorites", recent: "Recent", trash: "Trash" };
+  const headingMap = { all: "Document library", favorites: "Favorite documents", recent: "Recently opened", trash: "Trash" };
   show(
-    "Library",
-    `<div class="row"><h1>Document library</h1><button id="add" class="primary">＋ Upload PDF</button></div>
- <div id="library-stats"></div>
- <input id="search" type="search" placeholder="Search your library" aria-label="Search your library">
- <div id="library-status" aria-live="polite">Loading documents…</div>
- <div id="list" aria-busy="true"><div class="item" aria-hidden="true"><progress></progress></div></div>`,
+    titleMap[mode] || "Library",
+    `<div class="row"><h1>${esc(headingMap[mode] || "Document library")}</h1>
+       <div class="actions">
+         ${isTrash ? "" : '<button id="toggleSelect" type="button">Select</button><button id="add" class="primary">＋ Upload PDF</button>'}
+         ${isTrash ? '<button id="toggleSelect" type="button">Select</button>' : ""}
+       </div>
+     </div>
+     ${isTrash ? '<div class="trash-notice" role="note">Items in Trash are retained for 30 days. Permanent deletion removes PDFs, text and vectors immediately. Account deletion overrides Trash retention.</div>' : ""}
+     ${mode === "all" ? '<div id="library-stats"></div><div id="folderBar" class="folder-bar" aria-label="Folders"></div>' : ""}
+     <div class="lib-toolbar">
+       <input id="search" type="search" placeholder="Search your library" aria-label="Search your library">
+       <select id="sortDocs" aria-label="Sort documents">
+         <option value="newest">Newest</option>
+         <option value="oldest">Oldest</option>
+         <option value="name">Name</option>
+         <option value="pages">Pages</option>
+         <option value="recent" ${isRecent ? "selected" : ""}>Recently opened</option>
+       </select>
+       <select id="catFilter" aria-label="Filter by category"><option value="">All categories</option></select>
+       <select id="tagFilter" aria-label="Filter by tag"><option value="">All tags</option></select>
+       <div class="view-toggle" role="group" aria-label="Layout view">
+         <button type="button" id="viewGrid" class="${libraryViewMode === "grid" ? "active" : ""}" aria-pressed="${libraryViewMode === "grid"}">Grid</button>
+         <button type="button" id="viewList" class="${libraryViewMode === "list" ? "active" : ""}" aria-pressed="${libraryViewMode === "list"}">List</button>
+       </div>
+     </div>
+     <div id="bulkBar" class="bulk-bar" hidden role="region" aria-label="Bulk actions"></div>
+     <div id="library-status" aria-live="polite">Loading documents…</div>
+     <div id="list" aria-busy="true"><div class="item" aria-hidden="true"><progress></progress></div></div>`,
   );
-  click("add", upload);
+  if ($("add")) click("add", upload);
   const active = viewVersion;
   const search = $("search");
   const status = $("library-status");
   const list = $("list");
   search.value = query;
+  let folders = [];
+  let selecting = false;
+  const selectedIds = new Set();
   const drawUsage = (u) => {
+    if (!$("library-stats")) return;
     $("library-stats").innerHTML = stats([
       ["PDFs this month", u.documents_processed + " / " + u.monthly_documents],
       ["Pages", u.pages_processed],
@@ -535,14 +1165,24 @@ async function library(query = "", visible = 20) {
     ]);
   };
   const reload = () => {
-    if (active === viewVersion) return library(search.value, visible);
+    if (active === viewVersion) return library(search.value, visible, mode, activeFolder);
   };
   let files;
   try {
-    const [{ usage }, documents] = await Promise.all([api("usage"), libraryDocuments()]);
+    const fetchDocs = isTrash
+      ? api("documents?trashed=true").catch(async () => (await libraryDocuments()).filter((d) => d.deleted_at))
+      : libraryDocuments();
+    const tasks = [fetchDocs];
+    if (mode === "all") {
+      tasks.push(api("usage").catch(() => null));
+      tasks.push(api("folders?kind=document").catch(() => []));
+    }
+    const [documents, usageRes, folderRes] = await Promise.all(tasks);
     if (active !== viewVersion) return;
-    drawUsage(usage);
-    files = documents;
+    if (usageRes?.usage) drawUsage(usageRes.usage);
+    files = Array.isArray(documents) ? documents : [];
+    if (!isTrash) files = files.filter((d) => !d.deleted_at);
+    folders = Array.isArray(folderRes) ? folderRes : (folderRes?.items || []);
   } catch {
     if (active !== viewVersion) return;
     list.replaceChildren();
@@ -554,38 +1194,262 @@ async function library(query = "", visible = 20) {
     list.removeAttribute("aria-busy");
   }
   status.textContent = "";
+
+  const categories = [...new Set(files.map((d) => d.category).filter(Boolean))].sort();
+  const tags = [...new Set(files.flatMap((d) => Array.isArray(d.tags) ? d.tags : []).filter(Boolean))].sort();
+  $("catFilter").innerHTML = options([["", "All categories"], ...categories.map((c) => [c, c[0].toUpperCase() + c.slice(1)])], "");
+  $("tagFilter").innerHTML = options([["", "All tags"], ...tags.map((t) => [t, "#" + t])], "");
+
+  function renderFolders() {
+    const bar = $("folderBar");
+    if (!bar) return;
+    bar.replaceChildren();
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "folder-chip" + (!activeFolder ? " active" : "");
+    allBtn.textContent = "All files";
+    allBtn.onclick = () => { activeFolder = ""; renderFolders(); draw(); };
+    bar.append(allBtn);
+    const byParent = new Map();
+    for (const f of folders) {
+      const key = f.parent_id || "";
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key).push(f);
+    }
+    const ordered = [];
+    function walk(parent, depth) {
+      for (const f of byParent.get(parent) || []) {
+        ordered.push({ ...f, depth });
+        walk(f.id, depth + 1);
+      }
+    }
+    walk("", 0);
+    for (const f of ordered) {
+      const chip = document.createElement("span");
+      chip.className = "folder-chip" + (activeFolder === f.id ? " active" : "");
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "plain";
+      openBtn.textContent = (f.depth > 0 ? "↳ " : "") + f.name;
+      openBtn.onclick = () => { activeFolder = f.id; renderFolders(); draw(); };
+      chip.append(openBtn);
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "folder-del";
+      delBtn.setAttribute("aria-label", "Delete folder " + f.name);
+      delBtn.textContent = "×";
+      delBtn.onclick = () => run(async () => {
+        if (!confirm("Delete folder \"" + f.name + "\"? Documents inside will stay in your library.")) return;
+        await api("folders/" + encodeURIComponent(f.id), "DELETE");
+        folders = folders.filter((x) => x.id !== f.id && x.parent_id !== f.id);
+        if (activeFolder === f.id) activeFolder = "";
+        renderFolders();
+        draw();
+      }, delBtn);
+      chip.append(delBtn);
+      bar.append(chip);
+    }
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "folder-chip";
+    addBtn.id = "newFolderBtn";
+    addBtn.textContent = "＋ New folder";
+    addBtn.onclick = () => openFolderDialog();
+    bar.append(addBtn);
+  }
+  function openFolderDialog() {
+    const dlg = document.createElement("dialog");
+    dlg.className = "dialog-card";
+    dlg.setAttribute("aria-labelledby", "newFolderHeading");
+    dlg.innerHTML = `<form id="newFolderForm"><h2 id="newFolderHeading">New folder</h2>
+      <label for="folderNameInput">Folder name</label><input id="folderNameInput" maxlength="60" required>
+      <label for="folderParentSelect">Parent folder (optional)</label>
+      <select id="folderParentSelect">${options([["", "None (top-level)"], ...folders.map((f) => [f.id, f.name])], activeFolder)}</select>
+      <div class="actions mt-4"><button type="button" id="cancelFolder">Cancel</button><button type="submit" class="primary">Create folder</button></div></form>`;
+    document.body.append(dlg);
+    dlg.querySelector("#cancelFolder").onclick = () => dlg.close();
+    dlg.onclose = () => dlg.remove();
+    dlg.querySelector("#newFolderForm").onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const name = dlg.querySelector("#folderNameInput").value.trim();
+        const parent_id = dlg.querySelector("#folderParentSelect").value || null;
+        const created = await api("folders", "POST", { name, kind: "document", parent_id });
+        if (created?.id) folders.push(created);
+        dlg.close();
+        renderFolders();
+        notify("Folder created.");
+      });
+    };
+    dlg.showModal();
+  }
+  function openOrganizeDialog(d) {
+    const dlg = document.createElement("dialog");
+    dlg.className = "dialog-card";
+    dlg.setAttribute("aria-labelledby", "orgHeading");
+    dlg.innerHTML = `<form id="orgForm"><h2 id="orgHeading">Organize document</h2>
+      <p class="sub m-0">${esc(d.filename)}</p>
+      <label for="orgFolder">Folder</label>
+      <select id="orgFolder">${options([["", "No folder"], ...folders.map((f) => [f.id, f.name])], d.folder_id || "")}</select>
+      <label for="orgTags">Tags (comma-separated)</label>
+      <input id="orgTags" maxlength="200" placeholder="finance, q4, contract" value="${esc((d.tags || []).join(", "))}">
+      <label for="orgCat">Category</label>
+      <select id="orgCat">${options(["", "academic", "finance", "legal", "technical", "report", "personal", "other"].map((c) => [c, c ? c[0].toUpperCase() + c.slice(1) : "Auto / none"]), d.category || "")}</select>
+      <div class="actions mt-4"><button type="button" id="cancelOrg">Cancel</button><button type="submit" class="primary">Save</button></div></form>`;
+    document.body.append(dlg);
+    dlg.querySelector("#cancelOrg").onclick = () => dlg.close();
+    dlg.onclose = () => dlg.remove();
+    dlg.querySelector("#orgForm").onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const payload = {
+          folder_id: dlg.querySelector("#orgFolder").value || null,
+          tags: parseTags(dlg.querySelector("#orgTags").value),
+          category: dlg.querySelector("#orgCat").value || null,
+        };
+        await api("documents/" + d.id, "PATCH", payload);
+        Object.assign(d, payload);
+        dlg.close();
+        draw();
+        notify("Document updated.");
+      });
+    };
+    dlg.showModal();
+  }
+  function renderBulkBar(matches) {
+    const bar = $("bulkBar");
+    if (!selecting && !selectedIds.size) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = `<strong>${selectedIds.size} selected</strong>
+      <button type="button" id="bulkAll">Select all (${matches.length})</button>
+      ${isTrash
+        ? '<button type="button" id="bulkRestore" class="primary">Restore</button><button type="button" id="bulkPurge" class="danger">Delete permanently</button>'
+        : `<button type="button" id="bulkFav">★ Favorite</button>
+           ${folders.length ? `<select id="bulkFolder" aria-label="Target folder">${options([["", "Move to folder…"], ...folders.map((f) => [f.id, f.name])])}</select><button type="button" id="bulkMove">Move</button>` : ""}
+           <button type="button" id="bulkTrash">Move to Trash</button>`}
+      <button type="button" id="bulkClear">Clear</button>`;
+    click("bulkAll", () => {
+      matches.forEach((d) => selectedIds.add(d.id));
+      renderBulkBar(matches);
+      draw();
+    });
+    click("bulkClear", () => {
+      selectedIds.clear();
+      selecting = false;
+      $("toggleSelect").textContent = "Select";
+      renderBulkBar(matches);
+      draw();
+    });
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    if (isTrash) {
+      click("bulkRestore", async () => {
+        await api("documents/bulk", "POST", { ids, action: "restore" });
+        selectedIds.clear();
+        notify(ids.length + " document(s) restored.");
+        await reload();
+      });
+      click("bulkPurge", async () => {
+        if (!confirm("Permanently delete " + ids.length + " document(s), text and vectors immediately? This cannot be undone.")) return;
+        await api("documents/bulk", "POST", { ids, action: "delete" });
+        selectedIds.clear();
+        notify(ids.length + " document(s) permanently deleted.");
+        await reload();
+      });
+    } else {
+      click("bulkFav", async () => {
+        await api("documents/bulk", "POST", { ids, action: "favorite" });
+        selectedIds.clear();
+        notify(ids.length + " document(s) starred.");
+        await reload();
+      });
+      if ($("bulkMove")) click("bulkMove", async () => {
+        const fid = $("bulkFolder").value;
+        if (!fid) return notify("Choose a folder first.");
+        await api("documents/bulk", "POST", { ids, action: "move", folder_id: fid });
+        selectedIds.clear();
+        notify("Moved " + ids.length + " document(s).");
+        await reload();
+      });
+      click("bulkTrash", async () => {
+        if (!confirm("Move " + ids.length + " document(s) to Trash? You can restore them within 30 days.")) return;
+        await api("documents/bulk", "POST", { ids, action: "trash" });
+        selectedIds.clear();
+        notify(ids.length + " document(s) moved to Trash.");
+        await reload();
+      });
+    }
+  }
+  function getMatches() {
+    const q = search.value.trim().toLowerCase();
+    const cat = $("catFilter").value;
+    const tag = $("tagFilter").value;
+    let out = files.filter((d) => {
+      if (isFav && !d.is_favorite) return false;
+      if (activeFolder && d.folder_id !== activeFolder) return false;
+      if (cat && d.category !== cat) return false;
+      if (tag && !(Array.isArray(d.tags) && d.tags.includes(tag))) return false;
+      if (q && !d.filename.toLowerCase().includes(q) && !(d.category || "").toLowerCase().includes(q) && !(d.tags || []).some((t) => t.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const sort = $("sortDocs").value;
+    out = [...out].sort((a, b) => {
+      if (sort === "oldest") return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      if (sort === "name") return String(a.filename || "").localeCompare(String(b.filename || ""));
+      if (sort === "pages") return Number(b.page_count || 0) - Number(a.page_count || 0);
+      if (sort === "recent") return String(b.last_opened_at || b.created_at || "").localeCompare(String(a.last_opened_at || a.created_at || ""));
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+    return out;
+  }
   function draw() {
-    const matches = files.filter((d) =>
-      d.filename.toLowerCase().includes(search.value.toLowerCase()),
-    );
+    const matches = getMatches();
     const items = matches.slice(0, visible);
+    list.className = libraryViewMode === "grid" && items.length ? "doc-grid" : "";
+    renderBulkBar(matches);
     list.innerHTML =
       items
         .map((d) => {
           const progress = d.managed && indexing(d)
             ? `<div><progress aria-label="Pages indexed" value="${d.processed}" max="${d.page_count}"></progress> ${d.processed} / ${d.page_count} pages ${d.attempts > 1 ? "· retry " + (d.attempts - 1) : ""}</div>`
             : "";
-          const action = d.status === "ready"
-            ? `<button class="primary" id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button>`
-            : d.managed
-              ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>`
-              : "";
-          return `<div class="item row">
-            <div class="name"><strong>${esc(d.filename)}</strong><br>
-              <small>${d.page_count} pages · ${esc(d.created_at.slice(0, 10))} &nbsp;</small>
+          const metaBadges = [
+            d.category ? `<span class="cat-badge">${esc(d.category)}</span>` : "",
+            ...(Array.isArray(d.tags) ? d.tags.map((t) => `<span class="tag-chip">#${esc(t)}</span>`) : []),
+          ].filter(Boolean).join("");
+          const action = isTrash
+            ? `<button class="primary" id="res${d.id}">Restore</button><button class="danger" id="perm${d.id}">Delete forever</button>`
+            : d.status === "ready"
+              ? `<button class="primary" id="rd${d.id}">Read</button><button id="c${d.id}">Chat</button><button id="s${d.id}">Summarize</button><button id="org${d.id}">Organize</button>`
+              : d.managed
+                ? `<button id="j${d.id}">${d.status === "failed" ? "Retry" : "Cancel"}</button>`
+                : "";
+          const chk = selecting ? `<input type="checkbox" class="doc-check" id="sel${d.id}" aria-label="Select ${esc(d.filename)}" ${selectedIds.has(d.id) ? "checked" : ""}>` : "";
+          const star = !isTrash ? `<button type="button" class="star-btn ${d.is_favorite ? "is-fav" : ""}" id="fav${d.id}" aria-label="${d.is_favorite ? "Remove from favorites" : "Add to favorites"}" aria-pressed="${Boolean(d.is_favorite)}">${d.is_favorite ? "★" : "☆"}</button>` : "";
+          return `<div class="item ${libraryViewMode === "grid" ? "" : "row"}">
+            <div class="name">
+              <div class="doc-card-head">
+                <div class="flex items-start gap-2 min-w-0">${chk}<strong>${esc(d.filename)}</strong></div>
+                ${star}
+              </div>
+              <small>${d.page_count} pages · ${esc((d.created_at || "").slice(0, 10))} &nbsp;</small>
               <span class="badge ${d.status === "failed" ? "failed" : ""}">${esc(d.status)}</span>
+              ${d.last_page ? `<small> · p. ${Number(d.last_page)}</small>` : ""}
+              ${metaBadges ? `<div class="tag-row">${metaBadges}</div>` : ""}
               ${progress}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}
             </div>
-            <div class="actions">${action}<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button></div>
+            <div class="actions">${action}${isTrash ? "" : `<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button>`}</div>
           </div>`;
         })
         .join("") ||
       '<div class="empty"><h3>' +
-        (files.length ? "No matching documents" : "Your library is ready") +
+        (isTrash ? "Trash is empty" : isFav ? "No favorites yet" : files.length ? "No matching documents" : "Your library is ready") +
         "</h3><p>" +
-        (files.length
-          ? "Try a different filename."
-          : "Add a PDF to start asking questions.") +
+        (isTrash ? "Deleted PDFs appear here for 30 days." : isFav ? "Star any PDF in your library to keep it close." : files.length ? "Try a different filter or filename." : "Add a PDF to start asking questions.") +
         "</p></div>";
     if (matches.length > visible) {
       list.insertAdjacentHTML("beforeend", '<button id="more-documents">Show more documents</button>');
@@ -597,9 +1461,40 @@ async function library(query = "", visible = 20) {
       });
     }
     for (const d of items) {
+      if ($("sel" + d.id)) {
+        $("sel" + d.id).onchange = (e) => {
+          if (e.target.checked) selectedIds.add(d.id);
+          else selectedIds.delete(d.id);
+          renderBulkBar(matches);
+        };
+      }
+      if ($("fav" + d.id)) {
+        click("fav" + d.id, async () => {
+          const nextFav = !d.is_favorite;
+          await api("documents/" + d.id, "PATCH", { is_favorite: nextFav });
+          d.is_favorite = nextFav;
+          draw();
+        });
+      }
+      if (isTrash) {
+        click("res" + d.id, async () => {
+          await api("documents/" + d.id + "/restore", "POST");
+          notify("Document restored.");
+          await reload();
+        });
+        click("perm" + d.id, async () => {
+          if (confirm("Permanently delete " + d.filename + ", its text and vectors immediately? This cannot be undone.")) {
+            await api("documents/" + d.id, "DELETE");
+            await reload();
+          }
+        });
+        continue;
+      }
       if (d.status === "ready") {
+        click("rd" + d.id, () => openReader(d, null, Number(d.last_page || 1)));
         click("c" + d.id, () => chat(d.id));
         click("s" + d.id, () => summaries(d.id));
+        click("org" + d.id, () => openOrganizeDialog(d));
       }
       if ($("j" + d.id))
         click("j" + d.id, async () => {
@@ -617,19 +1512,38 @@ async function library(query = "", visible = 20) {
         }
       });
       click("d" + d.id, async () => {
-        if (confirm("Permanently delete " + d.filename + " and its document chats?")) {
-          await api("documents/" + d.id, "DELETE");
+        if (confirm("Move " + d.filename + " to Trash? Items in Trash are retained for 30 days.")) {
+          await api("documents/" + d.id + "/trash", "POST");
           await reload();
         }
       });
     }
   }
-  search.oninput = () => {
-    visible = 20;
+  $("toggleSelect").onclick = () => {
+    selecting = !selecting;
+    if (!selecting) selectedIds.clear();
+    $("toggleSelect").textContent = selecting ? "Done selecting" : "Select";
     draw();
   };
+  $("viewGrid").onclick = () => {
+    libraryViewMode = "grid";
+    localStorage.setItem("documind-library-view", "grid");
+    $("viewGrid").classList.add("active"); $("viewGrid").setAttribute("aria-pressed", "true");
+    $("viewList").classList.remove("active"); $("viewList").setAttribute("aria-pressed", "false");
+    draw();
+  };
+  $("viewList").onclick = () => {
+    libraryViewMode = "list";
+    localStorage.setItem("documind-library-view", "list");
+    $("viewList").classList.add("active"); $("viewList").setAttribute("aria-pressed", "true");
+    $("viewGrid").classList.remove("active"); $("viewGrid").setAttribute("aria-pressed", "false");
+    draw();
+  };
+  search.oninput = () => { visible = 20; draw(); };
+  $("sortDocs").onchange = $("catFilter").onchange = $("tagFilter").onchange = () => { visible = 20; draw(); };
+  renderFolders();
   draw();
-  const pending = () => files.some((d) => d.managed && indexing(d));
+  const pending = () => !isTrash && files.some((d) => d.managed && indexing(d));
   async function poll() {
     if (active !== viewVersion) return;
     status.textContent = "";
@@ -641,11 +1555,11 @@ async function library(query = "", visible = 20) {
       }
       const next = await libraryDocuments();
       if (active !== viewVersion) return;
-      files = next;
+      files = next.filter((d) => !d.deleted_at);
       draw();
       if (pending()) {
         setTimeout(poll, 3000);
-      } else {
+      } else if (mode === "all") {
         const { usage } = await api("usage");
         if (active === viewVersion) drawUsage(usage);
       }
@@ -664,61 +1578,127 @@ async function upload() {
   if (view !== viewVersion) return;
   show(
     "Library",
-    `<h1>Upload a PDF</h1><form class="panel" id="fileform"><p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p><input type="file" id="upload" accept="application/pdf" required><label for="upload">Choose an unlocked PDF. English scans are read with OCR.</label><p class="sub">Files and text are stored in Neon. AI runs in the Vercel function. The first question may take longer while the model loads. Check answers against the original PDF.</p><button type="submit" class="primary">Add to library</button><p role="status" id="progress"></p></form>`,
+    `<div class="row"><h1>Upload PDFs</h1><button id="backToLib" type="button" class="plain">← Back to library</button></div>
+     <form class="panel" id="fileform">
+       <p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p>
+       <div id="dropZone" class="drop-zone">
+         <p class="m-0"><strong>Drag &amp; drop one or more PDFs here</strong></p>
+         <label for="upload" class="sub">Or choose files from your device (unlocked PDFs; English scans use OCR).</label>
+         <input type="file" id="upload" accept="application/pdf" multiple>
+       </div>
+       <div id="uploadQueue" class="upload-queue" aria-live="polite"></div>
+       <p class="sub mt-4">Files and text are stored in Neon. Check answers against the original PDF. Duplicate files are flagged automatically.</p>
+       <div class="actions"><button type="submit" id="startUpload" class="primary" disabled>Add to library</button></div>
+       <p role="status" id="progress"></p>
+     </form>`,
   );
-  form("fileform", async () => {
-    const file = $("upload").files[0];
-    if (!file.size) throw Error("Choose a non-empty PDF.");
-    if (file.size > u.max_mb * 1048576)
-      throw Object.assign(Error("PDF exceeds this plan’s upload limit."), {
-        status: 402,
-      });
-    const data = new FormData();
-    data.append("file", file);
-    $("progress").textContent = "Uploading PDF…";
-    try {
-      if (file.size <= 4 * 1048576) {
-        await api("documents", "POST", data);
-      } else {
-        const hash = await crypto.subtle.digest(
-          "SHA-256",
-          await file.arrayBuffer(),
-        );
-        const checksum = Array.from(new Uint8Array(hash), (b) =>
-          b.toString(16).padStart(2, "0"),
-        ).join("");
-        const job = await api("documents/uploads", "POST", {
-          name: file.name,
-          size: file.size,
-          checksum,
-        });
-        const path = "documents/uploads/" + job.id;
-        try {
-          for (let i = 0; i < file.size; i += job.part_size) {
-            const part = await api(
-              path + "/" + i,
-              "POST",
-              file.slice(i, i + job.part_size),
-              false,
-              true,
-              { "X-Upload-Ticket": job.ticket },
-            );
-            if ($("progress"))
-              $("progress").textContent =
-                "Uploaded " +
-                Math.round((part.received * 100) / file.size) +
-                "%";
-          }
-          await api(path, "POST");
-        } catch (e) {
-          await api(path, "DELETE").catch(() => {});
-          throw e;
-        }
+  click("backToLib", () => library());
+  let queued = [];
+  const zone = $("dropZone"), fileInput = $("upload"), queueEl = $("uploadQueue"), startBtn = $("startUpload");
+  function renderQueue() {
+    queueEl.replaceChildren();
+    startBtn.disabled = !queued.length;
+    queued.forEach((entry, i) => {
+      const card = document.createElement("div");
+      card.className = "upload-queue-item" + (entry.duplicate ? " dup" : "");
+      card.innerHTML = `<div class="upload-queue-head"><strong>${esc(entry.file.name)}</strong><small>${formatBytes(entry.file.size)}</small></div>
+        <div class="sub">${esc(entry.status)}</div>
+        ${entry.pct != null ? `<progress max="100" value="${entry.pct}"></progress>` : ""}`;
+      if (entry.state === "queued") {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "plain";
+        rm.textContent = "Remove";
+        rm.onclick = () => { queued.splice(i, 1); renderQueue(); };
+        card.firstElementChild.append(rm);
       }
+      queueEl.append(card);
+    });
+  }
+  function addFiles(fileList) {
+    for (const file of fileList) {
+      if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+        notify("Skipped " + file.name + " (not a PDF).");
+        continue;
+      }
+      queued.push({ file, status: "Ready to upload", state: "queued", pct: null, duplicate: false });
+    }
+    renderQueue();
+  }
+  fileInput.onchange = () => {
+    addFiles(fileInput.files || []);
+    fileInput.value = "";
+  };
+  for (const evt of ["dragenter", "dragover"]) {
+    zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.add("drag-over"); });
+  }
+  for (const evt of ["dragleave", "drop"]) {
+    zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.remove("drag-over"); });
+  }
+  zone.addEventListener("drop", (e) => addFiles(e.dataTransfer?.files || []));
+
+  form("fileform", async () => {
+    if (!queued.length) throw Error("Choose at least one PDF.");
+    let uploadedCount = 0;
+    let dupCount = 0;
+    for (const entry of queued) {
+      if (entry.state === "done") continue;
+      const file = entry.file;
+      if (!file.size) { entry.status = "Error: empty PDF."; entry.state = "error"; renderQueue(); continue; }
+      if (file.size > u.max_mb * 1048576) { entry.status = "Exceeds plan upload limit (" + u.max_mb + " MB)."; entry.state = "error"; renderQueue(); continue; }
+      entry.state = "uploading";
+      entry.status = "Uploading…";
+      entry.pct = 10;
+      renderQueue();
+      try {
+        let result;
+        if (file.size <= 4 * 1048576) {
+          const data = new FormData();
+          data.append("file", file);
+          result = await api("documents", "POST", data);
+          entry.pct = 100;
+        } else {
+          const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+          const checksum = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+          const job = await api("documents/uploads", "POST", { name: file.name, size: file.size, checksum });
+          const path = "documents/uploads/" + job.id;
+          try {
+            for (let i = 0; i < file.size; i += job.part_size) {
+              const part = await api(path + "/" + i, "POST", file.slice(i, i + job.part_size), false, true, { "X-Upload-Ticket": job.ticket });
+              entry.pct = Math.round((part.received * 100) / file.size);
+              entry.status = "Uploaded " + entry.pct + "%";
+              renderQueue();
+            }
+            result = await api(path, "POST");
+          } catch (e) {
+            await api(path, "DELETE").catch(() => {});
+            throw e;
+          }
+        }
+        entry.state = "done";
+        uploadedCount++;
+        if (result?.duplicate_of) {
+          dupCount++;
+          entry.duplicate = true;
+          const dupLabel = typeof result.duplicate_of === "object"
+            ? (result.duplicate_of.filename || result.duplicate_of.id)
+            : (result.duplicate_filename || result.duplicate_of);
+          entry.status = "Duplicate detected — matches an existing document (" + dupLabel + "). Queued for indexing.";
+        } else {
+          entry.status = "Queued for indexing";
+        }
+      } catch (err) {
+        entry.state = "error";
+        entry.status = err.message;
+        limitPrompt(err);
+      }
+      renderQueue();
+    }
+    if (uploadedCount && !dupCount) {
+      notify(uploadedCount + " PDF(s) queued for indexing.");
       await library();
-      notify("PDF queued for indexing.");
-    } finally {
-      if ($("progress")) $("progress").textContent = "";
+    } else if (uploadedCount && dupCount) {
+      notify(uploadedCount + " uploaded (" + dupCount + " duplicate warning).");
     }
   });
 }
@@ -769,42 +1749,197 @@ function exports(text, name = "") {
   });
 }
 function openCitation(ref) {
+  openReader(
+    { id: ref.document_id, filename: ref.document, page_count: ref.page },
+    ref,
+    ref.page,
+    "chat",
+  );
+}
+function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
   const view = viewVersion;
+  const docId = ref?.document_id || doc.id;
+  const docName = ref?.document || doc.filename || "Document";
+  const citedPage = ref?.page || null;
+  let page = Math.max(1, Number(citedPage || startPage || doc.last_page || 1));
+  let count = Math.max(page, Number(doc.page_count || page));
+  let rotation = 0;
+  let url = "";
+  let miniCid = "";
   const dialog = document.createElement("dialog");
-  dialog.className = "reader";
+  dialog.className = "reader reader-split";
   dialog.setAttribute("aria-labelledby", "source-title");
   dialog.innerHTML =
-    '<div class="reader-bar"><strong id="source-title"></strong><button id="dismiss" aria-label="Close PDF viewer">Close ×</button></div><div class="reader-body"><div role="status" id="page-state"></div><img id="page-image" hidden alt=""></div><div class="reader-bar reader-controls"><button id="prev" aria-label="Previous page">←</button><span id="page-number"></span><button id="next" aria-label="Next page">→</button><button id="cited">Cited page</button><button id="zoom" aria-pressed="false">Zoom</button><button id="save-page">Save PDF page</button></div><details><summary>Quoted passage</summary><span></span></details>';
+    `<div class="reader-bar">
+       <strong id="source-title"></strong>
+       <div class="actions">
+         <div class="preset-btns no-print" role="group" aria-label="Split width presets">
+           <button type="button" data-split="split-50" class="active" aria-pressed="true">50/50</button>
+           <button type="button" data-split="split-60" aria-pressed="false">60/40</button>
+           <button type="button" data-split="split-70" aria-pressed="false">70/30</button>
+         </div>
+         <button id="dismiss" type="button" aria-label="Close PDF viewer">Close ×</button>
+       </div>
+     </div>
+     <div class="reader-split-tabs no-print" role="tablist" aria-label="Reader panes">
+       <button type="button" role="tab" data-mobile-pane="pdf" class="active" aria-selected="true">PDF</button>
+       <button type="button" role="tab" data-mobile-pane="chat" aria-selected="false">Chat</button>
+       <button type="button" role="tab" data-mobile-pane="notes" aria-selected="false">Notes</button>
+     </div>
+     <div class="reader-workspace split-50" id="readerWorkspace" data-pane="pdf">
+       <div class="reader-pdf-pane">
+         <form class="reader-search-bar no-print" id="docSearchForm">
+           <input id="docSearchInput" type="search" placeholder="Search inside this PDF…" aria-label="Search inside this PDF">
+           <button type="submit">Find</button>
+         </form>
+         <div id="docSearchResults" class="reader-search-results no-print" hidden></div>
+         <div class="reader-body">
+           <div role="status" id="page-state"></div>
+           <img id="page-image" hidden alt="">
+         </div>
+         <div class="reader-bar reader-controls">
+           <button id="prev" type="button" aria-label="Previous page">←</button>
+           <span id="page-number"></span>
+           <input id="jump-page" class="jump-input" type="number" min="1" aria-label="Jump to page" placeholder="#">
+           <button id="next" type="button" aria-label="Next page">→</button>
+           <button id="cited" type="button" ${citedPage ? "" : "hidden"}>Cited page</button>
+           <button id="zoom" type="button" aria-pressed="false">Zoom</button>
+           <button id="rotate" type="button" aria-label="Rotate page 90 degrees">Rotate 90°</button>
+           <button id="save-page" type="button">Save PDF page</button>
+         </div>
+         ${ref?.snippet ? '<details><summary>Quoted passage</summary><span></span></details>' : ""}
+       </div>
+       <div class="reader-divider no-print" id="readerDivider" role="separator" aria-orientation="vertical" aria-label="Resize reader panels" tabindex="0"></div>
+       <aside class="reader-side-pane no-print">
+         <div class="reader-side-tabs" role="tablist" aria-label="Assistant and notes">
+           <button type="button" role="tab" data-side-tab="chat" class="${initialSideTab === "chat" ? "active" : ""}" aria-selected="${initialSideTab === "chat"}">Chat</button>
+           <button type="button" role="tab" data-side-tab="notes" class="${initialSideTab === "notes" ? "active" : ""}" aria-selected="${initialSideTab === "notes"}">Notes</button>
+         </div>
+         <div class="reader-side-content" data-tab-panel="chat" ${initialSideTab === "chat" ? "" : "hidden"}>
+           <div class="row"><strong>Ask this PDF</strong><button type="button" class="plain" id="readerOpenFullChat">Open full chat</button></div>
+           <div class="reader-quick-chips">
+             <button type="button" data-qprompt="Explain this passage simply">Explain</button>
+             <button type="button" data-qprompt="Summarize the key points on this page">Summarize</button>
+             <button type="button" data-qprompt="List important numbers, dates or facts">Key facts</button>
+           </div>
+           <div id="readerChatLog" class="reader-chat-log" aria-live="polite">
+             <p class="sub m-0">Ask a question about ${esc(docName)} while reading.</p>
+           </div>
+           <form id="readerAskForm" class="reader-ask-form">
+             <input id="readerAskInput" placeholder="Ask about this document or passage…" maxlength="1200" required>
+             <button type="submit" class="primary">Ask</button>
+           </form>
+         </div>
+         <div class="reader-side-content" data-tab-panel="notes" ${initialSideTab === "notes" ? "" : "hidden"}>
+           <div class="row"><strong>Notes &amp; Bookmarks</strong><button type="button" id="quickBookmark">★ Bookmark page</button></div>
+           <form id="annForm">
+             <div class="options">
+               <div><label for="annKind">Type</label><select id="annKind"><option value="note">Note</option><option value="bookmark">Bookmark</option><option value="saved_passage">Saved passage</option></select></div>
+               <div><label for="annPage">Page</label><input id="annPage" type="number" min="1" value="${page}"></div>
+             </div>
+             <label for="annContent">Text</label>
+             <textarea id="annContent" rows="2" maxlength="2000" placeholder="Add a note or paste a passage…"></textarea>
+             <button type="submit" class="primary mt-2">Save note</button>
+           </form>
+           <div id="annList" aria-live="polite"><p class="sub">Loading notes…</p></div>
+         </div>
+       </aside>
+     </div>`;
   document.body.append(dialog);
-  dialog.querySelector("details span").textContent = ref.snippet;
-  $("source-title").textContent = ref.document;
-  const image = $("page-image"),
-    state = $("page-state");
-  let page = ref.page,
-    count = page,
-    url = "";
+  if (ref?.snippet) dialog.querySelector("details span").textContent = ref.snippet;
+  dialog.querySelector("#source-title").textContent = docName;
+  const workspaceEl = dialog.querySelector("#readerWorkspace");
+  const image = dialog.querySelector("#page-image"),
+    state = dialog.querySelector("#page-state");
+  function setSplitClass(cls) {
+    workspaceEl.classList.remove("split-40", "split-50", "split-60", "split-70", "split-80");
+    workspaceEl.classList.add(cls);
+    dialog.querySelectorAll(".preset-btns button").forEach((b) => {
+      const on = b.dataset.split === cls;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+  }
+  dialog.querySelectorAll(".preset-btns button").forEach((b) => {
+    b.onclick = () => setSplitClass(b.dataset.split);
+  });
+  const divider = dialog.querySelector("#readerDivider");
+  const snapClasses = ["split-40", "split-50", "split-60", "split-70", "split-80"];
+  const snapPcts = [40, 50, 60, 70, 80];
+  let dragging = false;
+  divider.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    divider.setPointerCapture(e.pointerId);
+  });
+  divider.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rect = workspaceEl.getBoundingClientRect();
+    const pctLeft = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    let best = 1, bestDiff = Infinity;
+    snapPcts.forEach((v, i) => {
+      const diff = Math.abs(v - pctLeft);
+      if (diff < bestDiff) { bestDiff = diff; best = i; }
+    });
+    setSplitClass(snapClasses[best]);
+  });
+  divider.addEventListener("pointerup", () => { dragging = false; });
+  divider.addEventListener("keydown", (e) => {
+    const idx = snapClasses.findIndex((c) => workspaceEl.classList.contains(c));
+    if (e.key === "ArrowLeft") setSplitClass(snapClasses[Math.max(0, (idx === -1 ? 1 : idx) - 1)]);
+    if (e.key === "ArrowRight") setSplitClass(snapClasses[Math.min(snapClasses.length - 1, (idx === -1 ? 1 : idx) + 1)]);
+  });
+  function setSideTab(tab) {
+    dialog.querySelectorAll("[data-side-tab]").forEach((b) => {
+      const on = b.dataset.sideTab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    dialog.querySelectorAll("[data-tab-panel]").forEach((p) => {
+      p.hidden = p.dataset.tabPanel !== tab;
+    });
+  }
+  dialog.querySelectorAll("[data-side-tab]").forEach((b) => {
+    b.onclick = () => setSideTab(b.dataset.sideTab);
+  });
+  dialog.querySelectorAll("[data-mobile-pane]").forEach((b) => {
+    b.onclick = () => {
+      const pane = b.dataset.mobilePane;
+      workspaceEl.dataset.pane = pane;
+      dialog.querySelectorAll("[data-mobile-pane]").forEach((x) => {
+        const on = x.dataset.mobilePane === pane;
+        x.classList.toggle("active", on);
+        x.setAttribute("aria-selected", String(on));
+      });
+      if (pane === "chat" || pane === "notes") setSideTab(pane);
+    };
+  });
   function path(n, type, highlight = true) {
     const params = new URLSearchParams({ format: type });
-    if (highlight && n === ref.page) {
+    if (highlight && ref && n === ref.page) {
       params.set("chunk_id", ref.chunk_id);
       params.set("offset", ref.offset);
       params.set("length", Array.from(ref.snippet).length);
     }
-    return "documents/" + ref.document_id + "/pages/" + n + "?" + params;
+    return "documents/" + docId + "/pages/" + n + "?" + params;
   }
   function buttons(busy) {
-    $("prev").disabled = busy || page <= 1;
-    $("next").disabled = busy || page >= count;
-    $("cited").disabled = busy || page === ref.page;
-    $("save-page").disabled = busy || image.hidden;
-    $("zoom").disabled = busy || image.hidden;
+    dialog.querySelector("#prev").disabled = busy || page <= 1;
+    dialog.querySelector("#next").disabled = busy || page >= count;
+    dialog.querySelector("#cited").disabled = busy || !citedPage || page === citedPage;
+    dialog.querySelector("#save-page").disabled = busy || image.hidden;
+    dialog.querySelector("#zoom").disabled = busy || image.hidden;
+    dialog.querySelector("#rotate").disabled = busy || image.hidden;
+  }
+  function persistOpen(n) {
+    api("documents/" + docId + "/open", "POST", { last_page: n }).catch(() => {});
   }
   async function load(n) {
+    n = Math.max(1, Math.min(count, Number(n) || 1));
     buttons(true);
     state.textContent = "Opening page " + n + "…";
-    // A slow scan can display the authorized page before OCR finishes.
     let settled = false;
-    const preview = n === ref.page && setTimeout(async () => {
+    const isCited = Boolean(ref && n === ref.page);
+    const preview = isCited && setTimeout(async () => {
       if (settled || !dialog.open || view !== viewVersion) return;
       try {
         const response = await api(path(n, "image", false), "GET", null, true, false);
@@ -812,22 +1947,24 @@ function openCitation(ref) {
         if (settled || !dialog.open || view !== viewVersion) return;
         if (url) URL.revokeObjectURL(url);
         image.src = url = URL.createObjectURL(blob);
-        image.alt = ref.document + ", page " + n;
+        image.alt = docName + ", page " + n;
         image.hidden = false;
         page = n;
-        count = Number(response.headers.get("X-Page-Count"));
-        $("page-number").textContent = page + " / " + count;
+        count = Number(response.headers.get("X-Page-Count")) || count;
+        dialog.querySelector("#page-number").textContent = page + " / " + count;
+        dialog.querySelector("#jump-page").value = String(page);
+        dialog.querySelector("#jump-page").max = String(count);
+        dialog.querySelector("#annPage").value = String(page);
         state.textContent = "Locating the highlighted passage\u2026";
       } catch { /* Primary request reports any error. */ }
     }, 450);
     try {
-      // Keep only the last rendered citation in this view, never in persistent storage.
-      const reuse = n === ref.page && recentPage?.ref === ref &&
+      const reuse = isCited && recentPage?.ref === ref &&
         recentPage.view === view && performance.now() < recentPage.expires;
-      const response = reuse ? recentPage : await api(path(n, "image"), "GET", null, true);
+      const response = reuse ? recentPage : await api(path(n, "image", isCited), "GET", null, true);
       const blob = reuse ? response.image : await response.blob();
       if (!dialog.open || view !== viewVersion) return;
-      if (!reuse && n === ref.page && blob.size <= 4 * 1024 * 1024 &&
+      if (!reuse && isCited && blob.size <= 4 * 1024 * 1024 &&
           response.headers.get("X-Highlighted") === "1") {
         recentPage = { ref, view, image: blob, headers: response.headers, expires: performance.now() + 60000 };
         setTimeout(() => {
@@ -838,19 +1975,18 @@ function openCitation(ref) {
       image.src = url = URL.createObjectURL(blob);
       image.hidden = false;
       page = n;
-      count = Number(response.headers.get("X-Page-Count"));
-      $("page-number").textContent = page + " / " + count;
-      const marked = response.headers.get("X-Highlighted") === "1";
-      image.alt =
-        ref.document +
-        ", page " +
-        page +
-        (marked ? ". Highlighted passage: " + ref.snippet : "");
-      state.textContent =
-        page === ref.page && !marked
-          ? "The exact highlight is unavailable. See the quoted passage below."
-          : "";
+      count = Number(response.headers.get("X-Page-Count")) || count;
+      dialog.querySelector("#page-number").textContent = page + " / " + count;
+      dialog.querySelector("#jump-page").value = String(page);
+      dialog.querySelector("#jump-page").max = String(count);
+      dialog.querySelector("#annPage").value = String(page);
+      const marked = isCited && response.headers.get("X-Highlighted") === "1";
+      image.alt = docName + ", page " + page + (marked ? ". Highlighted passage: " + ref.snippet : "");
+      state.textContent = isCited && !marked
+        ? "The exact highlight is unavailable. See the quoted passage below."
+        : "";
       image.parentNode.scrollTo(0, 0);
+      persistOpen(page);
     } catch (error) {
       state.textContent = error.message;
     } finally {
@@ -859,23 +1995,205 @@ function openCitation(ref) {
       if (dialog.open) buttons(false);
     }
   }
-  $("dismiss").onclick = () => dialog.close();
+  async function loadAnnotations() {
+    const box = dialog.querySelector("#annList");
+    try {
+      const res = await api("annotations?document_id=" + encodeURIComponent(docId));
+      const items = Array.isArray(res) ? res : (res.items || []);
+      if (!dialog.open) return;
+      box.replaceChildren();
+      if (!items.length) {
+        box.innerHTML = '<p class="sub">No notes or bookmarks yet.</p>';
+        return;
+      }
+      for (const a of items) {
+        const card = document.createElement("div");
+        card.className = "ann-card";
+        const head = document.createElement("div");
+        head.className = "row";
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = a.kind || "note";
+        const pNum = Number(a.page_number || a.page || 1);
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.className = "plain";
+        jump.textContent = "Page " + pNum;
+        jump.onclick = () => load(pNum);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "plain danger";
+        del.textContent = "Delete";
+        del.onclick = () => run(async () => {
+          await api("annotations/" + encodeURIComponent(a.id), "DELETE");
+          await loadAnnotations();
+        }, del);
+        head.append(badge, jump, del);
+        card.append(head);
+        if (a.content || a.note || a.snippet) {
+          const p = document.createElement("p");
+          p.textContent = a.content || a.note || a.snippet;
+          card.append(p);
+        }
+        box.append(card);
+      }
+    } catch {
+      if (dialog.open) box.innerHTML = '<p class="sub">Notes are unavailable for this document.</p>';
+    }
+  }
+  dialog.querySelector("#annForm").onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const kind = dialog.querySelector("#annKind").value;
+      const page_number = Math.max(1, Number(dialog.querySelector("#annPage").value) || page);
+      const content = dialog.querySelector("#annContent").value.trim() || (kind === "bookmark" ? "Bookmarked page " + page_number : "");
+      if (!content && kind !== "bookmark") throw Error("Enter note text first.");
+      await api("annotations", "POST", {
+        document_id: docId,
+        page_number,
+        kind,
+        content,
+        quote: kind === "saved_passage" && ref?.snippet ? ref.snippet.slice(0, 1900) : "",
+      });
+      dialog.querySelector("#annContent").value = "";
+      await loadAnnotations();
+      notify("Saved " + kind.replace("_", " ") + ".");
+    });
+  };
+  dialog.querySelector("#quickBookmark").onclick = () => run(async () => {
+    await api("annotations", "POST", { document_id: docId, page_number: page, kind: "bookmark", content: "Bookmarked page " + page, quote: "" });
+    await loadAnnotations();
+    notify("Bookmarked page " + page + ".");
+  });
+  dialog.querySelector("#docSearchForm").onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const q = dialog.querySelector("#docSearchInput").value.trim();
+      const box = dialog.querySelector("#docSearchResults");
+      if (!q) { box.hidden = true; return; }
+      box.hidden = false;
+      box.textContent = "Searching document…";
+      try {
+        const res = await api("documents/" + encodeURIComponent(docId) + "/search?q=" + encodeURIComponent(q));
+        const hits = Array.isArray(res) ? res : (res.items || res.results || []);
+        box.replaceChildren();
+        if (!hits.length) {
+          box.textContent = "No matches found in this PDF.";
+          return;
+        }
+        for (const hit of hits) {
+          const hitPage = Number(hit.page_number || hit.page || hit.page_start || 1);
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "reader-search-hit";
+          b.innerHTML = `<span class="badge">p. ${hitPage}</span> ${esc((hit.snippet || hit.content || "").slice(0, 140))}`;
+          b.onclick = () => load(hitPage);
+          box.append(b);
+        }
+      } catch (err) {
+        box.textContent = err.message || "Search unavailable.";
+      }
+    });
+  };
+  dialog.querySelector("#readerOpenFullChat").onclick = () => {
+    dialog.close();
+    run(() => chat(docId, miniCid));
+  };
+  async function askInReader(questionText) {
+    const q = questionText.trim();
+    if (!q) return;
+    const log = dialog.querySelector("#readerChatLog");
+    if (log.querySelector("p.sub")) log.replaceChildren();
+    const userEl = document.createElement("div");
+    userEl.className = "reader-chat-msg user";
+    userEl.textContent = q;
+    const ansEl = document.createElement("div");
+    ansEl.className = "reader-chat-msg md-body";
+    ansEl.textContent = "Thinking…";
+    log.append(userEl, ansEl);
+    ansEl.scrollIntoView({ block: "end" });
+    let text = "";
+    try {
+      const response = await api("chat", "POST", {
+        document_id: docId,
+        conversation_id: miniCid || null,
+        question: q,
+        question_language: "Original",
+        search_translation: null,
+        language: me?.preferences?.language || "English",
+        beginner: Boolean(me?.preferences?.beginner),
+      }, true);
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.error) throw Object.assign(Error(event.error), { status: event.status });
+          if (event.delta) {
+            text += event.delta;
+            ansEl.textContent = text;
+          }
+          if (event.conversation_id) miniCid = event.conversation_id;
+          if (Array.isArray(event.citations) && text) renderMarkdownSafe(ansEl, text, event.citations);
+        }
+      }
+      if (!text) ansEl.textContent = "No answer returned.";
+    } catch (err) {
+      ansEl.textContent = err.message;
+      limitPrompt(err);
+    }
+  }
+  dialog.querySelector("#readerAskForm").onsubmit = (e) => {
+    e.preventDefault();
+    const input = dialog.querySelector("#readerAskInput");
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    run(() => askInReader(q));
+  };
+  dialog.querySelectorAll("[data-qprompt]").forEach((b) => {
+    b.onclick = () => {
+      const snippet = ref?.snippet ? ` Passage: "${ref.snippet.slice(0, 260)}"` : ` (focus on page ${page})`;
+      run(() => askInReader(b.dataset.qprompt + snippet));
+    };
+  });
+  dialog.querySelector("#dismiss").onclick = () => dialog.close();
   dialog.onclose = () => {
     if (url) URL.revokeObjectURL(url);
     dialog.remove();
   };
-  $("prev").onclick = () => load(page - 1);
-  $("next").onclick = () => load(page + 1);
-  $("cited").onclick = () => load(ref.page);
-  $("zoom").onclick = () =>
-    $("zoom").setAttribute(
+  dialog.querySelector("#prev").onclick = () => load(page - 1);
+  dialog.querySelector("#next").onclick = () => load(page + 1);
+  dialog.querySelector("#cited").onclick = () => citedPage && load(citedPage);
+  dialog.querySelector("#jump-page").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      load(Number(e.target.value));
+    }
+  });
+  dialog.querySelector("#jump-page").addEventListener("change", (e) => {
+    if (e.target.value) load(Number(e.target.value));
+  });
+  dialog.querySelector("#zoom").onclick = () =>
+    dialog.querySelector("#zoom").setAttribute(
       "aria-pressed",
       String(image.classList.toggle("enlarged")),
     );
-  $("save-page").onclick = async () => {
+  dialog.querySelector("#rotate").onclick = () => {
+    image.classList.remove("rot-90", "rot-180", "rot-270");
+    rotation = (rotation + 90) % 360;
+    if (rotation) image.classList.add("rot-" + rotation);
+  };
+  dialog.querySelector("#save-page").onclick = async () => {
     buttons(true);
     try {
-      const response = await api(path(page, "pdf"), "GET", null, true);
+      const response = await api(path(page, "pdf", Boolean(ref && page === ref.page)), "GET", null, true);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(await response.blob());
       a.download = "DocuMind-page-" + page + ".pdf";
@@ -889,6 +2207,7 @@ function openCitation(ref) {
   };
   dialog.showModal();
   load(page);
+  run(loadAnnotations);
 }
 function cite(ref, label) {
   const button = document.createElement("button");
@@ -994,31 +2313,167 @@ async function translateQuote(el, text, language, refs = []) {
   }
 }
 
+function appendInlineSafe(parent, text, refs = []) {
+  const tokens = String(text ?? "").split(/(\[\d{1,2}\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
+  for (const part of tokens) {
+    if (!part) continue;
+    if (/^\[\d{1,2}\]$/.test(part)) {
+      const ref = refs.find((r) => "[" + r.number + "]" === part);
+      parent.append(ref?.chunk_id ? cite(ref, part) : document.createTextNode(part));
+    } else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) {
+      const strong = document.createElement("strong");
+      appendInlineSafe(strong, part.slice(2, -2), refs);
+      parent.append(strong);
+    } else if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = part.slice(1, -1);
+      parent.append(code);
+    } else if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) {
+      const em = document.createElement("em");
+      em.textContent = part.slice(1, -1);
+      parent.append(em);
+    } else {
+      parent.append(document.createTextNode(part));
+    }
+  }
+}
+function renderMarkdownSafe(el, text, refs = []) {
+  el.replaceChildren();
+  const lines = String(text ?? "").split(/\r?\n/);
+  let i = 0;
+  const parseCells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      i++;
+      const codeLines = [];
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.append(code);
+      el.append(pre);
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+      const headers = parseCells(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+        bodyRows.push(parseCells(lines[i]));
+        i++;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "grid-scroll";
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const h of headers) {
+        const th = document.createElement("th");
+        appendInlineSafe(th, h, refs);
+        hr.append(th);
+      }
+      thead.append(hr);
+      table.append(thead);
+      const tbody = document.createElement("tbody");
+      for (const r of bodyRows) {
+        const tr = document.createElement("tr");
+        for (let c = 0; c < headers.length; c++) {
+          const td = document.createElement("td");
+          appendInlineSafe(td, r[c] ?? "", refs);
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      wrap.append(table);
+      el.append(wrap);
+      continue;
+    }
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (heading) {
+      const h = document.createElement("h3");
+      appendInlineSafe(h, heading[1], refs);
+      el.append(h);
+      i++;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        appendInlineSafe(li, lines[i].replace(/^\s*[-*]\s+/, ""), refs);
+        ul.append(li);
+        i++;
+      }
+      el.append(ul);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const ol = document.createElement("ol");
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        appendInlineSafe(li, lines[i].replace(/^\s*\d+[.)]\s+/, ""), refs);
+        ol.append(li);
+        i++;
+      }
+      el.append(ol);
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    const p = document.createElement("p");
+    appendInlineSafe(p, line, refs);
+    el.append(p);
+    i++;
+  }
+}
+function draftKey(cid, did) {
+  return "documind-draft:" + (cid || "new") + ":" + (did || "all");
+}
 async function chat(
   did = "",
   cid = "",
   follow = [],
-  lang = "English",
-  simple = false,
+  lang = null,
+  simple = null,
   translateLatest = false,
   sourceLang = "Original",
   draftInput = null,
   saved = null,
 ) {
+  lang = lang ?? me?.preferences?.language ?? "English";
+  simple = simple ?? Boolean(me?.preferences?.beginner);
   const view = ++viewVersion;
-  const [ready, allThreads, messages] = saved || await Promise.all([
-    sources(view, "Chat"), api("chat"), cid ? api("chat/" + cid) : [],
-  ]);
+  const [ready, allThreads, messages, chatFoldersRes] = saved
+    ? [...saved, []]
+    : await Promise.all([
+        sources(view, "Chat"),
+        api("chat"),
+        cid ? api("chat/" + cid) : [],
+        api("folders?kind=chat").catch(() => []),
+      ]);
   if (!ready) return;
   if (view !== viewVersion) return;
-  const selected = allThreads.find(t => t.id === cid);
+  cachedThreads = Array.isArray(allThreads) ? allThreads : [];
+  let chatFolders = Array.isArray(chatFoldersRes) ? chatFoldersRes : (chatFoldersRes?.items || []);
+  let activeChatFolder = "";
+  let showingSavedAnswers = false;
+  const selected = cachedThreads.find((t) => t.id === cid);
   const icons = {
     edit: "M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z",
     chat: "M21 11a9 9 0 0 1-9 9H3l2-4a9 9 0 1 1 16-5z",
     menu: "M3 6h18M3 12h18M3 18h18",
     send: "M12 20V4M5 11l7-7 7 7",
+    pin: "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z",
   };
-  const icon = key => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
+  const icon = (key) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
   show(
     "Chat",
     `<div class="chat-layout">
@@ -1026,7 +2481,9 @@ async function chat(
       <div class="row"><strong>Chats</strong><button id="closeHistory" aria-label="Close chats">×</button></div>
       <button class="primary" id="newChat">＋ New chat</button>
       <input type="search" placeholder="Search chats" aria-label="Search chats" id="findChat">
-      <h2>Recent conversations</h2><div id="recent"></div>
+      <button type="button" id="savedAnswersBtn" class="saved-filter-btn">★ Saved answers</button>
+      <div id="chatFolderBar" class="chat-folder-bar" aria-label="Chat folders"></div>
+      <h2 id="historyHeading">Conversations</h2><div id="recent"></div>
     </aside>
     <dialog class="no-print" id="renameDialog" aria-labelledby="renameHeading">
       <form id="renameForm"><h2 id="renameHeading">Rename chat</h2>
@@ -1037,6 +2494,7 @@ async function chat(
     <div class="chat-top">
       <button id="openHistory" aria-expanded="false" aria-controls="history">${icon("menu")} Chats</button>
       <h1 id="chatTitle">${esc(selected?.title || "New chat")}</h1>
+      ${cid ? `<button type="button" id="pinCurrentChat" title="${selected?.is_pinned ? "Unpin chat" : "Pin chat"}">${icon("pin")} ${selected?.is_pinned ? "Unpin" : "Pin"}</button>` : ""}
       ${cid ? `<button id="renameChat">${icon("edit")} Rename</button>` : ""}
       <div class="actions" id="exports"></div>
       ${cid ? '<button class="danger" id="deleteChat">Delete chat</button>' : ""}
@@ -1047,17 +2505,26 @@ async function chat(
    lang,
  )}</select></div></div>
  <details class="no-print" ${sourceLang !== "Original" ? "open" : ""}><summary>Search English PDFs in another language</summary>
- <label for="sourceLang">Question language</label><select id="sourceLang">${options([["Original", "Use original question"], ...Object.keys(translationCodes).map(l => [l, l])], sourceLang)}</select>
+ <label for="sourceLang">Question language</label><select id="sourceLang">${options([["Original", "Use original question"], ...Object.keys(translationCodes).map((l) => [l, l])], sourceLang)}</select>
  <div id="translationBox"><label for="translation">English search translation (optional)</label><input id="translation" maxlength="1200" placeholder="Leave blank for automatic translation"></div></details>
  <label class="no-print"><input type="checkbox" id="easy" ${simple ? "checked" : ""}> Explain like I’m a beginner</label>
  <div id="turns"></div><div class="actions" id="suggest"></div>
  <form class="ask" id="ask"><input id="question" aria-label="Question" placeholder="Ask a question about your sources" required maxlength="1200"><button type="submit" class="primary" aria-label="Send" title="Send">${icon("send")}</button></form></section></div>`,
   );
+  const qInput = $("question");
+  const dKey = draftKey(cid, did);
   if (draftInput) {
-    $("question").value = draftInput.value;
-    $("question").focus({ preventScroll: true });
+    qInput.value = draftInput.value;
+    qInput.focus({ preventScroll: true });
     $("ask").scrollIntoView({ block: "end" });
+  } else {
+    const savedDraft = sessionStorage.getItem(dKey);
+    if (savedDraft) qInput.value = savedDraft;
   }
+  qInput.addEventListener("input", () => {
+    if (qInput.value) sessionStorage.setItem(dKey, qInput.value);
+    else sessionStorage.removeItem(dKey);
+  });
   $("sourceLang").onchange = () => {
     $("translationBox").hidden = $("sourceLang").value === "Original";
     $("translation").value = "";
@@ -1074,7 +2541,7 @@ async function chat(
     if (e.key === "Escape") { e.preventDefault(); toggleHistory(false); return; }
     if (e.key !== "Tab") return;
     const targets = [...historyPanel.querySelectorAll("button:not(:disabled), input:not(:disabled), [tabindex='0']")]
-      .filter(el => el.getClientRects().length);
+      .filter((el) => el.getClientRects().length);
     const first = targets[0], last = targets[targets.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
@@ -1084,6 +2551,7 @@ async function chat(
     if (open) {
       closeMenu();
       closeAccountMenu();
+      closeNotifMenu();
     }
     for (const element of background) element.inert = open;
     historyPanel.classList.toggle("expanded", open);
@@ -1124,7 +2592,7 @@ async function chat(
     $("titleInput").select();
   }
   $("cancelRename").onclick = () => dialog.close();
-  $("titleInput").oninput = e => e.target.setCustomValidity("");
+  $("titleInput").oninput = (e) => e.target.setCustomValidity("");
   form("renameForm", async () => {
     const title = $("titleInput").value.trim();
     if (!title) {
@@ -1141,32 +2609,133 @@ async function chat(
     $("findChat").value = "";
     renderHistory();
   });
-  const names = new Map(docs.map(d => [d.id, d.filename]));
+  function renderChatFolders() {
+    const bar = $("chatFolderBar");
+    if (!bar) return;
+    bar.replaceChildren();
+    const allB = document.createElement("button");
+    allB.type = "button";
+    allB.className = !activeChatFolder ? "active" : "";
+    allB.textContent = "All";
+    allB.onclick = () => { activeChatFolder = ""; showingSavedAnswers = false; $("savedAnswersBtn").classList.remove("active"); renderChatFolders(); renderHistory(); };
+    bar.append(allB);
+    for (const f of chatFolders) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = activeChatFolder === f.id ? "active" : "";
+      b.textContent = f.name;
+      b.onclick = () => { activeChatFolder = f.id; showingSavedAnswers = false; $("savedAnswersBtn").classList.remove("active"); renderChatFolders(); renderHistory(); };
+      bar.append(b);
+    }
+    const addB = document.createElement("button");
+    addB.type = "button";
+    addB.textContent = "＋ Folder";
+    addB.onclick = () => run(async () => {
+      const name = prompt("New chat folder name:")?.trim();
+      if (!name) return;
+      const created = await api("folders", "POST", { name, kind: "chat" });
+      if (created?.id) chatFolders.push(created);
+      renderChatFolders();
+    });
+    bar.append(addB);
+  }
+  async function showSavedAnswers() {
+    showingSavedAnswers = !showingSavedAnswers;
+    $("savedAnswersBtn").classList.toggle("active", showingSavedAnswers);
+    if (!showingSavedAnswers) return chat(did, cid, follow, $("lang").value, $("easy").checked);
+    $("chatTitle").textContent = "Saved answers";
+    const turns = $("turns");
+    turns.innerHTML = '<p class="sub">Loading saved answers…</p>';
+    $("suggest").replaceChildren();
+    try {
+      const res = await api("messages/saved");
+      const items = Array.isArray(res) ? res : (res.items || []);
+      if (!showingSavedAnswers) return;
+      turns.replaceChildren();
+      if (!items.length) {
+        turns.innerHTML = '<div class="empty"><h3>No saved answers yet</h3><p>Click “Save” on any assistant answer to bookmark it here.</p></div>';
+        return;
+      }
+      for (const m of items) {
+        const el = document.createElement("article");
+        el.className = "assistant";
+        const label = document.createElement("b");
+        label.textContent = "DocuMind · Saved";
+        const body = document.createElement("div");
+        body.className = "md-body";
+        renderMarkdownSafe(body, m.content || "", m.citations || []);
+        const bar = document.createElement("div");
+        bar.className = "msg-toolbar no-print";
+        const unsave = document.createElement("button");
+        unsave.type = "button";
+        unsave.textContent = "Unsave";
+        unsave.onclick = () => run(async () => {
+          await api("messages/" + encodeURIComponent(m.id), "PATCH", { is_saved: false });
+          el.remove();
+          notify("Removed from saved answers.");
+        }, unsave);
+        bar.append(unsave);
+        el.append(label, body, bar);
+        turns.append(el);
+      }
+    } catch {
+      turns.innerHTML = '<div class="empty"><h3>Saved answers unavailable</h3><p>Try again later.</p></div>';
+    }
+  }
+  $("savedAnswersBtn").onclick = () => run(showSavedAnswers);
+  const names = new Map(docs.map((d) => [d.id, d.filename]));
   function renderHistory() {
     const list = $("recent");
     list.replaceChildren();
     const search = $("findChat").value.trim().toLowerCase();
     const counts = new Map();
-    for (const thread of allThreads) {
+    const filtered = cachedThreads
+      .filter((t) => {
+        if (activeChatFolder && t.folder_id !== activeChatFolder) return false;
+        const source = t.document_id ? names.get(t.document_id) || "PDF" : "All documents";
+        return (t.title + " " + source).toLowerCase().includes(search);
+      })
+      .sort((a, b) => Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned)));
+    for (const thread of filtered) {
       const source = thread.document_id ? names.get(thread.document_id) || "PDF" : "All documents";
       const key = JSON.stringify([thread.title, thread.document_id]);
       const index = (counts.get(key) || 0) + 1;
       counts.set(key, index);
-      if (!(thread.title + " " + source).toLowerCase().includes(search)) continue;
       const row = document.createElement("div");
       row.className = "thread-row" + (thread.id === cid ? " current" : "");
-      row.innerHTML = `<button class="open-thread">${icon("chat")}<span><strong>${esc(thread.title)}</strong><small>${esc(source)}${index > 1 ? " · " + index : ""}</small></span></button><button class="edit-thread" title="Rename chat" aria-label="Rename chat">${icon("edit")}</button>`;
+      row.innerHTML = `<button class="open-thread">${icon("chat")}<span><strong>${thread.is_pinned ? "📌 " : ""}${esc(thread.title)}</strong><small>${esc(source)}${index > 1 ? " · " + index : ""}</small></span></button>
+        <button type="button" class="pin-thread ${thread.is_pinned ? "pinned" : ""}" title="${thread.is_pinned ? "Unpin chat" : "Pin chat"}" aria-label="${thread.is_pinned ? "Unpin chat" : "Pin chat"}">${icon("pin")}</button>
+        <button class="edit-thread" title="Rename chat" aria-label="Rename chat">${icon("edit")}</button>`;
       const open = row.firstElementChild;
       open.title = thread.title;
       open.onclick = () => run(() => chat(thread.document_id || "", thread.id, [], $("lang").value, $("easy").checked), open);
-      row.lastElementChild.onclick = () => rename(thread);
+      const pinBtn = row.querySelector(".pin-thread");
+      pinBtn.onclick = () => run(async () => {
+        const nextPin = !thread.is_pinned;
+        await api("chat/" + thread.id, "PATCH", { is_pinned: nextPin });
+        thread.is_pinned = nextPin;
+        renderHistory();
+      }, pinBtn);
+      row.querySelector(".edit-thread").onclick = () => rename(thread);
       list.append(row);
     }
     if (!list.children.length) list.textContent = search ? "No matching chats" : "Your saved chats will appear here.";
   }
   $("findChat").oninput = renderHistory;
+  renderChatFolders();
   renderHistory();
-  if (selected) $("renameChat").onclick = () => rename(selected);
+  if (selected) {
+    $("renameChat").onclick = () => rename(selected);
+    if ($("pinCurrentChat")) {
+      click("pinCurrentChat", async () => {
+        const nextPin = !selected.is_pinned;
+        await api("chat/" + cid, "PATCH", { is_pinned: nextPin });
+        selected.is_pinned = nextPin;
+        $("pinCurrentChat").innerHTML = `${icon("pin")} ${nextPin ? "Unpin" : "Pin"}`;
+        renderHistory();
+      });
+    }
+  }
   if (cid) click("deleteChat", async () => {
     const button = $("deleteChat");
     if (!confirm("Permanently delete this conversation and its messages? The PDF will stay in your library.")) return;
@@ -1175,42 +2744,165 @@ async function chat(
   });
   $("doc").onchange = (e) => run(() => chat(e.target.value, "", [], $("lang").value, $("easy").checked));
   let report = "";
-  for (const m of messages) {
+  async function sendQuestion(questionText) {
+    const input = $("question");
+    const question = questionText.trim();
+    if (!question || input.dataset.sending) return;
+    input.dataset.sending = "1";
+    input.value = "";
+    sessionStorage.removeItem(dKey);
+    input.focus();
+    $("turns").querySelector(".empty")?.remove();
+    const language = $("lang").value,
+      questionLanguage = $("sourceLang").value,
+      beginner = $("easy").checked;
+    const reqStart = performance.now();
+    $("turns").insertAdjacentHTML(
+      "beforeend",
+      '<article class="user">' +
+        esc(question) +
+        '</article><article id="answer">Finding passages…</article>',
+    );
+    const answer = $("answer");
+    answer.scrollIntoView();
+    let text = "",
+      next = cid,
+      translateLatestFlag = false,
+      suggestions = [],
+      committed = null;
+    try {
+      const response = await api(
+        "chat",
+        "POST",
+        {
+          document_id: did || null,
+          conversation_id: cid || null,
+          question,
+          question_language: questionLanguage,
+          search_translation: await searchTranslation(question, questionLanguage),
+          language,
+          beginner,
+        },
+        true,
+      );
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.error)
+            throw Object.assign(Error(event.error), { status: event.status });
+          if (event.delta) {
+            text += event.delta;
+            answer.textContent = text;
+          }
+          if (event.conversation_id) next = event.conversation_id;
+          if (event.translate_from === "en") translateLatestFlag = true;
+          if (event.followups) suggestions = event.followups;
+          if (Array.isArray(event.citations)) committed = event;
+        }
+      }
+      if (!text) throw Error("The model returned an empty response.");
+      const latencyMs = Math.round(performance.now() - reqStart);
+      if (answer.isConnected) {
+        const savedTurn = committed && next ? [
+          true,
+          [selected || { id: next, document_id: did || null, title: committed.title || question.slice(0, 70) },
+            ...cachedThreads.filter((t) => t.id !== next)],
+          [...messages, { role: "user", content: question },
+            { id: committed.message_id || null, role: "assistant", content: text, citations: committed.citations, latency_ms: committed.latency_ms ?? latencyMs }],
+        ] : null;
+        await chat(did, next, suggestions, language, beginner, translateLatestFlag, questionLanguage, input, savedTurn);
+      }
+    } catch (err) {
+      answer.textContent = err.message;
+      answer.removeAttribute("id");
+      if (!input.value && !text) input.value = question;
+      limitPrompt(err);
+    } finally {
+      delete input.dataset.sending;
+    }
+  }
+  for (let idx = 0; idx < messages.length; idx++) {
+    const m = messages[idx];
     const el = document.createElement("article");
     el.className = m.role;
-    el.innerHTML =
-      "<b>" + (m.role === "user" ? "You" : "DocuMind") + "</b><br>";
+    const who = document.createElement("b");
+    who.textContent = m.role === "user" ? "You" : "DocuMind";
+    el.append(who);
     const refs = m.citations || [];
-    for (const piece of m.content.split(/(\[\d{1,2}\])/g)) {
-      const ref =
-        m.role === "assistant" &&
-        refs.find((r) => "[" + r.number + "]" === piece);
-      el.append(
-        ref?.chunk_id ? cite(ref, piece) : document.createTextNode(piece),
-      );
+    if (m.role === "assistant") {
+      const md = document.createElement("div");
+      md.className = "md-body";
+      renderMarkdownSafe(md, m.content, refs);
+      el.append(md);
+    } else {
+      el.append(document.createElement("br"), document.createTextNode(m.content));
     }
     report += "## " + m.role + "\n\n" + m.content + "\n\n";
-    for (const ref of m.citations || []) {
-      const label =
-        "[" + ref.number + "] " + ref.document + " · p. " + ref.page;
+    for (const ref of refs) {
+      const label = "[" + ref.number + "] " + ref.document + " · p. " + ref.page;
       const block = document.createElement("details");
       const heading = document.createElement("summary");
       heading.textContent = label;
       block.append(heading, document.createTextNode(ref.snippet));
       if (ref.chunk_id && ref.document_id) {
-        block.append(
-          document.createElement("br"),
-          cite(ref, "View highlighted page ↗"),
-        );
+        block.append(document.createElement("br"), cite(ref, "View highlighted page ↗"));
       }
       el.append(block);
       report += label + "\n" + ref.snippet + "\n\n";
     }
     if (m.role === "assistant") {
+      const toolbar = document.createElement("div");
+      toolbar.className = "msg-toolbar no-print";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(m.content);
+          copyBtn.textContent = "Copied";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+        } catch {
+          notify("Could not copy to clipboard.");
+        }
+      };
+      toolbar.append(copyBtn);
+      if (m.id) {
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = m.is_saved ? "is-active" : "";
+        saveBtn.textContent = m.is_saved ? "★ Saved" : "☆ Save";
+        saveBtn.setAttribute("aria-pressed", String(Boolean(m.is_saved)));
+        saveBtn.onclick = () => run(async () => {
+          const nextSave = !m.is_saved;
+          await api("messages/" + encodeURIComponent(m.id), "PATCH", { is_saved: nextSave });
+          m.is_saved = nextSave;
+          saveBtn.classList.toggle("is-active", nextSave);
+          saveBtn.textContent = nextSave ? "★ Saved" : "☆ Save";
+          saveBtn.setAttribute("aria-pressed", String(nextSave));
+        }, saveBtn);
+        toolbar.append(saveBtn);
+      }
+      const prevUser = [...messages.slice(0, idx)].reverse().find((x) => x.role === "user");
+      if (prevUser) {
+        const regenBtn = document.createElement("button");
+        regenBtn.type = "button";
+        regenBtn.textContent = "Regenerate";
+        regenBtn.onclick = () => run(() => sendQuestion(prevUser.content), regenBtn);
+        toolbar.append(regenBtn);
+      }
       if ("speechSynthesis" in window) {
         const speak = document.createElement("button");
         speak.type = "button";
-        speak.className = "plain no-print";
         speak.textContent = "Read aloud";
         speak.onclick = () => {
           window.speechSynthesis.cancel();
@@ -1228,8 +2920,37 @@ async function chat(
           speak.textContent = "Stop reading";
           window.speechSynthesis.speak(utter);
         };
-        el.append(speak);
+        toolbar.append(speak);
       }
+      if (m.id) {
+        const up = document.createElement("button");
+        up.type = "button";
+        up.textContent = "👍";
+        up.setAttribute("aria-label", "Helpful answer");
+        up.className = m.feedback === "up" || m.feedback === 1 ? "is-active" : "";
+        const down = document.createElement("button");
+        down.type = "button";
+        down.textContent = "👎";
+        down.setAttribute("aria-label", "Unhelpful answer");
+        down.className = m.feedback === "down" || m.feedback === -1 ? "is-active" : "";
+        const setFb = (val) => run(async () => {
+          const nextFb = m.feedback === val ? null : val;
+          await api("messages/" + encodeURIComponent(m.id), "PATCH", { feedback: nextFb });
+          m.feedback = nextFb;
+          up.classList.toggle("is-active", nextFb === "up");
+          down.classList.toggle("is-active", nextFb === "down");
+        });
+        up.onclick = () => setFb("up");
+        down.onclick = () => setFb("down");
+        toolbar.append(up, down);
+      }
+      if (m.latency_ms != null && Number(m.latency_ms) > 0) {
+        const lat = document.createElement("span");
+        lat.className = "latency-badge";
+        lat.textContent = (Number(m.latency_ms) / 1000).toFixed(1) + "s";
+        toolbar.append(lat);
+      }
+      el.append(toolbar);
       if (translateLatest && m === messages.at(-1))
         translateQuote(el, m.content, lang, refs);
       else if ("Translator" in window) {
@@ -1268,110 +2989,10 @@ async function chat(
     };
     $("suggest").append(b);
   }
-  form("ask", async () => {
-    const input = $("question");
-    const question = input.value.trim();
-    if (!question || input.dataset.sending) return;
-    input.dataset.sending = "1";
-    input.value = "";
-    input.focus();
-    $("turns").querySelector(".empty")?.remove();
-    const language = $("lang").value,
-      questionLanguage = $("sourceLang").value,
-      beginner = $("easy").checked;
-    $("turns").insertAdjacentHTML(
-      "beforeend",
-      '<article class="user">' +
-        esc(question) +
-        '</article><article id="answer">Finding passages…</article>',
-    );
-    const answer = $("answer");
-    answer.scrollIntoView();
-    let text = "",
-      next = cid,
-      translateLatest = false,
-      suggestions = [],
-      committed = null;
-    try {
-      const response = await api(
-        "chat",
-        "POST",
-        {
-          document_id: did || null,
-          conversation_id: cid || null,
-          question,
-          question_language: questionLanguage,
-          search_translation: await searchTranslation(question, questionLanguage),
-          language,
-          beginner,
-        },
-        true,
-      );
-      const reader = response.body
-        .pipeThrough(new TextDecoderStream())
-        .getReader();
-      let buffer = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += value;
-        const lines = buffer.split("\n");
-        buffer = lines.pop();
-        for (const line of lines) {
-          if (!line) continue;
-          const event = JSON.parse(line);
-          if (event.error)
-            throw Object.assign(Error(event.error), { status: event.status });
-          if (event.delta) {
-            text += event.delta;
-            answer.textContent = text;
-          }
-          if (event.conversation_id) next = event.conversation_id;
-          if (event.translate_from === "en") translateLatest = true;
-          if (event.followups) suggestions = event.followups;
-          if (Array.isArray(event.citations)) committed = event;
-        }
-      }
-      if (!text) throw Error("The model returned an empty response.");
-      if (answer.isConnected) {
-        // The final event follows the database commit. Use it instead of refetching
-        // the library, history and every message after each answer.
-        const savedTurn = committed && next ? [
-          true,
-          [selected || { id: next, document_id: did || null, title: committed.title || question.slice(0, 70) },
-            ...allThreads.filter(t => t.id !== next)],
-          [...messages, { role: "user", content: question },
-            { role: "assistant", content: text, citations: committed.citations }],
-        ] : null;
-        await chat(did, next, suggestions, language, beginner, translateLatest, questionLanguage, input, savedTurn);
-      }
-    } catch (err) {
-      answer.textContent = err.message;
-      answer.removeAttribute("id");
-      if (!input.value && !text) input.value = question;
-      limitPrompt(err);
-    } finally {
-      delete input.dataset.sending;
-    }
-  });
+  form("ask", () => sendQuestion($("question").value));
 }
 function displaySummary(el, text) {
-  // Render headings, emphasis and bullets only. PDF-derived HTML stays inert.
-  el.replaceChildren();
-  for (const line of text.split(/\r?\n/)) {
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    const block = document.createElement(heading ? "h3" : "div");
-    const body = heading ? heading[1] : line.replace(/^\s*[-*]\s+/, "• ");
-    if (!body) block.append(document.createElement("br"));
-    for (const part of body.split(/(\*\*[^*]+\*\*)/g)) {
-      if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) {
-        const bold = document.createElement("strong");
-        bold.textContent = part.slice(2, -2);
-        block.append(bold);
-      } else block.append(part);
-    }
-    el.append(block);
-  }
+  renderMarkdownSafe(el, text, []);
 }
 async function summaries(did) {
   const view = ++viewVersion;
@@ -2008,15 +3629,106 @@ function settings() {
   main.querySelector("h1").focus();
 }
 function profile(proof = null) {
+  const prefs = me?.preferences || {};
+  const initChar = Array.from(me?.name?.trim() || me?.email || "?")[0].toUpperCase();
   show(
     "Profile",
-    `<div class="panel" id="profile"><h1 tabindex="-1">Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p></div>
- <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
- <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
- <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
- <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
- <button class="danger" type="submit">Permanently delete account</button></form></details>`,
+    `<div class="profile-section">
+       <div class="panel" id="profile">
+         <h1 tabindex="-1">Profile</h1>
+         <div class="profile-avatar-row">
+           <div class="profile-avatar-box" id="profileAvatarPreview">${esc(initChar)}</div>
+           <div>
+             <div class="actions">
+               <label for="avatarInput" class="m-0"><input type="file" id="avatarInput" accept="image/png,image/jpeg,image/webp" hidden><span class="cat-badge">Upload photo</span></label>
+               <button type="button" id="removeAvatar">Remove photo</button>
+             </div>
+             <small>PNG, JPEG or WEBP · max 100 KB</small>
+           </div>
+         </div>
+         <p class="sub m-0">${esc(me.email)} · ${esc(me.role)}</p>
+         <form id="profileForm">
+           <label for="profileName">Display name</label>
+           <input id="profileName" required maxlength="80" value="${esc(me.name || "")}">
+           <label for="prefLang">Default answer language</label>
+           <select id="prefLang">${options(["English", ...Object.keys(translationCodes)].map((l) => [l, l]), prefs.language || "English")}</select>
+           <label class="check-label"><input type="checkbox" id="prefBeginner" ${prefs.beginner ? "checked" : ""}> Explain answers like I’m a beginner by default</label>
+           <div class="actions mt-3"><button type="submit" class="primary">Save profile</button></div>
+           <p id="profileStatus" role="status" class="sub m-0 mt-2"></p>
+         </form>
+       </div>
+       <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
+         <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+         <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
+         <label for="confirmDelete">Type DELETE to confirm</label><input required pattern="DELETE" autocomplete="off" id="confirmDelete">
+         <button class="danger" type="submit">Permanently delete account</button></form>
+       </details>
+     </div>`,
   );
+  function syncAvatarPreview() {
+    const box = $("profileAvatarPreview");
+    if (!box) return;
+    box.replaceChildren();
+    const src = avatarObjectUrl || me.avatar_data || me.avatar_url;
+    if (src && /^(blob:|data:image\/(png|jpeg|webp);base64,|https?:\/\/)/i.test(src)) {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = "Profile avatar";
+      box.append(img);
+    } else {
+      box.textContent = Array.from(me?.name?.trim() || me?.email || "?")[0].toUpperCase();
+    }
+  }
+  syncAvatarPreview();
+  $("avatarInput").onchange = () => {
+    const file = $("avatarInput").files?.[0];
+    $("avatarInput").value = "";
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      return notify("Choose a PNG, JPEG, or WEBP image.");
+    }
+    if (file.size > 100 * 1024) {
+      return notify("Avatar must be 100 KB or smaller.");
+    }
+    run(async () => {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api("profile/avatar", "POST", fd);
+      me.avatar_data = res?.avatar_data || null;
+      me.avatar_url = null;
+      if (avatarObjectUrl) URL.revokeObjectURL(avatarObjectUrl);
+      avatarObjectUrl = me.avatar_data ? null : URL.createObjectURL(file);
+      setAccountInitial(me.name || me.email, me.avatar_data || avatarObjectUrl);
+      syncAvatarPreview();
+      notify("Profile photo updated.");
+    });
+  };
+  click("removeAvatar", async () => {
+    await api("profile/avatar", "DELETE");
+    me.avatar_data = null;
+    me.avatar_url = null;
+    if (avatarObjectUrl) {
+      URL.revokeObjectURL(avatarObjectUrl);
+      avatarObjectUrl = null;
+    }
+    setAccountInitial(me.name || me.email, null);
+    syncAvatarPreview();
+    notify("Profile photo removed.");
+  });
+  form("profileForm", async () => {
+    const name = $("profileName").value.trim();
+    const preferences = {
+      language: $("prefLang").value,
+      beginner: $("prefBeginner").checked,
+    };
+    const updated = await api("profile", "PATCH", { name, preferences });
+    me.name = updated?.name || name;
+    me.preferences = updated?.preferences || preferences;
+    $("accountName").textContent = $("accountFullName").textContent = me.name;
+    if (!avatarObjectUrl && !me.avatar_url) setAccountInitial(me.name, null);
+    $("profileStatus").textContent = "Profile saved.";
+    notify("Profile updated.");
+  });
   if (proof) {
     $("eraseDetails").open = true;
     $("erasePassword").required = false;
@@ -2024,7 +3736,7 @@ function profile(proof = null) {
     document.querySelector('label[for="erasePassword"]').textContent = "Google confirmation will be checked on submission.";
     $("confirmDelete").focus();
   } else {
-    googleButton($("erase"),true);
+    googleButton($("erase"), true);
     main.querySelector("h1").focus();
   }
   form("erase", async () => {
@@ -2037,7 +3749,7 @@ function profile(proof = null) {
     const password = $("erasePassword").value;
     $("erasePassword").value = "";
     await api("auth/delete-account", "POST", {
-      ...(proof ? {google:proof} : {password}),
+      ...(proof ? { google: proof } : { password }),
       confirmation: $("confirmDelete").value,
     });
     reset();

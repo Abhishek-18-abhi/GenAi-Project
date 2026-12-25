@@ -80,13 +80,35 @@ def check_password_reset(browser):
 
 
 def check_navigation(page):
-    titles = ["Library", "Chat", "Summaries", "Tools", "Workspaces", "Plan & usage", "Admin"]
+    titles = [
+        "Dashboard",
+        "Library",
+        "Chat",
+        "Summaries",
+        "Tools",
+        "Workspaces",
+        "Favorites",
+        "Recent",
+        "Trash",
+        "Plan & usage",
+        "Admin",
+    ]
     account = page.locator("#accountButton")
     account_menu = page.locator("#accountMenu")
     # Appearance is available in Settings only.
     expect(page.locator("#themeButton")).to_have_count(0)
     expect(page.locator("#drawerTheme")).to_have_count(0)
-    for width, height in [(320, 700), (375, 812), (390, 844), (768, 1024), (844, 390), (1024, 768), (1151, 800), (1280, 800)]:
+    for width, height in [
+        (320, 700),
+        (375, 812),
+        (390, 844),
+        (768, 1024),
+        (844, 390),
+        (1024, 768),
+        (1151, 800),
+        (1280, 800),
+        (1440, 900),
+    ]:
         page.set_viewport_size({"width": width, "height": height})
         mobile = width < 1024
         menu = page.locator("#menuButton")
@@ -125,7 +147,7 @@ def check_navigation(page):
             else:
                 page.locator("#nav").get_by_role("button", name=title, exact=True).click()
             expect(page.locator("#pageTitle")).to_have_text(title)
-            expect(page.locator("#nav").get_by_text(title, exact=True)).to_have_attribute("aria-current", "page")
+            expect(page.locator("#nav").get_by_role("button", name=title, exact=True, include_hidden=True)).to_have_attribute("aria-current", "page")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, title)
             if mobile:
                 menu.click()
@@ -166,6 +188,15 @@ def check_navigation(page):
             page.click("#openHistory")
             page.locator(".history-overlay").click(position={"x": width - 2, "y": 100})
             expect(page.locator("#openHistory")).to_be_focused()
+    # Sidebar collapse on desktop
+    page.set_viewport_size({"width": 1280, "height": 800})
+    toggle = page.locator("#sidebarToggle")
+    toggle.click()
+    expect(page.locator("#sidebar")).to_have_class("sidebar no-print collapsed")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    account.click()
+    page.locator("#accountSettings").click()
     page.emulate_media(color_scheme="dark")
     page.locator('input[name="theme"][value="system"]').check()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -206,12 +237,60 @@ def check(browser, navigation_only=False):
         "plan": "Free", "complimentary": False, "can_grant": True, "verified": True,
     }
     email = "sample@example.org"
-    threads = [{"id": "a", "title": "First question", "document_id": None}]
+    threads = [{"id": "a", "title": "First question", "document_id": None, "is_pinned": False, "folder_id": None}]
+    folders = [{"id": "f1", "name": "Research", "kind": "document", "parent_id": None}]
+    chat_folders = []
+    annotations = []
+    notifications = [
+        {"id": "n1", "title": "Sample.pdf indexed", "body": "Ready for Q&A", "is_read": False, "created_at": "2026-01-01T12:00:00Z"}
+    ]
+    sample_doc = {
+        "id": "sample",
+        "filename": "Sample.pdf",
+        "status": "ready",
+        "page_count": 1,
+        "created_at": "2026-01-01",
+        "is_favorite": False,
+        "category": "report",
+        "tags": ["finance"],
+        "folder_id": None,
+        "last_page": 1,
+        "deleted_at": None,
+    }
+    trashed_docs = []
+    profile_state = {
+        "role": "admin",
+        "name": LONG_NAME if navigation_only else "Sample",
+        "email": email,
+        "preferences": {"language": "English", "beginner": False},
+    }
+    msg_state = {
+        "id": "m1",
+        "role": "assistant",
+        "content": "Beside the gate [1].\n\n| Key | Value |\n| --- | --- |\n| Gate | North |\n\n<b>Safe</b>",
+        "is_saved": False,
+        "feedback": None,
+        "latency_ms": 1400,
+        "citations": [
+            {
+                "document": "Sample.pdf",
+                "document_id": "sample",
+                "chunk_id": "chunk",
+                "page": 1,
+                "number": 1,
+                "offset": 5,
+                "snippet": "The box is beside the gate.",
+            }
+        ],
+    }
+    open_calls = []
 
     audit_entries = []
     def serve(route):
         req = route.request
-        path = urlsplit(req.url).path
+        parsed = urlsplit(req.url)
+        path = parsed.path
+        qs = parse_qs(parsed.query, keep_blank_values=True)
         if path in ["/", "/style.css", "/app.js", "/favicon.svg"]:
             route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
             return
@@ -221,7 +300,25 @@ def check(browser, navigation_only=False):
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
         fixtures = {
-            "auth/me": {"role": "admin", "name": LONG_NAME if navigation_only else "Sample", "email": email},
+            "auth/me": profile_state,
+            "dashboard": {
+                "greeting_name": "Alexandria" if navigation_only else "Sample",
+                "stats": {"documents": 1, "pages": 1, "questions": 1, "storage_bytes": 204800, "favorites": 0, "trashed": 0, "unread_notifications": 1},
+                "usage": {
+                    "documents_processed": 1,
+                    "monthly_documents": 10,
+                    "questions_asked": 1,
+                    "monthly_questions": 5,
+                    "storage_bytes": 204800,
+                    "stored_mb": 50,
+                    "tokens_used": 1200,
+                    "monthly_tokens": 50000,
+                },
+                "continue_reading": sample_doc,
+                "favorites": [sample_doc] if sample_doc["is_favorite"] else [],
+                "recent_documents": [sample_doc],
+                "recent_conversations": threads,
+            },
             "admin": {"users": 1, "open_inquiries": len(inquiries)},
             "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
             "admin/audit": {"items": audit_entries, "more": False},
@@ -233,7 +330,7 @@ def check(browser, navigation_only=False):
                     {"name": "Free", "active": True, "monthly_documents": 10, "max_pages": 100, "max_mb": 10, "monthly_questions": 5},
                     {"name": "Pro", "active": True, "monthly_documents": 30, "max_pages": 100, "max_mb": 50, "monthly_questions": 100},
                     {"name": "Team", "active": False, "monthly_documents": 0, "max_pages": 0, "max_mb": 0, "monthly_questions": 0},
-                ], "subscription": {}, "activity": {}, "history": [],
+                ], "subscription": {}, "activity": {"storage_bytes": 204800, "budget_tokens": 1200}, "history": [],
                 "billing_enabled": False,
                 "usage": {
                     "documents_processed": 1,
@@ -244,38 +341,104 @@ def check(browser, navigation_only=False):
                     "period_end": "2026-02-01",
                     "max_pages": 100,
                     "max_mb": 10,
+                    "stored_mb": 50,
+                    "monthly_tokens": 50000,
                 }
             },
-            "documents": [
-                {
-                    "id": "sample",
-                    "filename": "Sample.pdf",
-                    "status": "ready",
-                    "page_count": 1,
-                    "created_at": "2026-01-01",
-                }
-            ],
             "chat": threads,
             "chat/a": [
-                {"role": "user", "content": "First question", "citations": []},
-                {
-                    "role": "assistant",
-                    "content": "Beside the gate [1].",
-                    "citations": [
-                        {
-                            "document": "Sample.pdf",
-                            "document_id": "sample",
-                            "chunk_id": "chunk",
-                            "page": 1,
-                            "number": 1,
-                            "offset": 5,
-                            "snippet": "The box is beside the gate.",
-                        }
-                    ],
-                },
+                {"id": "u0", "role": "user", "content": "First question", "citations": []},
+                msg_state,
             ],
         }
-        if navigation_only and name == "workspaces":
+        if name == "documents":
+            if qs.get("trashed") == ["true"]:
+                route.fulfill(json=trashed_docs)
+            else:
+                route.fulfill(json=[] if sample_doc["deleted_at"] else [sample_doc])
+        elif name == "documents/sample" and req.method == "PATCH":
+            sample_doc.update(req.post_data_json)
+            route.fulfill(json=sample_doc)
+        elif name == "documents/sample/trash" and req.method == "POST":
+            sample_doc["deleted_at"] = "2026-01-02T00:00:00Z"
+            trashed_docs[:] = [sample_doc]
+            route.fulfill(json={"id": "sample", "deleted_at": sample_doc["deleted_at"], "retention_days": 30})
+        elif name == "documents/sample" and req.method == "DELETE":
+            trashed_docs.clear()
+            route.fulfill(json={"ok": True})
+        elif name == "documents/sample/restore" and req.method == "POST":
+            sample_doc["deleted_at"] = None
+            trashed_docs.clear()
+            route.fulfill(json={"ok": True})
+        elif name == "documents/sample/open" and req.method == "POST":
+            open_calls.append(req.post_data_json)
+            route.fulfill(json={"ok": True})
+        elif name == "documents/sample/search":
+            route.fulfill(json=[{"page_number": 1, "snippet": "The box is beside the gate."}])
+        elif name == "folders":
+            if req.method == "POST":
+                body = req.post_data_json
+                created = {"id": f"f{len(folders) + len(chat_folders) + 2}", **body}
+                if body.get("kind") == "chat":
+                    chat_folders.append(created)
+                else:
+                    folders.append(created)
+                route.fulfill(json=created)
+            else:
+                kind = qs.get("kind", ["document"])[0]
+                route.fulfill(json=chat_folders if kind == "chat" else folders)
+        elif name.startswith("folders/") and req.method == "DELETE":
+            fid = name.split("/", 1)[1]
+            folders[:] = [f for f in folders if f["id"] != fid]
+            chat_folders[:] = [f for f in chat_folders if f["id"] != fid]
+            route.fulfill(json={"ok": True})
+        elif name == "notifications":
+            unread = sum(1 for n in notifications if not n["is_read"])
+            route.fulfill(json={"items": notifications, "unread_count": unread})
+        elif name == "notifications/read-all" and req.method == "POST":
+            for n in notifications:
+                n["is_read"] = True
+            route.fulfill(json={"ok": True})
+        elif name.startswith("notifications/") and name.endswith("/read") and req.method == "PATCH":
+            nid = name.split("/")[1]
+            for n in notifications:
+                if n["id"] == nid:
+                    n["is_read"] = True
+            route.fulfill(json={"ok": True})
+        elif name == "search":
+            route.fulfill(json={
+                "documents": [sample_doc],
+                "conversations": threads,
+                "folders": folders,
+                "annotations": annotations,
+            })
+        elif name == "annotations":
+            if req.method == "POST":
+                body = req.post_data_json
+                assert "page_number" in body and body["kind"] in ("note", "bookmark", "saved_passage")
+                created = {"id": f"an{len(annotations) + 1}", **body}
+                annotations.append(created)
+                route.fulfill(status=201, json=created)
+            else:
+                route.fulfill(json=annotations)
+        elif name.startswith("annotations/") and req.method == "DELETE":
+            aid = name.split("/", 1)[1]
+            annotations[:] = [a for a in annotations if a["id"] != aid]
+            route.fulfill(json={"ok": True})
+        elif name == "messages/saved":
+            route.fulfill(json=[msg_state] if msg_state["is_saved"] else [])
+        elif name == "messages/m1" and req.method == "PATCH":
+            body = req.post_data_json
+            if "feedback" in body:
+                assert body["feedback"] in ("up", "down", None)
+            msg_state.update(body)
+            route.fulfill(json=msg_state)
+        elif name == "profile" and req.method == "PATCH":
+            profile_state.update(req.post_data_json)
+            route.fulfill(json=profile_state)
+        elif name == "profile/avatar":
+            route.fulfill(status=404, json={"detail": "No avatar"})
+        elif navigation_only and name == "workspaces":
             route.fulfill(json=[])
         elif navigation_only and name == "auth/logout":
             route.fulfill(json={"ok": True})
@@ -325,9 +488,11 @@ def check(browser, navigation_only=False):
             inquiries[0].update(req.post_data_json)
             route.fulfill(json={"ok": True})
         elif name == "chat/a" and req.method == "PATCH":
-            assert req.post_data_json == {"title": "Revised"}
-            threads[0].update(req.post_data_json)
-            route.fulfill(json=req.post_data_json)
+            body = req.post_data_json
+            if "title" in body:
+                assert body["title"] == "Revised"
+            threads[0].update(body)
+            route.fulfill(json=threads[0])
         elif name == "chat/a" and req.method == "DELETE":
             threads.clear()
             route.fulfill(json={"ok": True})
@@ -377,7 +542,7 @@ def check(browser, navigation_only=False):
     window.fetch=async (...args)=>{
       const response=await fetchReal(...args);
       if(args[0].includes("chunk_id=")) await new Promise(resolve=>window.showHighlight=resolve);
-      if(args[0].endsWith('/documents') && !window.releaseDocs)
+      if(args[0].endsWith('/dashboard') && !window.releaseDocs)
         await new Promise(resolve=>window.releaseDocs=resolve);
       if(args[0].endsWith('/contact') && !window.releaseContact)
         await new Promise(resolve=>window.releaseContact=resolve);
@@ -427,17 +592,61 @@ def check(browser, navigation_only=False):
     )
     expect(page.locator("h1")).to_have_text("Service overview")
     expect(page.locator("nav").get_by_text("Upload", exact=True)).to_have_count(0)
+    # Phase 6: Dashboard + Notifications + Ctrl+K Command Palette
+    nav("Dashboard")
+    expect(page.locator("h1")).to_contain_text("Welcome back")
+    expect(page.locator("#resumeReading")).to_contain_text("Resume page 1")
+    expect(page.locator("#notifBadge")).to_have_text("1")
+    page.click("#notifButton")
+    expect(page.locator("#notifMenu")).to_contain_text("Sample.pdf indexed")
+    page.click("#notifReadAll")
+    expect(page.locator("#notifBadge")).to_be_hidden()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+k")
+    expect(page.locator("#commandDialog")).to_be_visible()
+    page.fill("#commandInput", "Sample")
+    expect(page.locator("#commandResults")).to_contain_text("Sample.pdf")
+    page.keyboard.press("Escape")
+    expect(page.locator("#commandDialog")).to_be_hidden()
+    # Phase 6: Library folders, favorite star, grid/list, trash notice
+    nav("Library")
+    expect(page.locator("#folderBar")).to_contain_text("Research")
+    page.click("#viewList")
+    expect(page.locator("#viewList")).to_have_attribute("aria-pressed", "true")
+    page.click("#viewGrid")
+    expect(page.locator("#favsample")).to_have_attribute("aria-pressed", "false")
+    page.click("#favsample")
+    expect(page.locator("#favsample")).to_have_attribute("aria-pressed", "true")
+    nav("Favorites")
+    expect(page.locator("#list")).to_contain_text("Sample.pdf")
+    nav("Trash")
+    expect(page.locator(".trash-notice")).to_contain_text("Items in Trash are retained for 30 days.")
     nav("Library")
     page.click("#add")
     expect(page.locator("#fileform")).to_be_visible()
+    expect(page.locator("#upload")).to_have_attribute("multiple", "")
     expect(page.locator("nav:visible .active")).to_have_text("Library")
     nav("Chat")
     page.locator(".open-thread").first.click()
+    # Phase 6: Markdown table rendered safely, raw HTML escaped, feedback, save, pin, latency
+    expect(page.locator("#turns table th").first).to_have_text("Key")
+    expect(page.locator("#turns article.assistant b").filter(has_text="Safe")).to_have_count(0)
+    expect(page.locator("#turns article.assistant")).to_contain_text("<b>Safe</b>")
+    expect(page.locator(".latency-badge")).to_contain_text("1.4s")
+    page.click("#pinCurrentChat")
+    expect(page.locator("#pinCurrentChat")).to_contain_text("Unpin")
+    page.get_by_role("button", name="Helpful answer", exact=True).click()
+    expect(page.get_by_role("button", name="Helpful answer", exact=True)).to_have_class("is-active")
+    page.get_by_role("button", name="☆ Save").click()
+    expect(page.get_by_role("button", name="★ Saved")).to_be_visible()
+    page.click("#savedAnswersBtn")
+    expect(page.locator("#turns")).to_contain_text("DocuMind · Saved")
+    page.click("#savedAnswersBtn")
     page.click("#renameChat")
     page.fill("#titleInput", "  Revised  ")
     page.click("#renameForm button[type=submit]")
     expect(page.locator("#chatTitle")).to_have_text("Revised")
-    expect(page.locator(".open-thread strong")).to_have_text("Revised")
+    expect(page.locator(".open-thread strong")).to_contain_text("Revised")
     page.set_viewport_size({"width": 390, "height": 844})
     page.click("#openHistory")
     page.fill("#findChat", "Revised")
@@ -453,6 +662,18 @@ def check(browser, navigation_only=False):
     expect(page.locator("#page-state")).to_contain_text("Locating")
     page.evaluate("window.showHighlight()")
     expect(page.locator("#page-state")).to_have_text("")
+    # Phase 6: Split reader presets, rotate, in-doc search, notes
+    page.get_by_role("button", name="60/40").click()
+    expect(page.locator("#readerWorkspace")).to_have_class("reader-workspace split-60")
+    page.click("#rotate")
+    expect(page.locator("#page-image")).to_have_class("rot-90")
+    page.fill("#docSearchInput", "gate")
+    page.click("#docSearchForm button[type=submit]")
+    expect(page.locator("#docSearchResults")).to_contain_text("beside the gate")
+    page.locator("[data-side-tab='notes']").click()
+    page.click("#quickBookmark")
+    expect(page.locator("#annList")).to_contain_text("Bookmarked page 1")
+    assert open_calls and open_calls[-1] == {"last_page": 1}
     page.click("#dismiss")
     expect(page.locator(".reader")).to_have_count(0)
     before = len(page_requests)
@@ -642,6 +863,16 @@ def check(browser, navigation_only=False):
     nav("Plan")
     expect(page.locator("#billing")).to_contain_text("complimentary Pro")
     expect(page.locator("#cancel, #upgrade, #choosePro, #simSuccess")).to_have_count(0)
+    # Phase 6: Profile display name & preferences
+    page.click("#accountButton")
+    page.click("#accountProfile")
+    page.fill("#profileName", "Updated Name")
+    page.select_option("#prefLang", "Hindi")
+    page.check("#prefBeginner")
+    page.click("#profileForm button[type=submit]")
+    expect(page.locator("#profileStatus")).to_have_text("Profile saved.")
+    expect(page.locator("#accountName")).to_have_text("Updated Name")
+    assert profile_state["preferences"] == {"language": "Hindi", "beginner": True}
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()
