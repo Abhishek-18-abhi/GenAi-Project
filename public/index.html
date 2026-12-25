@@ -25,6 +25,39 @@
       <nav id="nav" aria-label="Main navigation"></nav>
       <span id="account">PDF workspace</span>
       <button id="themeButton" type="button" class="theme-button">Dark mode</button>
+      <div id="accountControls" hidden>
+        <button id="accountButton" type="button" aria-label="Account menu" aria-expanded="false" aria-controls="accountMenu">
+          <span id="accountInitial" aria-hidden="true"></span>
+          <span class="account-summary">
+            <strong id="accountName"></strong>
+            <small id="accountRole"></small>
+          </span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        <div id="accountMenu" hidden>
+          <div class="account-details">
+            <strong id="accountFullName"></strong>
+            <small id="accountEmail"></small>
+          </div>
+          <button id="accountProfile" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 7 0 0 1 16 0" /></svg>
+            Profile
+          </button>
+          <button id="accountSettings" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 2h4l.5 2.5 2 .9 2.2-1.2 2.8 2.9-1.2 2.2.8 2 2.4.7v4l-2.4.6-.8 2 1.2 2.2-2.8 2.8-2.2-1.2-2 .8-.5 2.5h-4l-.5-2.5-2-.8-2.2 1.2-2.8-2.8 1.2-2.2-.8-2-2.4-.6v-4l2.4-.7.8-2-1.2-2.2 2.8-2.9 2.2 1.2 2-.9Z" transform="translate(1.5 .2) scale(.875)" />
+              <circle cx="12" cy="12" r="3.5" />
+            </svg>
+            Settings
+          </button>
+          <div class="account-exit">
+            <button id="accountSignOut" type="button" class="danger">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5" /></svg>
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
     </header>
     <dialog id="menuDialog" class="menu-dialog" aria-labelledby="menuHeading">
       <div class="drawer-content">

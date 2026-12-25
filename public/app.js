@@ -16,22 +16,60 @@ let closeHistoryDrawer = null;
 let currentTitle = "Workspace";
 const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
-  const saved = localStorage.getItem("documind-theme");
-  const dark = saved ? saved === "dark" : themePreference.matches;
+  const saved = localStorage.getItem("documind-theme") || "system";
+  const dark = saved === "system" ? themePreference.matches : saved === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const choice of document.querySelectorAll("#appearance input")) {
+    choice.checked = choice.value === saved;
+  }
   for (const id of ["themeButton", "drawerTheme"]) {
     $(id).textContent = dark ? "Light mode" : "Dark mode";
     $(id).setAttribute("aria-pressed", String(dark));
   }
 }
+function setTheme(value) {
+  if (value === "system") localStorage.removeItem("documind-theme");
+  else localStorage.setItem("documind-theme", value);
+  applyTheme();
+}
 for (const id of ["themeButton", "drawerTheme"]) {
   $(id).onclick = () => {
-    localStorage.setItem("documind-theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-    applyTheme();
+    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   };
 }
 themePreference.addEventListener("change", applyTheme);
 applyTheme();
+const accountButton = $("accountButton"), accountMenu = $("accountMenu");
+function closeAccountMenu() {
+  accountMenu.hidden = true;
+  accountButton.setAttribute("aria-expanded", "false");
+}
+accountButton.onclick = () => {
+  if (!accountMenu.hidden) return closeAccountMenu();
+  closeMenu();
+  closeHistoryDrawer?.();
+  accountMenu.hidden = false;
+  accountButton.setAttribute("aria-expanded", "true");
+  $("accountProfile").focus();
+};
+function dismissOutside(event) {
+  if (!accountMenu.hidden && !$("accountControls").contains(event.target)) closeAccountMenu();
+}
+document.addEventListener("pointerdown", dismissOutside);
+document.addEventListener("focusin", dismissOutside);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !accountMenu.hidden) {
+    closeAccountMenu();
+    accountButton.focus();
+  }
+});
+for (const [id, action] of [["accountProfile", profile], ["accountSettings", settings], ["accountSignOut", signOut]]) {
+  click(id, () => {
+    closeAccountMenu();
+    accountButton.focus();
+    return action();
+  });
+}
 const menuDialog = $("menuDialog"), menuButton = $("menuButton");
 function closeMenu() {
   if (menuDialog.open) {
@@ -42,6 +80,7 @@ function closeMenu() {
   }
 }
 menuButton.onclick = () => {
+  closeAccountMenu();
   closeHistoryDrawer?.();
   menuDialog.showModal();
   menuButton.setAttribute("aria-expanded", "true");
@@ -66,7 +105,7 @@ menuDialog.addEventListener("keydown", e => {
 menuDialog.addEventListener("click", e => {
   if (e.target === menuDialog) closeMenu();
 });
-window.addEventListener("popstate", () => { closeMenu(); closeHistoryDrawer?.(); });
+window.addEventListener("popstate", () => { closeAccountMenu(); closeMenu(); closeHistoryDrawer?.(); });
 window.matchMedia("(min-width: 1024px)").addEventListener("change", e => {
   if (e.matches) closeMenu();
 });
@@ -124,7 +163,6 @@ function reset() {
   me = null;
   docs = [];
   nav.replaceChildren();
-  account.textContent = "PDF workspace";
   auth(false);
 }
 async function api(
@@ -245,6 +283,12 @@ function bindPasswordToggle() {
   };
 }
 function auth(signup) {
+  closeAccountMenu();
+  $("accountControls").hidden = true;
+  account.hidden = false;
+  for (const id of ["accountName", "accountFullName", "accountInitial", "accountRole", "accountEmail"]) {
+    $(id).textContent = "";
+  }
   menuButton.hidden = true;
   viewVersion++;
   main.innerHTML = `<div class="login"><section class="intro"><span class="eyebrow">Your PDF workspace</span>
@@ -414,7 +458,13 @@ async function boot() {
 async function start() {
   if (!tokens) return auth(false);
   me = await api("auth/me");
-  account.textContent = me.name;
+  const name = me.name?.trim() || me.email;
+  $("accountName").textContent = $("accountFullName").textContent = name;
+  $("accountInitial").textContent = Array.from(name)[0].toUpperCase();
+  $("accountEmail").textContent = me.email;
+  $("accountRole").textContent = me.role;
+  account.hidden = true;
+  $("accountControls").hidden = false;
   menuButton.hidden = false;
   const links = {
     Library: library,
@@ -423,10 +473,8 @@ async function start() {
     Tools: tools,
     Workspaces: spaces,
     "Plan & usage": billing,
-    Profile: () => profile(),
   };
   if (me.role === "admin") links.Admin = admin;
-  links["Sign out"] = signOut;
   nav.replaceChildren();
   $("drawerNav").replaceChildren();
   for (const [title, fn] of Object.entries(links)) {
@@ -445,6 +493,7 @@ async function start() {
   await library();
 }
 function show(title, html) {
+  closeAccountMenu();
   closeMenu();
   closeHistoryDrawer?.();
   currentTitle = title === "Plan" ? "Plan & usage" : title;
@@ -983,6 +1032,11 @@ async function chat(
       <input type="search" placeholder="Search chats" aria-label="Search chats" id="findChat">
       <h2>Recent conversations</h2><div id="recent"></div>
     </aside>
+    <dialog class="no-print" id="renameDialog" aria-labelledby="renameHeading">
+      <form id="renameForm"><h2 id="renameHeading">Rename chat</h2>
+      <label for="titleInput">Chat name</label><input required maxlength="70" id="titleInput" autocomplete="off">
+      <div class="actions"><button type="button" id="cancelRename">Cancel</button><button type="submit" class="primary">Save name</button></div></form>
+    </dialog>
     <section class="chat-room">
     <div class="chat-top">
       <button id="openHistory" aria-expanded="false" aria-controls="history">${icon("menu")} Chats</button>
@@ -991,11 +1045,6 @@ async function chat(
       <div class="actions" id="exports"></div>
       ${cid ? '<button class="danger" id="deleteChat">Delete chat</button>' : ""}
     </div>
-    <dialog class="no-print" id="renameDialog" aria-labelledby="renameHeading">
-      <form id="renameForm"><h2 id="renameHeading">Rename chat</h2>
-      <label for="titleInput">Chat name</label><input required maxlength="70" id="titleInput" autocomplete="off">
-      <div class="actions"><button type="button" id="cancelRename">Cancel</button><button type="submit" class="primary">Save name</button></div></form>
-    </dialog>
     <div class="options"><div><label for="doc">Source</label><select id="doc">${options([["", "All documents"], ...docs.map((d) => [d.id, d.filename])], did)}</select></div>
  <div><label for="lang">Answer language</label><select id="lang">${options(
    ["English", ...Object.keys(translationCodes)].map((l) => [l, l]),
@@ -1036,7 +1085,10 @@ async function chat(
   }
   function toggleHistory(open) {
     if (open && !mobileHistory.matches) return;
-    if (open) closeMenu();
+    if (open) {
+      closeMenu();
+      closeAccountMenu();
+    }
     for (const element of background) element.inert = open;
     historyPanel.classList.toggle("expanded", open);
     $("openHistory").setAttribute("aria-expanded", String(open));
@@ -1855,10 +1907,22 @@ function contactTeam() {
     }
   });
 }
+function settings() {
+  show("Settings", `<h1 tabindex="-1">Settings</h1>
+    <fieldset class="panel" id="appearance">
+      <legend>Appearance</legend>
+      <label><input type="radio" name="theme" value="system"> System</label>
+      <label><input type="radio" name="theme" value="light"> Light</label>
+      <label><input type="radio" name="theme" value="dark"> Dark</label>
+    </fieldset>`);
+  $("appearance").onchange = (event) => setTheme(event.target.value);
+  applyTheme();
+  main.querySelector("h1").focus();
+}
 function profile(proof = null) {
   show(
     "Profile",
-    `<div class="panel"><h1>Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="logout">Sign out</button></div></div>
+    `<div class="panel" id="profile"><h1 tabindex="-1">Profile</h1><h3>${esc(me.name)}</h3><p>${esc(me.email)} · ${esc(me.role)}</p><div class="actions"><button id="logout">Sign out</button></div></div>
  <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
  <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
  <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
@@ -1871,7 +1935,10 @@ function profile(proof = null) {
     $("erasePassword").hidden = true;
     document.querySelector('label[for="erasePassword"]').textContent = "Google confirmation will be checked on submission.";
     $("confirmDelete").focus();
-  } else googleButton($("erase"),true);
+  } else {
+    googleButton($("erase"),true);
+    main.querySelector("h1").focus();
+  }
   form("erase", async () => {
     if (
       !confirm(
