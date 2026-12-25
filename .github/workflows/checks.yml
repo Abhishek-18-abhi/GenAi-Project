@@ -63,11 +63,9 @@ jobs:
           python-version: "3.12"
       - uses: actions/cache@v4
         with:
-          path: backend/app/bge
-          key: bge-small-en-v1.5-ea104dacec62c0de699686887e3f920caeb4f3e3
+          path: ~/.cache/huggingface
+          key: hf-bge-small-en-v1.5-onnx
       - run: python -m pip install -r requirements.txt alembic pytest
-      - name: Bundle pinned offline BGE model
-        run: python backend/bundle_bge.py
       - name: Create restricted runtime role and run migrations
         env:
           MIGRATION_DATABASE_URL: postgresql://postgres:testpass@127.0.0.1:55432/documind
@@ -115,7 +113,6 @@ jobs:
           TEST_PHASE_A: "1"
           LLM_PROVIDER: local
           EMBEDDING_BACKEND: onnx
-          HF_HUB_OFFLINE: "1"
         run: python -m pytest -q tests/test_access.py tests/test_live.py tests/test_phase_a.py tests/test_reliability.py tests/test_trust.py
   security:
     runs-on: ubuntu-latest
