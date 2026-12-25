@@ -1773,7 +1773,7 @@ async function billing() {
       `<h1>${esc(displayName)} checkout <span class="badge">TEST MODE</span></h1>
  <div class="panel border-2 border-amber-600">
    <strong>TEST MODE — NO REAL MONEY WILL BE DEDUCTED</strong>
-   <p class="mt-1.5 mb-0">Do not enter real card or bank details. Paying here runs locally in your browser without contacting any bank or payment gateway.</p>
+   <p class="mt-1.5 mb-0">No card, CVV, UPI or bank details are collected here. This simulation runs locally in your browser without contacting any bank or payment gateway, and your actual subscription remains unchanged.</p>
  </div>
  <div class="panel">
    <div class="row items-baseline">
@@ -1784,42 +1784,36 @@ async function billing() {
    <p>${isBusiness ? "Need more than 1,000 PDFs/month or custom seats? Contact our team or request access from an admin." : planObj?.monthly_questions ? Number(planObj.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
    <div class="actions">
      <button id="backPlans">← Back to plans</button>
-     ${isBusiness ? '<button id="openTeamInquiry">Contact team / Request admin access</button>' : ""}
+     ${isBusiness ? '<button id="openTeamInquiry">Contact our team</button>' : ""}
    </div>
  </div>
  <section class="panel" id="testPayPanel">
-   <h2>Choose payment method</h2>
+   <h2>Choose simulated payment method</h2>
    <div class="actions mb-3.5" role="tablist" aria-label="Test payment methods">
      <button type="button" id="tabQr" class="primary" role="tab" aria-selected="true">Scan QR Code</button>
-     <button type="button" id="tabUpi" role="tab" aria-selected="false">UPI ID</button>
-     <button type="button" id="tabCard" role="tab" aria-selected="false">Card Details</button>
+     <button type="button" id="tabUpi" role="tab" aria-selected="false">UPI (Fictional)</button>
+     <button type="button" id="tabCard" role="tab" aria-selected="false">Card (Fictional)</button>
    </div>
-   <form id="testPayForm" autocomplete="off">
-     <div id="methodQr" class="text-center py-3">
-       ${qrSvg}
-       <p><strong>Amount: ${amount}</strong></p>
-       <small>Placeholder QR graphic for Test Mode only.</small>
-     </div>
-     <div id="methodUpi" hidden>
-       <label for="testUpiId">UPI ID (test only)</label>
-       <input id="testUpiId" type="text" placeholder="demo@upi" autocomplete="off" maxlength="100">
-       <small>Use a fake UPI ID like <code>demo@upi</code>. Nothing is sent or stored.</small>
-     </div>
-     <div id="methodCard" hidden>
-       <label for="testCardName">Cardholder name (test only)</label>
-       <input id="testCardName" type="text" placeholder="Test User" autocomplete="off" maxlength="80">
-       <label for="testCardNum">Card number (test only — do not use a real card)</label>
-       <input id="testCardNum" type="text" inputmode="numeric" placeholder="4111 1111 1111 1111" autocomplete="off" maxlength="23">
-       <div class="options">
-         <div><label for="testCardExp">Expiry (MM/YY)</label><input id="testCardExp" type="text" placeholder="12/30" autocomplete="off" maxlength="7"></div>
-         <div><label for="testCardCvv">CVV</label><input id="testCardCvv" type="password" inputmode="numeric" placeholder="123" autocomplete="off" maxlength="4"></div>
-       </div>
-       <small>Dummy inputs only. Cleared immediately on submit and never transmitted.</small>
-     </div>
-     <div class="actions mt-4">
-       <button type="submit" id="testPayBtn" class="primary">Pay ${amount} (Test Mode)</button>
-     </div>
-   </form>
+   <div id="methodQr" class="text-center py-3">
+     ${qrSvg}
+     <p><strong>Amount: ${amount}</strong></p>
+     <small>Placeholder QR graphic for Test Mode only. Contains no real payment instructions.</small>
+   </div>
+   <div id="methodUpi" hidden class="py-2">
+     <p class="m-0"><strong>Predefined fictional UPI handle</strong></p>
+     <p class="mt-1 mb-1"><code>demo-sandbox@documind.test</code> <span class="badge">TEST ONLY</span></p>
+     <small>Pre-selected fictional method. No UPI ID is collected, stored or transmitted.</small>
+   </div>
+   <div id="methodCard" hidden class="py-2">
+     <p class="m-0"><strong>Predefined fictional test card</strong></p>
+     <p class="mt-1 mb-1"><code>Demo Visa •••• 4242 · Exp 12/30</code> <span class="badge">TEST ONLY</span></p>
+     <small>Pre-selected fictional card. No real card number, expiry or CVV is ever collected.</small>
+   </div>
+   <div class="actions mt-4">
+     <button type="button" id="simSuccess" class="primary">Simulate success</button>
+     <button type="button" id="simFailure">Simulate failure</button>
+     <button type="button" id="simCancel">Simulate cancellation</button>
+   </div>
    <div id="demoStatus" role="status" aria-live="polite" class="mt-3.5"></div>
  </section>`,
     );
@@ -1846,33 +1840,24 @@ async function billing() {
       }
       $("demoStatus").replaceChildren();
     }
+    function recordOutcome(outcome) {
+      const methodLabel = activeMethod === "upi" ? "Fictional UPI (demo-sandbox@documind.test)" : activeMethod === "card" ? "Fictional Card (•••• 4242)" : "Placeholder Test QR";
+      const copy = {
+        success: "Simulated payment success.",
+        failure: "Simulated payment failure.",
+        cancellation: "Simulated payment cancellation.",
+      }[outcome];
+      $("demoStatus").innerHTML = `<div class="panel border-2 border-brand">
+        <strong>Payment Mode is currently in Test Mode — ${esc(copy)}</strong>
+        <p class="mt-1.5 mb-0">Plan: <strong>${esc(displayName)}</strong> · Method: <strong>${esc(methodLabel)}</strong> · Amount shown: <strong>${amount}</strong> · No money was deducted, no payment gateway was contacted, and your actual subscription remains unchanged.</p>
+      </div>`;
+    }
     click("tabQr", () => selectMethod("qr"));
     click("tabUpi", () => selectMethod("upi"));
     click("tabCard", () => selectMethod("card"));
-    form("testPayForm", () => {
-      const entered =
-        activeMethod === "upi"
-          ? $("testUpiId").value.trim()
-          : activeMethod === "card"
-            ? $("testCardNum").value.trim()
-            : "QR";
-      if (activeMethod === "upi" && !entered) {
-        $("demoStatus").innerHTML = '<p class="danger">Please enter a test UPI ID (for example, demo@upi).</p>';
-        return;
-      }
-      if (activeMethod === "card" && (!$("testCardNum").value.trim() || !$("testCardExp").value.trim() || !$("testCardCvv").value.trim())) {
-        $("demoStatus").innerHTML = '<p class="danger">Please fill in the dummy test card fields (do not use a real card).</p>';
-        return;
-      }
-      // Immediately clear any entered test values; never store or transmit them.
-      for (const id of ["testUpiId", "testCardName", "testCardNum", "testCardExp", "testCardCvv"]) {
-        if ($(id)) $(id).value = "";
-      }
-      $("demoStatus").innerHTML = `<div class="panel border-2 border-brand">
-        <strong>Payment Mode is currently in Test Mode</strong>
-        <p class="mt-1.5 mb-0">Plan: <strong>${esc(displayName)}</strong> · Amount shown: <strong>${amount}</strong> · No money was deducted from your account and your plan was not changed.</p>
-      </div>`;
-    });
+    click("simSuccess", () => recordOutcome("success"));
+    click("simFailure", () => recordOutcome("failure"));
+    click("simCancel", () => recordOutcome("cancellation"));
     return;
   }
   show(
@@ -1947,7 +1932,7 @@ function contactTeam() {
     `<section class="team-contact">
       <button class="plain" id="backPlans">← Back to plans</button>
       <div class="panel">
-        <h1 tabindex="-1">Request Team access</h1>
+        <h1 tabindex="-1">Request Business plan access</h1>
         <p>Tell us how your team would use DocuMind. An administrator will review your request and reply to <strong>${esc(me.email)}</strong>. You can send a request for free and keep your current plan during review.</p>
         <form id="teamForm">
           <fieldset>
@@ -2072,8 +2057,11 @@ function maskEmail(email, mask) {
   return (local.slice(0, 1) || "*") + "***@" + domain;
 }
 function csvCell(value) {
-  const s = String(value ?? "");
-  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  const s = String(value ?? "").replace(/\x00/g, "");
+  const normalized = s.normalize("NFKC");
+  const stripped = normalized.replace(/^[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/, "");
+  const dangerous = /^[\t\r\n]/.test(s) || /^[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(stripped);
+  const safe = dangerous ? "'" + s : s;
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 function downloadCsv(filename, headers, rows) {
@@ -2103,9 +2091,12 @@ async function admin() {
       k.replaceAll("_", " "),
       k.endsWith("_usd") ? "$" + Number(v).toFixed(4) : v,
     ]);
+  const onAuditRows = (rows) => {
+    latestAudit = rows;
+  };
   show(
     "Admin",
-    `<div class="row"><h1>Service overview</h1><label class="flex items-center gap-1.5 w-auto text-sm"><input type="checkbox" id="maskEmailsToggle" class="w-auto"> Mask emails</label></div>` +
+    `<div class="row"><h1>Service overview</h1><div class="flex flex-col items-end"><label class="flex items-center gap-1.5 w-auto text-sm m-0"><input type="checkbox" id="maskEmailsToggle" class="w-auto"> Mask emails</label><small class="text-xs">Display &amp; CSV only — not full anonymization; DB unchanged.</small></div></div>` +
       stats(statItems) +
       (budgetUsd > 0 || budgetTokens > 0
         ? `<div class="meters panel">
@@ -2167,9 +2158,9 @@ async function admin() {
   $("maskEmailsToggle").onchange = (e) => {
     maskEmails = e.target.checked;
     redrawCosts();
-    run(() => listUsers(0, $("userQuery").value.trim(), maskEmails));
+    run(() => listUsers(0, $("userQuery").value.trim(), maskEmails, onAuditRows));
     run(() => listInquiries(0, $("inquiryFilter").value, maskEmails));
-    run(() => listAudit(0, maskEmails, (rows) => (latestAudit = rows)));
+    run(() => listAudit(0, maskEmails, onAuditRows));
   };
   run(async () => {
     const box = $("adminHealth");
@@ -2183,11 +2174,11 @@ async function admin() {
       if (box.isConnected) box.textContent = "Health check unavailable.";
     }
   });
-  form("userSearch", () => listUsers(0, $("userQuery").value.trim(), maskEmails));
+  form("userSearch", () => listUsers(0, $("userQuery").value.trim(), maskEmails, onAuditRows));
   $("inquiryFilter").onchange = () => run(() => listInquiries(0, $("inquiryFilter").value, maskEmails));
-  run(() => listUsers(0, "", maskEmails));
+  run(() => listUsers(0, "", maskEmails, onAuditRows));
   run(() => listInquiries(0, "open", maskEmails));
-  run(() => listAudit(0, maskEmails, (rows) => (latestAudit = rows)));
+  run(() => listAudit(0, maskEmails, onAuditRows));
   const node = $("costs");
   async function draw(offset) {
     const { items, more } = await api("admin/costs?offset=" + offset);
@@ -2197,7 +2188,7 @@ async function admin() {
   }
   await draw(0);
 }
-async function listUsers(offset, query, mask = false) {
+async function listUsers(offset, query, mask = false, onAuditRows = null) {
   const node = $("users");
   node.textContent = "Loading users…";
   $("userSearch").inert = true;
@@ -2205,7 +2196,7 @@ async function listUsers(offset, query, mask = false) {
     const params = new URLSearchParams({ offset, q: query });
     const { items, more } = await api("admin/users?" + params);
     if (!node.isConnected) return;
-    if (offset && !items.length) return await listUsers(0, query, mask);
+    if (offset && !items.length) return await listUsers(0, query, mask, onAuditRows);
     node.textContent = items.length ? "" : "No matching users.";
     for (const user of items) {
       const shownEmail = maskEmail(user.email, mask);
@@ -2232,8 +2223,8 @@ async function listUsers(offset, query, mask = false) {
             if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
             await api("admin/users/" + encodeURIComponent(user.id) + "/pro", "PATCH", payload);
             if (card.isConnected) {
-              await listUsers(offset, query, mask);
-              run(() => listAudit(0, mask));
+              await listUsers(offset, query, mask, onAuditRows);
+              await listAudit(0, mask, onAuditRows);
             }
           } finally {
             node.inert = false;
@@ -2244,10 +2235,10 @@ async function listUsers(offset, query, mask = false) {
       }
       node.append(card);
     }
-    pager(node, offset, 20, more, (next) => listUsers(next, query, mask));
+    pager(node, offset, 20, more, (next) => listUsers(next, query, mask, onAuditRows));
   } catch {
     node.innerHTML = '<p role="alert">Could not load users.</p><button id="retryUsers">Retry</button>';
-    if (node.isConnected) click("retryUsers", () => listUsers(offset, query, mask));
+    if (node.isConnected) click("retryUsers", () => listUsers(offset, query, mask, onAuditRows));
   } finally {
     if (node.isConnected) $("userSearch").inert = false;
   }

@@ -19,6 +19,7 @@ def check_password_reset(browser):
     password = "new password"
     requests = []
 
+    audit_entries = []
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
@@ -207,6 +208,7 @@ def check(browser, navigation_only=False):
     email = "sample@example.org"
     threads = [{"id": "a", "title": "First question", "document_id": None}]
 
+    audit_entries = []
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
@@ -220,9 +222,11 @@ def check(browser, navigation_only=False):
             test_checkout_requests.append(name)
         fixtures = {
             "auth/me": {"role": "admin", "name": LONG_NAME if navigation_only else "Sample", "email": email},
-            "admin": {"users": 1},
+            "admin": {"users": 1, "open_inquiries": len(inquiries)},
+            "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
+            "admin/audit": {"items": audit_entries, "more": False},
             "admin/costs": {"items": [], "more": False},
-            "admin/inquiries": {"items": inquiries, "more": False},
+            "admin/inquiries": {"items": inquiries, "more": False, "open_count": sum(1 for i in inquiries if not i["handled"])},
             "billing/receipts": {"items": [], "more": False},
             "usage": {
                 "plans": [
@@ -295,6 +299,13 @@ def check(browser, navigation_only=False):
             assert req.post_data_json == {"enabled": enabled}
             grants.append(enabled)
             user.update(complimentary=enabled, can_grant=not enabled, plan="Pro" if enabled else "Free")
+            audit_entries.insert(0, {
+                "id": f"a{len(grants)}",
+                "action": "pro.grant" if enabled else "pro.revoke",
+                "actor_email": email,
+                "created_at": "2026-01-01T12:00:00Z",
+                "details": {"target_email": user["email"], "enabled": enabled, "reason": None},
+            })
             route.fulfill(json={"ok": True})
         elif name == "contact" and req.method == "POST":
             contact_requests.append(req.post_data_json)
@@ -515,13 +526,17 @@ def check(browser, navigation_only=False):
     expect(page.get_by_text("Current plan", exact=False)).to_be_visible()
     expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
     expect(page.locator("#demoStart")).to_have_count(0)
-    team = page.locator(".stat").filter(has_text="Team")
-    expect(team).to_contain_text("Request access")
-    team.get_by_role("button", name="Choose Team").click()
+    team = page.locator(".stat").filter(has_text="Business")
+    expect(team).to_contain_text("₹20,000")
+    team.get_by_role("button", name="Choose Business").click()
+    expect(page.get_by_text("Business checkout", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Contact our team").click()
+    expect(page.get_by_role("heading", name="Request Business plan access")).to_be_visible()
     expect(page.locator(".team-contact")).to_contain_text(email)
     page.click("#backPlans")
     page.set_viewport_size({"width": 360, "height": 780})
     page.click("#contactTeam")
+    page.get_by_role("button", name="Contact our team").click()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     organization = "<em>Sample</em>"
     message = "We need shared access.\n<b>Can you help?</b>"
@@ -540,6 +555,7 @@ def check(browser, navigation_only=False):
     submit.click()
     expect(submit).to_be_disabled()
     expect(page.locator("#teamStatus")).to_have_text("Sending message…")
+    page.wait_for_function("!!window.releaseContact")
     page.evaluate("window.releaseContact()")
     expect(page.locator("#teamError")).to_have_text("Please try again.")
     expect(page.locator("#teamMessage")).to_have_value(f" {message} ")
@@ -565,18 +581,31 @@ def check(browser, navigation_only=False):
     expect(users).to_contain_text("No matching users")
     page.fill("#userQuery", user["email"])
     page.click("#userSearch button")
+    def accept_action(d):
+        d.accept("" if d.type == "prompt" else None)
+
     page.once("dialog", lambda d: d.dismiss())
     users.get_by_text("Grant Pro").click()
     assert not grants
-    page.once("dialog", lambda d: d.accept())
-    users.get_by_text("Grant Pro").click()
-    expect(users).to_contain_text("Complimentary")
-    page.once("dialog", lambda d: d.accept())
-    users.get_by_text("Revoke Pro").click()
-    expect(users).to_contain_text("Free")
+    page.on("dialog", accept_action)
+    try:
+        users.get_by_text("Grant Pro").click()
+        expect(users).to_contain_text("Complimentary")
+        expect(page.locator("#auditLog")).to_contain_text("Granted Pro")
+        with page.expect_download() as audit_dl:
+            page.click("#exportAuditCsv")
+        assert "pro.grant" in audit_dl.value.path().read_text(encoding="utf-8-sig")
+        users.get_by_text("Revoke Pro").click()
+        expect(users).to_contain_text("Free")
+        expect(page.locator("#auditLog")).to_contain_text("Revoked Pro")
+        with page.expect_download() as audit_dl2:
+            page.click("#exportAuditCsv")
+        assert "pro.revoke" in audit_dl2.value.path().read_text(encoding="utf-8-sig")
+    finally:
+        page.remove_listener("dialog", accept_action)
     assert grants == [True, False]
     page.set_viewport_size({"width": 1280, "height": 720})
-    expect(page.get_by_role("heading", name="Team Plan Inquiries", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Team Plan Inquiries", exact=False)).to_be_visible()
     inbox = page.locator("#inquiries")
     expect(inbox).to_contain_text(organization)
     expect(inbox).to_contain_text(email)
@@ -588,22 +617,31 @@ def check(browser, navigation_only=False):
     expect(inbox.locator(".badge")).to_have_text("Open")
     nav("Plan")
     page.click("#choosePro")
-    expect(page.get_by_text("Review Pro plan")).to_be_visible()
-    expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_be_visible()
-    expect(page.get_by_text("Selected plan: Pro")).to_be_visible()
+    expect(page.get_by_text("Pro checkout", exact=False)).to_be_visible()
+    expect(page.get_by_text("TEST MODE — NO REAL MONEY WILL BE DEDUCTED")).to_be_visible()
+    expect(page.locator("#testPayPanel input")).to_have_count(0)
     assert not billing_mutations
     page.click("#backPlans")
-    expect(page.get_by_text("Review Pro plan")).to_have_count(0)
-    expect(page.get_by_text("Paid upgrades are currently unavailable.", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Pro checkout", exact=False)).to_have_count(0)
     page.click("#choosePro")
-    for choice in ("passDemo", "failDemo", "stopDemo"):
-        page.click("#demoStart")
+    for choice, expected in [
+        ("simSuccess", "Simulated payment success."),
+        ("simFailure", "Simulated payment failure."),
+        ("simCancel", "Simulated payment cancellation."),
+    ]:
         page.click("#" + choice)
-        expect(page.locator("#demoStatus")).to_contain_text("No money was charged")
+        expect(page.locator("#demoStatus")).to_contain_text("Payment Mode is currently in Test Mode")
+        expect(page.locator("#demoStatus")).to_contain_text(expected)
+        expect(page.locator("#demoStatus")).to_contain_text("actual subscription remains unchanged")
+    page.click("#tabUpi")
+    expect(page.locator("#methodUpi")).to_contain_text("demo-sandbox@documind.test")
+    page.click("#tabCard")
+    expect(page.locator("#methodCard")).to_contain_text("•••• 4242")
+    page.click("#backPlans")
     complimentary = True
     nav("Plan")
     expect(page.locator("#billing")).to_contain_text("complimentary Pro")
-    expect(page.locator("#cancel, #upgrade, #choosePro, #demoStart")).to_have_count(0)
+    expect(page.locator("#cancel, #upgrade, #choosePro, #simSuccess")).to_have_count(0)
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()
