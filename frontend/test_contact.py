@@ -37,14 +37,26 @@ def test_team_contact_and_private_inbox() -> None:
             else:
                 body = {"ok": True}
         elif path == "admin":
-            body = {"users": 1}
+            body = {"users": 1, "open_inquiries": 1}
+        elif path == "admin/health":
+            body = {
+                "status": "ok",
+                "runtime_role": {
+                    "role": "documind_app",
+                    "superuser": False,
+                    "bypassrls": False,
+                    "owned_tenant_tables": [],
+                },
+            }
         elif path == "admin/users?offset=0&q=":
             body = {"items": [], "more": False}
         elif path == "admin/costs?offset=0":
             body = {"items": [], "more": False}
-        elif path == "admin/inquiries?offset=0":
+        elif path == "admin/audit?offset=0":
+            body = {"items": [], "more": False}
+        elif path == "admin/inquiries?offset=0&status=open":
             body = {"items": [inquiry], "more": True}
-        elif path == "admin/inquiries?offset=20":
+        elif path == "admin/inquiries?offset=20&status=open":
             body = {"items": [], "more": False}
         elif path == "admin/inquiries/123":
             inquiry.update(kwargs["json"])
@@ -64,8 +76,10 @@ def test_team_contact_and_private_inbox() -> None:
         ui = AppTest.from_file(str(pages / "6_Billing.py"))
         ui.session_state["tokens"] = {"access_token": "signed-in", "refresh_token": "refresh"}
         ui.run()
-        assert any(c.value == "Request access for your organization" for c in ui.caption)
-        button(ui, "Choose Team").click().run()
+        assert any(s.value == "Business" for s in ui.subheader)
+        button(ui, "Choose Business").click().run()
+        button(ui, "Contact our team").click().run()
+        assert any(s.value == "Request Business plan access" for s in ui.subheader)
         ui.text_input[0].set_value("  Org  ")
         ui.number_input[0].set_value(7)
         ui.text_area[0].set_value(" short ")
@@ -82,19 +96,25 @@ def test_team_contact_and_private_inbox() -> None:
         assert contact[-1][1]["json"] == {"organization": "Org", "team_size": 7, "message": "A longer message"}
         assert contact[-1][1]["headers"]["Authorization"] == "Bearer signed-in"
         button(ui, "Back to plans").click().run()
-        assert button(ui, "Choose Team")
+        assert button(ui, "Choose Business")
 
         admin = AppTest.from_file(str(pages / "7_Admin.py"))
         admin.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         admin.run()
-        assert any(item.value == "Team Plan Inquiries" for item in admin.subheader)
+        assert any(item.value == "Team Plan Inquiries (1 open)" for item in admin.subheader)
         button(admin, "Open inquiry inbox").click().run()
+        assert any(t.value == "Reply email: demo@example.org" for t in admin.text)
         assert any(t.value == "<script>literal</script>" for t in admin.text)
         assert any(t.value == "Organization: **Org**" for t in admin.text)
+        mask_box = next(item for item in admin.checkbox if item.key == "admin_mask_emails")
+        mask_box.check().run()
+        assert any(t.value == "Reply email: d***@example.org" for t in admin.text)
+        mask_box = next(item for item in admin.checkbox if item.key == "admin_mask_emails")
+        mask_box.uncheck().run()
         button(admin, "Mark handled").click().run()
         assert inquiry["handled"] and button(admin, "Mark open")
         button(admin, "Next inquiries").click().run()
-        assert any(c.value == "No inquiries on this page." for c in admin.caption)
+        assert any(c.value == "No inquiries match this filter." for c in admin.caption)
         button(admin, "Previous inquiries").click().run()
         button(admin, "Mark open").click().run()
         assert not inquiry["handled"] and not admin.exception

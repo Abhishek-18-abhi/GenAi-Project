@@ -1,4 +1,4 @@
-"""Focused billing selection and browser-only simulator checks."""
+"""Focused billing selection and Test Mode checkout checks."""
 
 import json
 from pathlib import Path
@@ -8,7 +8,15 @@ import requests
 from streamlit.testing.v1 import AppTest
 
 
-def test_pro_selection_and_simulator_are_local() -> None:
+def _button(ui, label: str):
+    return next(item for item in ui.button if item.label == label)
+
+
+def _outcome_messages(ui) -> list[str]:
+    return [item.value for item in (*ui.success, *ui.error, *ui.info)]
+
+
+def test_pro_and_business_test_mode_checkout_are_local() -> None:
     usage = {
         "name": "Free", "period_end": "2027-01-01", "documents_processed": 0,
         "monthly_documents": 10, "questions_asked": 0, "monthly_questions": 30,
@@ -18,9 +26,9 @@ def test_pro_selection_and_simulator_are_local() -> None:
     plans = [
         {"name": "Free", "active": True, "monthly_documents": 10, "max_pages": 100,
          "max_mb": 10, "monthly_questions": 30},
-        {"name": "Pro", "active": True, "monthly_documents": 30, "max_pages": 100,
-         "max_mb": 50, "monthly_questions": 300},
-        {"name": "Team", "active": False, "monthly_documents": 0, "max_pages": 0,
+        {"name": "Pro", "active": True, "monthly_documents": 100, "max_pages": 300,
+         "max_mb": 50, "monthly_questions": 0},
+        {"name": "Team", "active": False, "monthly_documents": 1000, "max_pages": 0,
          "max_mb": 0, "monthly_questions": 0},
     ]
     data = {
@@ -49,16 +57,49 @@ def test_pro_selection_and_simulator_are_local() -> None:
         assert any("Current plan" in item.value for item in ui.caption)
         assert any(item.value == "10 PDFs / month" for item in ui.markdown)
         assert any(item.value == "100 pages · 10 MB each" for item in ui.markdown)
-        assert not any("Paid upgrades" in item.value for item in ui.info)
-        for outcome in ("success", "failure", "cancellation"):
-            ui.button(key="choose_pro").click().run()
-            assert any(item.value == "Paid upgrades are currently unavailable." for item in ui.info)
-            assert any("Selected plan" in item.value for item in ui.markdown)
-            next(button for button in ui.button if button.label == "Simulate " + outcome).click().run()
-            assert any("Simulated " + outcome in item.value for item in ui.info)
-            assert not any(path in {"billing/checkout", "billing/cancel"} for _, path in requests_seen)
-            next(button for button in ui.button if button.label == "Back to plans").click().run()
-            assert not any("Paid upgrades" in item.value for item in ui.info)
+        assert any(item.value == "₹2,499 / month" for item in ui.caption)
+        assert any(item.value == "Business" for item in ui.subheader)
+        assert any(item.value == "₹20,000 / month" for item in ui.caption)
+        assert any(item.value == "1,000 PDFs / month · Unlimited pages" for item in ui.markdown)
+        assert not any("TEST MODE" in item.value for item in ui.warning)
+        assert not any("Test Mode" in item.value for item in ui.info)
+
+        for key, label, amount in (
+            ("choose_pro", "Pro", "₹2,499"),
+            ("contact_team", "Business", "₹20,000"),
+        ):
+            ui.button(key=key).click().run()
+            assert any(item.value == f"{label} checkout · TEST MODE" for item in ui.subheader)
+            assert any("TEST MODE" in item.value for item in ui.warning)
+            assert not ui.text_input
+            assert not ui.text_area
+            method_radio = next(r for r in ui.radio if r.key == "test_pay_method")
+            assert any("not a real payment QR" in item.value for item in ui.info)
+            method_radio.set_value("Demo UPI").run()
+            assert any("demo-sandbox@documind.test" in item.value for item in ui.info)
+            method_radio.set_value("Demo Card").run()
+            assert any("Demo Visa •••• 4242" in item.value for item in ui.info)
+            assert not ui.text_input
+
+            for outcome in ("success", "failure", "cancellation"):
+                _button(ui, f"Simulate {outcome}").click().run()
+                messages = _outcome_messages(ui)
+                assert any(
+                    "Payment Mode is currently in Test Mode" in msg
+                    and f"Simulated {outcome}" in msg
+                    and amount in msg
+                    and f"Plan: {label}" in msg
+                    and "no payment gateway was contacted" in msg
+                    and "remains unchanged" in msg
+                    for msg in messages
+                )
+                assert not any(
+                    path in {"billing/checkout", "billing/cancel"}
+                    for _, path in requests_seen
+                )
+            _button(ui, "Back to plans").click().run()
+            assert not any("TEST MODE" in item.value for item in ui.warning)
+
         data["usage"]["subscription"] = {"provider": "complimentary", "status": "active"}
         data["usage"]["usage"]["name"] = "Pro"
         ui.run()

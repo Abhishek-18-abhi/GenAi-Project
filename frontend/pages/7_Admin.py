@@ -1,9 +1,68 @@
+import csv
+import io
+import unicodedata
 from urllib.parse import quote, urlencode
 
 import streamlit as st
 from utils.api_client import api
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+
+
+def _mask_email(value: str | None) -> str:
+    if not value:
+        return "—"
+    cleaned = value.strip()
+    if "@" not in cleaned:
+        return "***"
+    local, domain = cleaned.rsplit("@", 1)
+    if not local:
+        return f"***@{domain}"
+    return f"{local[0]}***@{domain}"
+
+
+def _safe_csv_cell(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    if value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    normalized = unicodedata.normalize("NFKC", value).lstrip(" \t\r\n\ufeff\u200b")
+    while normalized and (ord(normalized[0]) < 32 or ord(normalized[0]) == 127):
+        normalized = normalized[1:]
+    if normalized.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _rows_to_csv(rows: list[dict]) -> str:
+    columns: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in columns:
+                columns.append(key)
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, quoting=csv.QUOTE_ALL)
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([_safe_csv_cell(row.get(col, "")) for col in columns])
+    return buf.getvalue()
+
+
 st.title("Service overview")
+mask_col, note_col = st.columns([1, 3])
+mask_emails = mask_col.checkbox("Mask emails", value=False, key="admin_mask_emails")
+note_col.caption(
+    "Email masking hides addresses in this view only; it is not full anonymization "
+    "and preserves original database records."
+)
+
+
+def _display_email(value: str | None) -> str:
+    if not value:
+        return "—"
+    return _mask_email(value) if mask_emails else value
+
+
 data = api("GET", "admin")
 hidden_metrics = {"global_monthly_usd", "global_monthly_tokens"}
 visible_items = [(k, v) for k, v in data.items() if k not in hidden_metrics]
@@ -51,7 +110,7 @@ pending = st.session_state.get("admin_pro_pending")
 if pending:
     action = "Grant" if pending["enabled"] else "Revoke"
     st.warning(f"{action} complimentary Pro access for this user?")
-    st.text(pending["email"])
+    st.text(_display_email(pending["email"]))
     st.text_input("Reason (optional, saved to audit log)", max_chars=240, key="admin_pro_reason")
     if st.button("Confirm Pro change"):
         payload = {"enabled": pending["enabled"]}
@@ -74,7 +133,7 @@ if not users["items"]:
 for user in users["items"]:
     with st.container(border=True):
         st.text(user["name"])
-        st.text(user["email"])
+        st.text(_display_email(user["email"]))
         st.caption(f"{user['plan']} · {'Complimentary' if user['complimentary'] else 'Standard'} · "
                    f"{'Verified' if user['verified'] else 'Email unverified'}")
         if user["complimentary"] or user["can_grant"]:
@@ -100,7 +159,22 @@ st.caption(
 )
 offset = st.session_state.get("cost_offset", 0)
 costs = api("GET", f"admin/costs?offset={offset}")
-st.dataframe(costs["items"])
+display_costs = [
+    {
+        k: _display_email(v) if "email" in k.lower() and isinstance(v, str) else v
+        for k, v in row.items()
+    }
+    for row in costs["items"]
+]
+st.dataframe(display_costs)
+if display_costs:
+    st.download_button(
+        "Download costs CSV",
+        _rows_to_csv(display_costs),
+        "admin-costs.csv",
+        "text/csv",
+        key="admin_costs_csv",
+    )
 if offset and st.button("Previous"):
     st.session_state.cost_offset = offset - 50
     st.rerun()
@@ -141,7 +215,7 @@ else:
         with st.container(border=True):
             handled = item["handled"]
             st.caption("Handled" if handled else "Open")
-            st.text(f"Reply email: {item['email']}")
+            st.text(f"Reply email: {_display_email(item['email'])}")
             st.text(f"Organization: {item.get('organization') or '—'}")
             st.text(f"Team size: {item['team_size']}")
             st.text(f"Received: {item['created_at']}")
@@ -165,15 +239,39 @@ audit_offset = st.session_state.get("audit_offset", 0)
 audit_data = api("GET", f"admin/audit?offset={audit_offset}")
 if not audit_data["items"]:
     st.caption("No admin actions recorded yet.")
+audit_rows = []
 for entry in audit_data["items"]:
     details = entry.get("details") or {}
     label = "Granted Pro" if entry["action"] == "pro.grant" else "Revoked Pro" if entry["action"] == "pro.revoke" else entry["action"]
+    actor_display = _display_email(entry.get("actor_email"))
+    target_display = (
+        _display_email(details["target_email"])
+        if details.get("target_email")
+        else (details.get("target_user_id") or "—")
+    )
+    audit_rows.append(
+        {
+            "created_at": entry.get("created_at", ""),
+            "action": label,
+            "actor": actor_display,
+            "target": target_display,
+            "reason": details.get("reason", ""),
+        }
+    )
     with st.container(border=True):
         st.caption(f"{label} · {entry['created_at']}")
-        st.text(f"Actor: {entry.get('actor_email') or '—'}")
-        st.text(f"Target: {details.get('target_email') or details.get('target_user_id') or '—'}")
+        st.text(f"Actor: {actor_display}")
+        st.text(f"Target: {target_display}")
         if details.get("reason"):
             st.text(f"Reason: {details['reason']}")
+if audit_rows:
+    st.download_button(
+        "Download audit CSV",
+        _rows_to_csv(audit_rows),
+        "admin-audit.csv",
+        "text/csv",
+        key="admin_audit_csv",
+    )
 if audit_offset and st.button("Previous audit entries"):
     st.session_state.audit_offset = max(0, audit_offset - 20)
     st.rerun()

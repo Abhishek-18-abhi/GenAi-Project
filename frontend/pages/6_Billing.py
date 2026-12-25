@@ -3,14 +3,17 @@ from utils.api_client import api
 
 st.title("Plan & usage")
 if st.session_state.get("billing_contact"):
-    st.subheader("Request Team access")
-    st.caption("An administrator will review your request and reply to your signed-in account email. You can keep your current plan during review.")
+    st.subheader("Request Business plan access")
+    st.caption(
+        "An administrator will review your request and reply to your signed-in account email. "
+        "You can keep your current plan during review."
+    )
     if st.button("Back to plans"):
         st.session_state.pop("billing_contact", None)
         st.session_state.pop("billing_contact_sent", None)
         st.rerun()
     if st.session_state.get("billing_contact_sent"):
-        st.success("Team request sent for administrator review.")
+        st.success("Business plan request sent for administrator review.")
         st.stop()
     with st.form("team_contact"):
         organization = st.text_input("Organization (optional)", max_chars=120, key="contact_org")
@@ -72,15 +75,17 @@ if checkout_plan in ("Pro", "Team") and not sub:
     plan_info = next((item for item in data["plans"] if item["name"] == checkout_plan), {})
     st.subheader(f"{display_name} checkout · TEST MODE")
     st.warning(
-        "TEST MODE — NO REAL MONEY WILL BE DEDUCTED. Do not enter real card or bank details. "
-        "This runs locally without contacting any payment gateway."
+        "TEST MODE — NO REAL MONEY WILL BE DEDUCTED. "
+        "This checkout uses predefined fictional payment methods only and does not accept real credentials "
+        "or contact any payment gateway."
     )
     st.metric(f"{display_name} Plan Amount (Test Mode)", f"{amount} / month")
     if is_business:
         st.write("1,000 PDFs / month · Unlimited pages · Shared workspaces & priority support.")
         st.caption("Need more than 1,000 PDFs/month? Contact our team or request access from an admin.")
-        if st.button("Contact team / Request admin access"):
-            del st.session_state["billing_checkout_plan"]
+        if st.button("Contact our team"):
+            st.session_state.pop("billing_checkout_plan", None)
+            st.session_state.pop("billing_sim_result", None)
             st.session_state.billing_contact = True
             st.rerun()
     else:
@@ -89,32 +94,52 @@ if checkout_plan in ("Pro", "Team") and not sub:
             f"{plan_info.get('max_pages', 300)} pages · {plan_info.get('max_mb', 50)} MB each"
         )
     if st.button("Back to plans"):
-        del st.session_state["billing_checkout_plan"]
+        st.session_state.pop("billing_checkout_plan", None)
+        st.session_state.pop("billing_sim_result", None)
         st.rerun()
     method = st.radio(
-        "Choose payment method",
-        ["Scan QR Code", "UPI ID", "Card Details"],
+        "Choose a predefined fictional payment method",
+        ["QR Placeholder", "Demo UPI", "Demo Card"],
         horizontal=True,
         key="test_pay_method",
     )
-    if method == "Scan QR Code":
-        st.info(f"TEST QR CODE — Amount: **{amount}** (Placeholder only; not a real payment QR.)")
-    elif method == "UPI ID":
-        st.text_input("UPI ID (test only, e.g. demo@upi)", key="test_upi_id", max_chars=100)
-    else:
-        st.text_input("Cardholder name (test only)", key="test_card_name", max_chars=80)
-        st.text_input("Card number (test only — do not use a real card)", key="test_card_num", max_chars=23)
-        c1, c2 = st.columns(2)
-        c1.text_input("Expiry (MM/YY)", key="test_card_exp", max_chars=7)
-        c2.text_input("CVV", type="password", key="test_card_cvv", max_chars=4)
-    if st.button(f"Pay {amount} (Test Mode)", type="primary"):
-        for k in ("test_upi_id", "test_card_name", "test_card_num", "test_card_exp", "test_card_cvv"):
-            st.session_state.pop(k, None)
+    if method == "QR Placeholder":
         st.info(
-            f"**Payment Mode is currently in Test Mode**\n\n"
-            f"Plan: {display_name} · Amount shown: {amount} · "
-            f"No money was deducted from your account and your plan was not changed."
+            f"TEST ONLY — not a real payment QR, contains no payment instructions. "
+            f"Amount shown: **{amount}**."
         )
+    elif method == "Demo UPI":
+        st.info(
+            f"demo-sandbox@documind.test (Simulated — fictional) · "
+            f"Amount shown: **{amount}**."
+        )
+    else:
+        st.info(
+            f"Demo Visa •••• 4242 · Exp 12/30 (Simulated — fictional) · "
+            f"Amount shown: **{amount}**."
+        )
+    c1, c2, c3 = st.columns(3)
+    if c1.button("Simulate success", key="sim_success", type="primary"):
+        st.session_state["billing_sim_result"] = ("success", display_name, amount)
+    if c2.button("Simulate failure", key="sim_failure"):
+        st.session_state["billing_sim_result"] = ("failure", display_name, amount)
+    if c3.button("Simulate cancellation", key="sim_cancellation"):
+        st.session_state["billing_sim_result"] = ("cancellation", display_name, amount)
+    sim_result = st.session_state.get("billing_sim_result")
+    if sim_result:
+        outcome, sim_plan, sim_amount = sim_result
+        message = (
+            f"**Payment Mode is currently in Test Mode** — Simulated {outcome}\n\n"
+            f"Plan: {sim_plan} · Amount shown: {sim_amount} · "
+            f"No money was deducted, no payment gateway was contacted, "
+            f"and your actual subscription/plan remains unchanged."
+        )
+        if outcome == "success":
+            st.success(message)
+        elif outcome == "failure":
+            st.error(message)
+        else:
+            st.info(message)
 else:
     st.subheader("Plan options")
     for col, item in zip(st.columns(3), data["plans"]):
@@ -125,10 +150,11 @@ else:
             if item["name"] == "Pro":
                 st.caption("₹2,499 / month")
             if item["name"] == "Team":
-                st.caption("Business · ₹20,000 / month")
+                st.caption("₹20,000 / month")
                 st.write("1,000 PDFs / month · Unlimited pages")
-                st.caption("Need more? Contact team or request access from an admin.")
+                st.caption("Need more? Contact our team or request access from an admin.")
                 if st.button("Choose Business", key="contact_team"):
+                    st.session_state.pop("billing_sim_result", None)
                     st.session_state.billing_checkout_plan = "Team"
                     st.rerun()
                 continue
@@ -144,6 +170,7 @@ else:
             )
             if item["name"] == "Pro" and not sub:
                 if st.button("Choose Pro", key="choose_pro"):
+                    st.session_state.pop("billing_sim_result", None)
                     st.session_state["billing_checkout_plan"] = "Pro"
                     st.rerun()
 

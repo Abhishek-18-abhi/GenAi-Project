@@ -21,18 +21,102 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --ignore-scripts
+      - name: Verify Tailwind CSS build is in sync
+        run: |
+          npm run build:css
+          git diff --exit-code public/style.css
       - run: python -m pip install -r requirements.txt -r frontend/requirements.txt alembic pytest ruff
       - run: ruff check --select F,I backend frontend
       - run: python -m pytest -q
         working-directory: backend
-      - run: python -m pytest test_ui.py -q
+      - run: python -m pytest -q
         working-directory: frontend
       - run: |
           node --check public/app.js
           node --check api/identity.mjs
           node --check api/ingest.mjs
-          node --test backend/tests/origin.test.mjs
+          node --test backend/tests/origin.test.mjs backend/tests/csv.test.mjs
           DOCUMIND_ENV_FILE=.env.example docker compose --env-file .env.example config --quiet
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: documind
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpass
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d documind"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: backend/app/bge
+          key: bge-small-en-v1.5-ea104dacec62c0de699686887e3f920caeb4f3e3
+      - run: python -m pip install -r requirements.txt alembic pytest
+      - name: Bundle pinned offline BGE model
+        run: python backend/bundle_bge.py
+      - name: Create restricted runtime role and run migrations
+        env:
+          MIGRATION_DATABASE_URL: postgresql://postgres:testpass@127.0.0.1:55432/documind
+          DATABASE_URL_UNPOOLED: postgresql://postgres:testpass@127.0.0.1:55432/documind
+        run: |
+          python - <<'PY'
+          import psycopg
+          with psycopg.connect("postgresql://postgres:testpass@127.0.0.1:55432/documind", autocommit=True) as conn:
+              conn.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='documind_app') THEN CREATE ROLE documind_app LOGIN PASSWORD 'apptest' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END $$")
+              conn.execute("CREATE SCHEMA IF NOT EXISTS neon_auth")
+              conn.execute('CREATE TABLE IF NOT EXISTS neon_auth."user" (id uuid PRIMARY KEY, email text NOT NULL, name text, "emailVerified" boolean NOT NULL DEFAULT false, banned boolean NOT NULL DEFAULT false, "createdAt" timestamptz NOT NULL DEFAULT now(), "updatedAt" timestamptz NOT NULL DEFAULT now())')
+              conn.execute('CREATE TABLE IF NOT EXISTS neon_auth.account ("userId" uuid NOT NULL, "providerId" text NOT NULL, "updatedAt" timestamptz NOT NULL DEFAULT now())')
+              conn.execute('CREATE TABLE IF NOT EXISTS neon_auth.verification (identifier text NOT NULL)')
+          PY
+          python -m alembic -c backend/alembic.ini upgrade head
+          python - <<'PY'
+          import psycopg
+          grants = [
+              "GRANT CONNECT ON DATABASE documind TO documind_app",
+              "GRANT USAGE ON SCHEMA public TO documind_app",
+              "GRANT SELECT ON public.alembic_version, public.plans, public.erased_usage TO documind_app",
+              "GRANT SELECT (id, neon_id, email, name, role, verified_at), INSERT (neon_id, email, name, verified_at), UPDATE (email, name, verified_at) ON public.users TO documind_app",
+              "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.documents, public.document_pages, public.document_blobs, public.chunks, public.conversations, public.messages, public.ingestion_jobs, public.upload_intents, public.limit_windows, public.ai_charges, public.payment_events TO documind_app",
+              "GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_app",
+              "GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members, public.workspace_docs TO documind_app",
+              "GRANT UPDATE (accepted) ON public.workspace_members TO documind_app",
+              "GRANT SELECT, INSERT (user_id, organization, team_size, message), UPDATE (handled) ON public.team_inquiries TO documind_app",
+              "GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int) TO documind_app",
+              "GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz), public.dm_uid(), public.dm_budget(), public.dm_admin_stats(), public.dm_admin_costs(integer), public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications(), public.dm_admin_users(integer,text), public.dm_admin_pro(uuid,boolean) TO documind_app",
+          ]
+          with psycopg.connect("postgresql://postgres:testpass@127.0.0.1:55432/documind", autocommit=True) as conn:
+              for stmt in grants:
+                  conn.execute(stmt)
+          PY
+          python -m alembic -c backend/alembic.ini downgrade 016
+          python -m alembic -c backend/alembic.ini upgrade head
+      - name: Run database-gated backend integration suites as documind_app
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://documind_app:apptest@127.0.0.1:55432/documind
+          DATABASE_URL_UNPOOLED: postgresql://documind_app:apptest@127.0.0.1:55432/documind
+          TEST_OWNER_URL: postgresql://postgres:testpass@127.0.0.1:55432/documind
+          JWT_SECRET: ci-only-placeholder-secret-at-least-32chars
+          TEST_NEON: "1"
+          TEST_PHASE_A: "1"
+          LLM_PROVIDER: local
+          EMBEDDING_BACKEND: onnx
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest -q tests/test_access.py tests/test_live.py tests/test_phase_a.py tests/test_reliability.py tests/test_trust.py
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15

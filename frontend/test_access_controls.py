@@ -58,13 +58,29 @@ def test_password_reset_request_resend_and_complete():
 def test_admin_search_pagination_and_confirmed_pro_changes():
     user = {"id": "u1", "name": "Reader", "email": "reader@example.org",
             "plan": "Free", "complimentary": False, "can_grant": True, "verified": True}
+    audit_entry = {
+        "action": "pro.grant",
+        "created_at": "2027-01-01T00:00:00Z",
+        "actor_email": "admin@example.org",
+        "details": {"target_email": "reader@example.org", "reason": "=SUM(A1:A2)"},
+    }
     calls = []
 
     def request(method, url, **kwargs):
         path = url.split("/api/v1/")[1]
         calls.append((method, path, kwargs.get("json")))
         if path == "admin":
-            return response({"users": 1})
+            return response({"users": 1, "open_inquiries": 0})
+        if path == "admin/health":
+            return response({
+                "status": "ok",
+                "runtime_role": {
+                    "role": "documind_app",
+                    "superuser": False,
+                    "bypassrls": False,
+                    "owned_tenant_tables": [],
+                },
+            })
         if path.startswith("admin/users?"):
             return response({"items": [user], "more": "offset=0" in path})
         if path == "admin/users/u1/pro":
@@ -72,13 +88,33 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
             user["plan"] = "Pro" if user["complimentary"] else "Free"
             return response({"ok": True})
         if path.startswith("admin/costs?"):
-            return response({"items": [], "more": False})
+            return response({
+                "items": [{"email": "reader@example.org", "estimated_usd": 0.12}],
+                "more": False,
+            })
+        if path.startswith("admin/audit?"):
+            return response({"items": [audit_entry], "more": False})
         raise AssertionError(path)
 
     with patch("requests.request", request):
         ui = AppTest.from_file(str(PAGES / "7_Admin.py"), default_timeout=45)
         ui.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         ui.run()
+        assert not ui.exception
+        assert any("Status: **ok**" in item.value and "documind_app" in item.value for item in ui.markdown)
+        assert any(item.value == "Actor: admin@example.org" for item in ui.text)
+        assert any(item.value == "Target: reader@example.org" for item in ui.text)
+        assert any("not full anonymization" in item.value for item in ui.caption)
+        mask_box = next(item for item in ui.checkbox if item.key == "admin_mask_emails")
+        assert mask_box.value is False
+        mask_box.check().run()
+        assert any(item.value == "r***@example.org" for item in ui.text)
+        assert any(item.value == "Actor: a***@example.org" for item in ui.text)
+        assert any(item.value == "Target: r***@example.org" for item in ui.text)
+        assert list(ui.dataframe[0].value["email"]) == ["r***@example.org"]
+        mask_box = next(item for item in ui.checkbox if item.key == "admin_mask_emails")
+        mask_box.uncheck().run()
+        assert any(item.value == "reader@example.org" for item in ui.text)
         button(ui, "Next users").click().run()
         assert any(path == "admin/users?offset=20&q=" for _, path, _ in calls)
         button(ui, "Previous users").click().run()
