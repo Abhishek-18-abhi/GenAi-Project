@@ -26,6 +26,18 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 
 These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
 
+## Phase 7 — Student & Examination Mode (Study Center)
+
+DocuMind now includes a dedicated **Study Center** (in both web and Python Streamlit clients) powered by deterministic, zero-paid-AI extractive analysis over your indexed PDFs: structured chapter notes, key concepts, definitions, formula sheets, **interactive collapsible tree mind maps**, quick revision guides, beginner/advanced explanations, **2/5/8/10-mark answer outlines**, **syllabus coverage mapping** (`covered`/`partial`/`missing`), **past-year paper (PYQ) frequency analysis** (with an explicit non-guarantee disclaimer), **timed mock exams & viva practice**, **SM-2 spaced-repetition flashcards**, and an **exam-date study planner** with streaks and achievements. *Note: Phase 7 migration `019_phase7_study.py` is committed locally and pending publishing approval.*
+
+| Study Center Overview | Interactive Mind Map & Notes |
+| --- | --- |
+| [![Study Center overview with due flashcards, streak, badges and saved guides](docs/screenshots/phase7-study-overview.png)](docs/screenshots/phase7-study-overview.png) | [![Interactive collapsible tree mind map generated from PDF](docs/screenshots/phase7-mindmap.png)](docs/screenshots/phase7-mindmap.png) |
+
+| Syllabus Coverage & PYQ Analysis | SM-2 Flashcards & Study Planner |
+| --- | --- |
+| [![Syllabus coverage mapper and PYQ frequency analysis with disclaimer](docs/screenshots/phase7-syllabus-pyq.png)](docs/screenshots/phase7-syllabus-pyq.png) | [![SM-2 spaced-repetition flashcards and exam-date study planner](docs/screenshots/phase7-flashcards-planner.png)](docs/screenshots/phase7-flashcards-planner.png) |
+
 ## Phase 6 — Productivity & Split-Screen Workspace
 
 DocuMind now includes a personalized **Dashboard**, collapsible desktop sidebar + mobile drawer, **`Ctrl+K` Command Palette** global search, **Notification center**, Library **folders/subfolders, tags, auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, and 30-day Trash recovery**, a **split-screen PDF reader + Chat + Notes** modal (with rotate, zoom, in-doc search, reading position memory), enhanced **Chat** (pinned threads, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code blocks), and **Profile** editing (display name, default answer preferences, validated avatar). *Note: Phase 6 schema migration `018_phase6_productivity.py` is committed locally and pending publishing approval.*

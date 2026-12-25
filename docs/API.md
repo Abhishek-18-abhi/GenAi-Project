@@ -27,6 +27,12 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /documents/uploads/{id}/{offset}, /documents/uploads/{id} | Append an ordered part or finalize the upload |
 | DELETE | /documents/uploads/{id} | Abandon a staged upload |
 | POST | /documents/{id}/resume, /documents/{id}/cancel, /documents/{id}/retry | Recover, stop or restart indexing |
+| GET | /study/overview | Study Center summary: due flashcards, avg exam score, weak topics, streak, achievements and saved materials |
+| POST, GET, DELETE | /study/generate, /study/materials, /study/materials/{id} | Extractive notes, concepts, definitions, formulas, mind map, revision, beginner/advanced guides and 2/5/8/10-mark outlines |
+| POST | /study/syllabus-map, /study/pyq-analyze | Syllabus coverage (`covered`/`partial`/`missing`) and past-paper topic frequency (with non-guarantee disclaimer) |
+| POST, GET | /study/exams/generate, /study/exams/submit, /study/exams/attempts | Mock exams, MCQs, short/descriptive/viva prompts, objective + keyword rubric scoring and history |
+| POST, GET | /study/flashcards/generate, /study/flashcards, /study/flashcards/{id}/review | SM-2 spaced-repetition flashcards (`?due_only=true`, rating `1–5`) |
+| GET, POST, PATCH, DELETE | /study/plans, /study/plans/{id} | Exam-date study planner, daily goals, `completed_topics` and streak tracking |
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
