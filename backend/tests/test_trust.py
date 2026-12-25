@@ -40,7 +40,10 @@ def test_erasure(monkeypatch, tmp_path):
     details = {"confirmation": "DELETE"}
     did, pid = uuid4(), uuid4().hex
     with (
-        TestClient(app, base_url="https://testserver") as c,
+        # Keep the auth rate window independent of other tests using "testclient".
+        TestClient(
+            app, base_url="https://testserver", client=(f"{did.hex}.test", 50000)
+        ) as c,
         owner_connection() as conn,
     ):
 
