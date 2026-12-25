@@ -26,6 +26,26 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 
 These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
 
+## Phase 6 — Productivity & Split-Screen Workspace
+
+DocuMind now includes a personalized **Dashboard**, collapsible desktop sidebar + mobile drawer, **`Ctrl+K` Command Palette** global search, **Notification center**, Library **folders/subfolders, tags, auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, and 30-day Trash recovery**, a **split-screen PDF reader + Chat + Notes** modal (with rotate, zoom, in-doc search, reading position memory), enhanced **Chat** (pinned threads, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code blocks), and **Profile** editing (display name, default answer preferences, validated avatar). *Note: Phase 6 schema migration `018_phase6_productivity.py` is committed locally and pending publishing approval.*
+
+| Personalized Dashboard | Split-Screen PDF Reader & Chat |
+| --- | --- |
+| [![Personalized dashboard with stats, continue reading and quick actions](docs/screenshots/phase6-dashboard.png)](docs/screenshots/phase6-dashboard.png) | [![Side-by-side split-screen PDF reader with highlighted passage, search, rotate and chat](docs/screenshots/phase6-split-reader.png)](docs/screenshots/phase6-split-reader.png) |
+
+<details>
+<summary><strong>More Phase 6 views (Command palette, Library folders/tags, Trash, Chat, Profile, Dark mode, Mobile)</strong></summary>
+
+| Screen | Preview | Screen | Preview |
+| --- | --- | --- | --- |
+| Command Palette (`Ctrl+K`) | [![Global search command palette](docs/screenshots/phase6-command-palette.png)](docs/screenshots/phase6-command-palette.png) | Library (Folders, Tags, Grid) | [![Document library with folders, categories, tags and favorites](docs/screenshots/phase6-library.png)](docs/screenshots/phase6-library.png) |
+| Trash (30-day retention) | [![Trash view with restore and permanent delete](docs/screenshots/phase6-trash.png)](docs/screenshots/phase6-trash.png) | Enhanced Chat | [![Chat with pinned thread, folder, table, feedback and latency](docs/screenshots/phase6-chat.png)](docs/screenshots/phase6-chat.png) |
+| Profile & Preferences | [![Profile editor with avatar and default preferences](docs/screenshots/phase6-profile.png)](docs/screenshots/phase6-profile.png) | Dark Mode Dashboard | [![Dark mode dashboard and sidebar](docs/screenshots/phase6-dark-mode.png)](docs/screenshots/phase6-dark-mode.png) |
+| Mobile Dashboard (`390px`) | [![Responsive mobile dashboard](docs/screenshots/phase6-mobile.png)](docs/screenshots/phase6-mobile.png) | | |
+
+</details>
+
 ## Web demo
 
 ![The handbook answer cites page 2 and offers follow-up questions](docs/screenshots/chat.png)
@@ -68,8 +88,8 @@ All web screenshots above are genuine Chrome captures rendered from `public/` us
 
 | Area | Capabilities |
 | --- | --- |
-| Library | Upload PDFs, follow indexing progress, retry failed jobs and search filenames. English OCR handles image-only pages. |
-| Chat | Ask follow-up questions, inspect citations, save a flattened page or delete a conversation while keeping the PDF. Choose a question language for English PDFs separately from the answer language. Browser translation depends on device language packs. See [search and summary limits](docs/API.md#cross-language-search). |
+| Library | Personalized Dashboard, folders/subfolders, tags & auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, 30-day Trash recovery, indexing progress, retry, and English OCR. |
+| Split Reader & Chat | Side-by-side resizable PDF reader & Chat (zoom, rotate 90°, in-doc search, reading position memory, notes/bookmarks/saved passages). Pinned chats, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code, read-aloud and cross-language search. |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results, regenerate within your allowance and export Markdown or PDF. Local models use page-linked excerpts for executive and beginner guides, chapter summaries and long documents. |
 | Workspaces | Invite registered readers in either client and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
 | Extraction | Export JSON or CSV. Select **Only labeled fields and table cells** to skip prose. |

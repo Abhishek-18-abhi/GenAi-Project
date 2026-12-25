@@ -9,10 +9,19 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | GET | /auth/me | Protected profile |
 | GET | /auth/google | Google sign-in availability |
 | POST | /auth/google/start, /auth/google/finish | Start and complete browser sign-in |
-| GET, POST | /documents | Search via q or upload multipart file |
-| PATCH, DELETE | /documents/{id} | Rename or remove and cascade |
-| GET, POST | /chat | List conversations or stream an answer |
-| GET, DELETE | /chat/{id} | Read history or permanently delete your conversation and its messages. The original PDF stays in the library. |
+| GET | /dashboard | Personalized greeting, stats, usage bars, continue reading, favorites, recent docs & conversations |
+| GET | /search?q= | Global search across documents, conversations, folders and notes/bookmarks |
+| GET, POST, PATCH, DELETE | /folders, /folders/{id} | Document and chat folders/subfolders (owner-scoped, `FORCE RLS`) |
+| GET, POST, DELETE | /annotations, /annotations/{id} | Personal PDF page notes, bookmarks and saved passages |
+| GET, PATCH, POST | /notifications, /notifications/{id}/read, /notifications/read-all | Indexing, invitation, plan and system notifications |
+| GET, PATCH, POST | /documents, /documents/{id}, /documents/bulk | Search/filter/sort (`q`, `folder_id`, `tag`, `category`, `favorites`, `recent`, `trashed`, `sort`), upload (with `duplicate_of` check), tags/folder/favorite/page updates, and bulk actions |
+| POST | /documents/{id}/open, /documents/{id}/trash, /documents/{id}/restore | Record reading position, move to 30-day Trash, or restore |
+| GET | /documents/{id}/search?q= | In-document page search over indexed page text |
+| PATCH, DELETE | /documents/{id} | Update metadata/rename or permanently remove and cascade (including vectors, blobs & annotations) |
+| GET, POST | /chat | List conversations (pinned first) or stream an answer (emits `message_id`, `latency_ms`) |
+| GET, PATCH, DELETE | /chat/{id} | Read history (incl. `is_saved`, `feedback`, `latency_ms`), update `title`/`folder_id`/`is_pinned`, or delete |
+| GET, PATCH | /messages/saved, /messages/{id} | List saved assistant answers or toggle `is_saved` / `feedback` (`up` \| `down` \| `null`) |
+| PATCH, POST, DELETE | /profile, /profile/avatar | Update display name & preferences JSONB, upload/remove validated PNG/JPEG/WEBP avatar (≤100 KB) |
 | GET | /documents/{id}/pages/{number} | Owner-only rendered PDF page. Optional chunk_id, offset, length and format=image or pdf |
 | POST | /documents/uploads | Reserve a multipart upload and receive its ticket |
 | POST | /documents/uploads/{id}/{offset}, /documents/uploads/{id} | Append an ordered part or finalize the upload |
