@@ -90,8 +90,9 @@ def test_navigation() -> None:
         "workspaces/w/documents/1/pages/1": {"content": "Example page"},
         "chat": [{"id": "c", "title": "Test conversation", "document_id": None}],
         "chat/c": [{"role": "user", "content": "What is this?", "citations": []}],
-        "admin": {"users": 1},
+        "admin": {"users": 1, "open_inquiries": 0},
         "admin/users?offset=0&q=": {"items": [], "more": False},
+        "admin/audit?offset=0": {"items": [], "more": False},
         "summaries/1": {"text": "Summary"},
     }
 

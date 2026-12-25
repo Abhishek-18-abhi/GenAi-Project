@@ -1958,6 +1958,7 @@ async function admin() {
   const view = ++viewVersion;
   const data = await api("admin");
   if (view !== viewVersion) return;
+  const openCount = Number(data.open_inquiries || 0);
   show(
     "Admin",
     "<h1>Service overview</h1>" +
@@ -1971,12 +1972,24 @@ async function admin() {
           </div>
         </form>
         <div id="users" aria-live="polite"></div>` +
-      '<h2>Team Plan Inquiries</h2><div id="inquiries" aria-live="polite">Loading inquiries…</div>' +
+      `<h2>Team Plan Inquiries <span class="badge" id="openInquiryCount">${openCount} open</span></h2>
+        <div class="actions">
+          <label for="inquiryFilter">Show</label>
+          <select id="inquiryFilter">
+            <option value="open" selected>Open</option>
+            <option value="handled">Handled</option>
+            <option value="all">All</option>
+          </select>
+        </div>
+        <div id="inquiries" aria-live="polite">Loading inquiries…</div>` +
+      '<h2>Admin audit log</h2><div id="auditLog" aria-live="polite">Loading audit log…</div>' +
       '<h2>Account costs this month</h2><p>Estimated USD based on token ceilings, including unsettled requests. Local inference records zero provider cost.</p><div id="costs"></div>',
   );
   form("userSearch", () => listUsers(0, $("userQuery").value.trim()));
+  $("inquiryFilter").onchange = () => run(() => listInquiries(0, $("inquiryFilter").value));
   run(() => listUsers(0, ""));
-  run(() => listInquiries(0));
+  run(() => listInquiries(0, "open"));
+  run(() => listAudit(0));
   const node = $("costs");
   async function draw(offset) {
     const { items, more } = await api("admin/costs?offset=" + offset);
@@ -2019,13 +2032,18 @@ async function listUsers(offset, query) {
         button.setAttribute("aria-label", button.textContent + " for " + user.email);
         button.onclick = () => run(async () => {
           if (!confirm(`${action} complimentary Pro access for ${user.email}?`)) return;
+          const reason = prompt("Optional reason (saved to audit log):", "");
+          if (reason === null) return;
           node.inert = true;
           $("userSearch").inert = true;
           try {
-            await api("admin/users/" + encodeURIComponent(user.id) + "/pro", "PATCH", {
-              enabled: !user.complimentary,
-            });
-            if (card.isConnected) await listUsers(offset, query);
+            const payload = { enabled: !user.complimentary };
+            if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
+            await api("admin/users/" + encodeURIComponent(user.id) + "/pro", "PATCH", payload);
+            if (card.isConnected) {
+              await listUsers(offset, query);
+              run(() => listAudit(0));
+            }
           } finally {
             node.inert = false;
             if (node.isConnected) $("userSearch").inert = false;
@@ -2043,15 +2061,19 @@ async function listUsers(offset, query) {
     if (node.isConnected) $("userSearch").inert = false;
   }
 }
-async function listInquiries(offset) {
+async function listInquiries(offset, status = "open") {
   const node = $("inquiries");
   node.inert = true;
   node.setAttribute("aria-busy", "true");
   try {
-    const { items, more } = await api("admin/inquiries?offset=" + offset);
+    const params = new URLSearchParams({ offset, status });
+    const { items, more, open_count } = await api("admin/inquiries?" + params);
     if (!node.isConnected) return;
-    if (offset && !items.length) return await listInquiries(0);
-    node.textContent = items.length ? "" : "No Team inquiries yet.";
+    if ($("openInquiryCount") && typeof open_count === "number") {
+      $("openInquiryCount").textContent = open_count + " open";
+    }
+    if (offset && !items.length) return await listInquiries(0, status);
+    node.textContent = items.length ? "" : status === "all" ? "No Team inquiries yet." : `No ${status} inquiries.`;
     for (const item of items) {
       const card = document.createElement("article");
       card.innerHTML = `<div class="row">
@@ -2070,17 +2092,43 @@ async function listInquiries(offset) {
           handled: !item.handled,
         });
         if (!card.isConnected) return;
-        await listInquiries(offset);
+        await listInquiries(offset, status);
       }, button);
       node.append(card);
     }
-    pager(node, offset, 20, more, listInquiries);
+    pager(node, offset, 20, more, (next) => listInquiries(next, status));
   } catch {
     node.innerHTML = '<p role="alert">Could not load Team inquiries.</p><button id="retryInquiries">Retry</button>';
-    if (node.isConnected) click("retryInquiries", () => listInquiries(offset));
+    if (node.isConnected) click("retryInquiries", () => listInquiries(offset, status));
   } finally {
     node.inert = false;
     node.removeAttribute("aria-busy");
+  }
+}
+async function listAudit(offset) {
+  const node = $("auditLog");
+  if (!node) return;
+  try {
+    const { items, more } = await api("admin/audit?offset=" + offset);
+    if (!node.isConnected) return;
+    if (offset && !items.length) return await listAudit(0);
+    node.textContent = items.length ? "" : "No admin actions recorded yet.";
+    for (const entry of items) {
+      const details = entry.details || {};
+      const label = entry.action === "pro.grant" ? "Granted Pro" : entry.action === "pro.revoke" ? "Revoked Pro" : entry.action;
+      const card = document.createElement("div");
+      card.className = "item row";
+      card.innerHTML = `<div>
+        <strong>${esc(label)}</strong> · <small>${esc(new Date(entry.created_at).toLocaleString())}</small>
+        <div><small>Actor: ${esc(entry.actor_email || "—")} · Target: ${esc(details.target_email || details.target_user_id || "—")}</small></div>
+        ${details.reason ? `<small>Reason: ${esc(details.reason)}</small>` : ""}
+      </div>`;
+      node.append(card);
+    }
+    pager(node, offset, 20, more, listAudit);
+  } catch {
+    node.innerHTML = '<p role="alert">Could not load audit log.</p><button id="retryAudit">Retry</button>';
+    if (node.isConnected) click("retryAudit", () => listAudit(offset));
   }
 }
 function accessRow(parent, title, detail, actions) {
