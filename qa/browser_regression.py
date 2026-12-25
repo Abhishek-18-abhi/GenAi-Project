@@ -10,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 PUBLIC = Path(__file__).resolve().parents[1] / "public"
 BASE = "https://documind.test"
+LONG_NAME = "Alexandria Verylongsurname With Additional Names"
 
 
 def check_password_reset(browser):
@@ -78,8 +79,10 @@ def check_password_reset(browser):
 
 
 def check_navigation(page):
-    titles = ["Library", "Chat", "Summaries", "Tools", "Workspaces", "Plan & usage", "Profile", "Admin"]
-    for width, height in [(320, 700), (375, 812), (390, 844), (768, 1024), (844, 390), (1024, 768), (1280, 800)]:
+    titles = ["Library", "Chat", "Summaries", "Tools", "Workspaces", "Plan & usage", "Admin"]
+    account = page.locator("#accountButton")
+    account_menu = page.locator("#accountMenu")
+    for width, height in [(320, 700), (375, 812), (390, 844), (768, 1024), (844, 390), (1024, 768), (1151, 800), (1280, 800)]:
         page.set_viewport_size({"width": width, "height": height})
         mobile = width < 1024
         menu = page.locator("#menuButton")
@@ -90,8 +93,8 @@ def check_navigation(page):
             expect(dialog).to_be_visible()
             expect(menu).to_have_attribute("aria-expanded", "true")
             assert page.evaluate("getComputedStyle(document.body).overflow") == "hidden"
-            expect(dialog.locator("nav button")).to_have_count(len(titles) + 1)
-            assert dialog.locator("nav button").all_text_contents() == titles + ["Sign out"]
+            expect(dialog.locator("nav button")).to_have_count(len(titles))
+            assert dialog.locator("nav button").all_text_contents() == titles
             page.click("#closeMenu")
             expect(menu).to_be_focused()
             menu.click()
@@ -119,6 +122,30 @@ def check_navigation(page):
                 menu.click()
                 expect(page.locator("#drawerNav").get_by_role("button", name=title, exact=True)).to_have_attribute("aria-current", "page")
                 page.keyboard.press("Escape")
+        expect(account).to_be_visible()
+        account.click()
+        expect(account).to_have_attribute("aria-expanded", "true")
+        expect(account_menu).to_be_visible()
+        expect(page.locator("#accountName")).to_have_text(LONG_NAME)
+        expect(page.locator("#accountFullName")).to_have_text(LONG_NAME)
+        expect(page.locator("#accountEmail")).to_have_text("sample@example.org")
+        bounds = account_menu.bounding_box()
+        assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width + 1, width
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        page.keyboard.press("Escape")
+        expect(account_menu).to_be_hidden()
+        expect(account).to_be_focused()
+        account.click()
+        page.mouse.click(1, height - 5)
+        expect(account_menu).to_be_hidden()
+        account.click()
+        page.locator("#accountProfile").click()
+        expect(page.locator("#pageTitle")).to_have_text("Profile")
+        expect(account_menu).to_be_hidden()
+        account.click()
+        page.locator("#accountSettings").click()
+        expect(page.locator("#pageTitle")).to_have_text("Settings")
+        expect(page.locator('input[name="theme"][value="system"]')).to_be_visible()
         if width <= 850:
             menu.click()
             page.locator("#drawerNav").get_by_role("button", name="Chat", exact=True).click()
@@ -130,16 +157,25 @@ def check_navigation(page):
             page.locator(".history-overlay").click(position={"x": width - 2, "y": 100})
             expect(page.locator("#openHistory")).to_be_focused()
     page.emulate_media(color_scheme="dark")
+    page.locator('input[name="theme"][value="system"]').check()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-    page.click("#themeButton")
+    page.emulate_media(color_scheme="light")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.emulate_media(color_scheme="dark")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.locator('input[name="theme"][value="light"]').check()
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     page.reload()
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     page.set_viewport_size({"width": 390, "height": 844})
-    page.click("#menuButton")
-    page.click("#drawerTheme")
+    account.click()
+    page.locator("#accountSettings").click()
+    page.locator('input[name="theme"][value="dark"]').check()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-    page.locator("#drawerNav").get_by_role("button", name="Sign out", exact=True).click()
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    account.click()
+    page.locator("#accountSignOut").click()
     expect(page.locator("#login")).to_be_visible()
 
 
@@ -174,7 +210,7 @@ def check(browser, navigation_only=False):
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
         fixtures = {
-            "auth/me": {"role": "admin", "name": "Sample", "email": email},
+            "auth/me": {"role": "admin", "name": LONG_NAME if navigation_only else "Sample", "email": email},
             "admin": {"users": 1},
             "admin/costs": {"items": [], "more": False},
             "admin/inquiries": {"items": inquiries, "more": False},
