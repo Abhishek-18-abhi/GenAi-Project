@@ -28,26 +28,41 @@ These screenshots show the running Streamlit client in Chrome with fictional acc
 
 ## Web demo
 
-![The handbook answer cites page 2 and offers follow-up questions](docs/screenshots/qa-chat.png)
+![The handbook answer cites page 2 and offers follow-up questions](docs/screenshots/chat.png)
 
-This Chrome capture shows the local web client using a synthetic reader, FastAPI, an isolated Neon database and a real CPU model. The public deployment may differ until this revision ships. On smaller screens, use the menu drawer to switch pages. Chat has a separate history drawer. The theme follows the device preference until you choose Dark mode or Light mode, and the browser remembers your choice.
+This Chrome capture shows the local web client using a synthetic reader, FastAPI response fixtures, and the included sample handbook. On smaller screens, use the menu drawer to switch pages. Chat has a separate history drawer. The theme follows the device preference until you choose Dark mode or Light mode in **Settings**, and the browser remembers your choice.
 
 ## Try it with two sample PDFs
 
 1. Download the [library handbook](docs/handbook.pdf) and [shipment register](docs/dispatch.pdf). Both are fictional. Use non-sensitive files on the public demo.
 2. Create an account, verify your email and upload the handbook. When its status changes to **Ready**, open **Chat** and ask *Where is the after-hours return box?*
 3. Open citation **[1]**. In Streamlit, expand the reference and select **View highlighted PDF page**. Page 2 places the box beside the east gate. Check the highlight against the PDF. When an exact highlight is unavailable, use the quoted passage.
-4. Upload the shipment register. In **Document tools** (**Tools** on the web), select **Extract data**, choose `dispatch.pdf` and run the tool. Find shipment **LM-470** and verify the destination **Bhopal** before downloading JSON or CSV.
+4. Upload the shipment register. In **Document tools** (**Tools** on the web), select **Extract data**, choose `dispatch.pdf` and run the tool. Find shipment **LM-470** and verify the destination **Bhopal** before downloading JSON or spreadsheet-safe CSV.
 
 | Check the original page | Inspect the table before export |
 | --- | --- |
 | [![Highlighted return-box location](docs/screenshots/source.png)](docs/screenshots/source.png) | [![Shipment fields, values and page numbers](docs/screenshots/extract.png)](docs/screenshots/extract.png) |
 
-| Plans & Test Mode billing | Admin health, inquiries & audit log |
+| Plans (Free, Pro & Business) | Admin health, inquiries & audit log |
 | --- | --- |
-| [![Plan and usage with Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin service overview, system health, inquiries and audit log](docs/screenshots/admin.png)](docs/screenshots/admin.png) |
+| [![Plan and usage with Free, Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin service overview, system health, inquiries and audit log](docs/screenshots/admin.png)](docs/screenshots/admin.png) |
 
-[View the document library](docs/screenshots/library.png). The two images above and linked library view use a demo account fixture, a [recorded benchmark answer](backend/benchmark/results/cases.json) and data extracted from the included samples.
+<details>
+<summary><strong>More screenshots (15 additional views: login, upload, summaries, quiz, workspaces, checkout, contact, dark mode, mobile)</strong></summary>
+
+| Screen | Preview | Screen | Preview |
+| --- | --- | --- | --- |
+| Login & registration | [![Login screen with Google sign-in and password toggle](docs/screenshots/login.png)](docs/screenshots/login.png) | Document library | [![Document library with ready and processing PDFs](docs/screenshots/library.png)](docs/screenshots/library.png) |
+| PDF upload | [![Upload PDF form inside Library](docs/screenshots/upload.png)](docs/screenshots/upload.png) | Chat history & rename | [![Chat rename dialog and conversation history](docs/screenshots/chat-history.png)](docs/screenshots/chat-history.png) |
+| Summaries | [![Executive brief summary view](docs/screenshots/summaries.png)](docs/screenshots/summaries.png) | Flashcards & quiz | [![Quiz generated from indexed PDF](docs/screenshots/quiz.png)](docs/screenshots/quiz.png) |
+| Shared workspaces | [![Shared workspace with readers and documents](docs/screenshots/workspaces.png)](docs/screenshots/workspaces.png) | Simulated checkout (Test Mode) | [![Business simulated checkout using predefined fictional methods](docs/screenshots/checkout.png)](docs/screenshots/checkout.png) |
+| Request Business plan access | [![Business plan contact inquiry form](docs/screenshots/contact.png)](docs/screenshots/contact.png) | Settings & appearance | [![Theme appearance settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| Admin audit log | [![Admin append-only audit log and CSV export](docs/screenshots/admin-audit.png)](docs/screenshots/admin-audit.png) | Team Plan Inquiries | [![Admin Team Plan Inquiries with badge and status filter](docs/screenshots/admin-inquiries.png)](docs/screenshots/admin-inquiries.png) |
+| Dark mode | [![Chat interface in dark mode](docs/screenshots/dark-mode.png)](docs/screenshots/dark-mode.png) | Mobile menu drawer | [![Responsive slide-over navigation drawer at 390px](docs/screenshots/mobile-menu.png)](docs/screenshots/mobile-menu.png) |
+
+</details>
+
+All web screenshots above are genuine Chrome captures rendered from `public/` using synthetic fixtures and the fictional sample PDFs in `docs/` (zero personal emails, real accounts or private documents).
 
 ## What you can do
 
@@ -61,9 +76,15 @@ This Chrome capture shows the local web client using a synthetic reader, FastAPI
 | Study and comparison | Review each answer with its page. Retry missed questions in the web quiz. Compare PDFs and hide unchanged values within changed fields. Reworded passages can appear separately. |
 | Account | Sign in with Google in the hosted browser or use email. Review usage, limits and payment receipts. Cancel billing before deleting an account. Admins can inspect estimated model costs per user. |
 
-From **Plan**, select **Choose Team** or **Contact our team** to submit a private Team inquiry. The account reply address, optional organization, team size and message are stored until account deletion. Admins can read and mark inquiries handled in **Team Plan Inquiries**. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
+From **Plan & usage**, select **Choose Business** and then **Contact our team** (**Request Business plan access**) to submit a private inquiry. The account reply address, optional organization, team size and message are stored until account deletion. Admins can filter and mark inquiries handled in **Team Plan Inquiries**. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
-The default Free plan includes 10 PDFs and 30 questions per UTC month, with up to 100 pages and 10 MiB per file. Pro allows 100 PDFs, up to 300 pages and 50 MiB each, with a configurable fair-use limit. Paid checkout requires a configured Razorpay account. From **Plan & usage**, a Free user can choose **Pro** to review the plan. With `BILLING_ENABLED=false`, the page says paid upgrades are unavailable and offers a clearly labeled browser-only simulator for success, failure or cancellation; those outcomes do not call billing endpoints, change the plan or charge money. Real checkout is offered only when billing is enabled.
+| Plan | Price | Monthly PDFs | Pages per PDF | File size | Questions |
+| --- | --- | --- | --- | --- | --- |
+| **Free** | ₹0 | 10 PDFs / month | 100 pages | 10 MiB | 30 / month |
+| **Pro** | ₹2,499 / month | 100 PDFs / month | 300 pages | 50 MiB | Configurable fair use |
+| **Business** *(internal DB key `Team`)* | ₹20,000 / month | 1,000 PDFs / month | Unlimited | 100 MiB | Need more? Contact our team |
+
+Paid checkout requires a configured Razorpay account. With `BILLING_ENABLED=false` (the default), both **Pro** and **Business** open a clearly labeled **TEST MODE** simulator using **predefined fictional methods** (placeholder QR, `demo-sandbox@documind.test`, `Demo Visa •••• 4242`) with **no editable card, CVV or UPI inputs**. Choosing **Simulate success**, **Simulate failure**, or **Simulate cancellation** never calls billing endpoints, never contacts a payment gateway, never deducts money, and leaves the actual subscription unchanged.
 
 Tools process up to 500 entries or 120,000 field and value characters per document and flag partial results. Check OCR, numbers and AI output against the original before relying on them.
 
@@ -167,9 +188,9 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 
 ## Test payments
 
-Leave `BILLING_ENABLED=false`. Both **Pro (₹2,499 / month)** and **Business (₹20,000 / month · 1,000 PDFs/month · Unlimited pages)** include an in-browser **Test Mode checkout** with a placeholder QR code, dummy UPI ID, and dummy card inputs. Clicking **Pay** shows *"Payment Mode is currently in Test Mode"*, clears inputs immediately, never contacts any payment gateway, never changes plans, and never deducts money. Organizations needing more than 1,000 PDFs/month can click **Contact team / Request admin access**. Real checkout requires explicit backend configuration and `BILLING_ENABLED=true`.
+Leave `BILLING_ENABLED=false`. Both **Pro (₹2,499 / month)** and **Business (₹20,000 / month · 1,000 PDFs/month · Unlimited pages)** include an in-browser **Test Mode checkout** using predefined fictional methods only (placeholder QR code, `demo-sandbox@documind.test`, and `Demo Visa •••• 4242` — **no editable card, CVV or UPI credential inputs**). Selecting **Simulate success**, **Simulate failure**, or **Simulate cancellation** displays *"Payment Mode is currently in Test Mode"*, never contacts any payment gateway, never deducts money, and leaves the actual subscription unchanged. Organizations needing more than 1,000 PDFs/month can select **Contact our team** (**Request Business plan access**). Real checkout requires explicit backend configuration and `BILLING_ENABLED=true`.
 
-Use **Forgot password** on sign-in to reset a managed password with an emailed code. A successful reset revokes existing app sessions. In **Admin**, view the **System health** runtime-role card (`GET /api/v1/admin/health`), global monthly AI budget and token progress bars, the open-inquiry badge count, **Open / Handled / All** inquiry filters, profile search, complimentary Pro Grant/Revoke (with an optional reason), **Mask emails** toggle, formula-safe **CSV exports** (Costs & Audit), and the append-only **Admin audit log** (`GET /api/v1/admin/audit`). In **Chat**, answers include a **Read aloud** button and smart Markdown export filenames. These Admin changes do not collect payments or alter paid subscriptions.
+Use **Forgot password** on sign-in to reset a managed password with an emailed code. A successful reset revokes existing app sessions. In **Admin** (both web and Streamlit), view the **System health** runtime-role card (`GET /api/v1/admin/health`), global monthly AI budget and token progress bars, the open-inquiry badge count, **Open / Handled / All** inquiry filters, profile search, complimentary Pro Grant/Revoke (with an optional reason), **Mask emails** toggle (display & CSV only — not full anonymization; original database records remain unchanged), spreadsheet-safe **CSV exports** (Costs & Audit, synchronized immediately after Grant/Revoke), and the append-only **Admin audit log** (`GET /api/v1/admin/audit`). In **Chat**, answers include a **Read aloud** button and smart Markdown export filenames. These Admin changes do not collect payments or alter paid subscriptions.
 
 ## Styling (Tailwind CSS v4)
 

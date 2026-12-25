@@ -21,11 +21,12 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
-| GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, and protected database/runtime health details |
+| GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, global monthly budget caps, and protected database/runtime health details |
+| GET | /admin/audit | Admin-only paginated append-only audit log of complimentary Pro grants and revocations (`public.audit_logs`, migration `017`) |
 | GET | /admin/users | Admin-only searchable, paginated profile directory |
-| PATCH | /admin/users/{id}/pro | Admin-only grant or revoke complimentary Pro access without payment |
+| PATCH | /admin/users/{id}/pro | Admin-only grant or revoke complimentary Pro access without payment; accepts optional `reason` (max 240 chars) written atomically to `public.audit_logs` |
 | POST | /contact | Submit a private Team inquiry with optional `organization`, required `team_size` and `message`. Uses the signed-in account reply address. |
-| GET | /admin/inquiries | Admin-only private inquiry inbox |
+| GET | /admin/inquiries | Admin-only private inquiry inbox (supports `status=open\|handled\|all`, returns `open_count`) |
 | PATCH | /admin/inquiries/{id} | Admin-only update of `handled` |
 | GET | /billing/receipts | Personal receipts for captured payments |
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
@@ -33,7 +34,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 
 Navigation and theme controls are client-side. The web menu drawer and separate chat history drawer use the same API routes as desktop navigation. Streamlit uses its native expanded sidebar for Read, Organize and Account. Profile is available to signed-in users and Admin is shown to administrators.
 
-The admin interface labels the inquiry inbox **Team Plan Inquiries**. Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
+The admin interface labels the inquiry inbox **Team Plan Inquiries** with a live open-inquiry badge count and **Open / Handled / All** status filters. Customer-facing checkout uses **Business** (`₹20,000 / month`, internal DB key `Team`), **Contact our team**, and **Request Business plan access**. Both clients offer a **Mask emails** toggle for display and spreadsheet-safe CSV exports only (not full anonymization; original database records are preserved). Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
 ## Read a streamed answer
 
