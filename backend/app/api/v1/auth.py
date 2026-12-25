@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from ...core.config import settings
@@ -70,12 +70,12 @@ def request_reset_code(body: Address) -> None:
 
 
 @router.post("/forgot-password")
-async def forgot_password(body: Address, background: BackgroundTasks) -> dict:
-    """Keep provider responses and email delivery latency private."""
+async def forgot_password(body: Address) -> dict:
+    """Finish the provider request before the serverless invocation ends."""
     if not settings.neon_auth_base_url:
         raise HTTPException(503, "Password reset is unavailable.")
     await limit("reset-send", body.email.lower(), 1)
-    background.add_task(request_reset_code, body)
+    await asyncio.to_thread(request_reset_code, body)
     return {"ok": True}
 
 

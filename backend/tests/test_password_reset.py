@@ -1,5 +1,6 @@
 """Exercise password recovery without contacting a live identity provider."""
 
+import asyncio
 import hmac
 import json
 import os
@@ -33,6 +34,14 @@ def client(monkeypatch):
     monkeypatch.setattr(auth, "exchange", Mock())
     monkeypatch.setattr(auth, "db", Mock(side_effect=AssertionError))
     return TestClient(main.app)
+
+
+def test_request_awaits_provider_before_returning(client, monkeypatch):
+    worker = AsyncMock()
+    monkeypatch.setattr(auth.asyncio, "to_thread", worker)
+    body = Address(email=EMAIL)
+    assert asyncio.run(auth.forgot_password(body)) == {"ok": True}
+    worker.assert_awaited_once_with(auth.request_reset_code, body)
 
 
 def test_request_is_indistinguishable_and_rate_limited(client, caplog):
