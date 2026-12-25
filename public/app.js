@@ -1727,42 +1727,122 @@ async function billing() {
   if (view !== viewVersion) return;
   const selectedPlan = sessionStorage.getItem("selectedPlan");
   const complimentary = s.provider === "complimentary";
-  if (selectedPlan === "Pro" && !s.status && !complimentary) {
-    const pro = plans.find((p) => p.name === "Pro");
+  if ((selectedPlan === "Pro" || selectedPlan === "Team") && !s.status && !complimentary) {
+    const isTeam = selectedPlan === "Team";
+    const planObj = plans.find((p) => p.name === selectedPlan);
+    const amount = isTeam ? "₹1,999" : "₹499";
+    const qrSvg = `<svg viewBox="0 0 180 180" width="168" height="168" role="img" aria-label="Test mode QR code — not a real payment code" style="background:#fff;padding:10px;border-radius:12px;border:2px dashed #6b7280">
+      <rect x="8" y="8" width="44" height="44" fill="none" stroke="#111" stroke-width="6"/><rect x="20" y="20" width="20" height="20" fill="#111"/>
+      <rect x="128" y="8" width="44" height="44" fill="none" stroke="#111" stroke-width="6"/><rect x="140" y="20" width="20" height="20" fill="#111"/>
+      <rect x="8" y="128" width="44" height="44" fill="none" stroke="#111" stroke-width="6"/><rect x="20" y="140" width="20" height="20" fill="#111"/>
+      <path d="M64 16h12v12H64zm24 0h12v24H88zm16 12h12v12h-12zM64 40h12v12H64zm40 0h12v12h-12zM16 68h12v12H16zm20 0h24v12H36zm36 0h12v24H72zm24 12h24v12H96zm36-12h28v12h-28zM16 92h24v12H16zm40 0h12v24H56zm36 12h12v12H92zm24-12h12v24h-12zm24 12h24v12h-24zM64 120h24v12H64zm40 12h12v24h-12zm24-12h36v12h-36zm-64 28h12v20H64zm24 8h24v12H88zm44-12h20v24h-20z" fill="#111"/>
+      <rect x="52" y="76" width="76" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+      <text x="90" y="94" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e">TEST ONLY</text>
+    </svg>`;
     show(
       "Plan",
-      `<h1>Review Pro plan</h1><p>Selected plan: <strong>${esc(pro?.name || "Pro")}</strong></p>
- <div class="panel"><h2>Pro plan details</h2><p>${Number(pro?.monthly_documents || 0)} PDFs per month · ${Number(pro?.max_pages || 0)} pages per PDF · ${Number(pro?.max_mb || 0)} MB per upload</p>
- <p>${pro?.monthly_questions ? Number(pro.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
- ${billing_enabled ? "" : '<p role="status">Paid upgrades are currently unavailable.</p>'}
- <button id="backPlans">Back to plans</button>${billing_enabled ? ' <button id="upgrade" class="primary">Continue to checkout</button>' : ""}</div>
- <section class="panel"><h2>Checkout simulator · TEST / SIMULATED</h2>
- <p>This browser only demonstration never contacts Razorpay, changes your plan, or charges money.</p>
- <button class="primary" id="demoStart">Try simulated checkout · TEST / SIMULATED</button>
- <div class="actions" id="demoOptions"></div><p role="status" id="demoStatus"></p></section>`,
+      `<h1>${esc(selectedPlan)} checkout <span class="badge">TEST MODE</span></h1>
+ <div class="panel" style="border:2px solid #d97706">
+   <strong>TEST MODE — NO REAL MONEY WILL BE DEDUCTED</strong>
+   <p style="margin:6px 0 0">Do not enter real card or bank details. Paying here runs locally in your browser without contacting any bank or payment gateway.</p>
+ </div>
+ <div class="panel">
+   <div class="row" style="align-items:baseline">
+     <h2 style="margin:0">${esc(selectedPlan)} Plan</h2>
+     <strong style="font-size:1.6rem">${amount} <small style="font-weight:400;font-size:.9rem">/ month (test amount)</small></strong>
+   </div>
+   <p>${isTeam ? "Shared workspaces, team billing & priority support for your organization." : `${Number(planObj?.monthly_documents || 100)} PDFs per month · ${Number(planObj?.max_pages || 300)} pages per PDF · ${Number(planObj?.max_mb || 50)} MB per upload`}</p>
+   <p>${isTeam ? "Need custom seats or invoicing? You can also submit a team inquiry." : planObj?.monthly_questions ? Number(planObj.monthly_questions) + " questions per month" : "Unlimited questions subject to fair use"}</p>
+   <div class="actions">
+     <button id="backPlans">← Back to plans</button>
+     ${isTeam ? '<button id="openTeamInquiry">Request Team access instead</button>' : ""}
+   </div>
+ </div>
+ <section class="panel" id="testPayPanel">
+   <h2>Choose payment method</h2>
+   <div class="actions" role="tablist" aria-label="Test payment methods" style="margin-bottom:14px">
+     <button type="button" id="tabQr" class="primary" role="tab" aria-selected="true">Scan QR Code</button>
+     <button type="button" id="tabUpi" role="tab" aria-selected="false">UPI ID</button>
+     <button type="button" id="tabCard" role="tab" aria-selected="false">Card Details</button>
+   </div>
+   <form id="testPayForm" autocomplete="off">
+     <div id="methodQr" style="text-align:center;padding:12px 0">
+       ${qrSvg}
+       <p><strong>Amount: ${amount}</strong></p>
+       <small>Placeholder QR graphic for Test Mode only.</small>
+     </div>
+     <div id="methodUpi" hidden>
+       <label for="testUpiId">UPI ID (test only)</label>
+       <input id="testUpiId" type="text" placeholder="demo@upi" autocomplete="off" maxlength="100">
+       <small>Use a fake UPI ID like <code>demo@upi</code>. Nothing is sent or stored.</small>
+     </div>
+     <div id="methodCard" hidden>
+       <label for="testCardName">Cardholder name (test only)</label>
+       <input id="testCardName" type="text" placeholder="Test User" autocomplete="off" maxlength="80">
+       <label for="testCardNum">Card number (test only — do not use a real card)</label>
+       <input id="testCardNum" type="text" inputmode="numeric" placeholder="4111 1111 1111 1111" autocomplete="off" maxlength="23">
+       <div class="options">
+         <div><label for="testCardExp">Expiry (MM/YY)</label><input id="testCardExp" type="text" placeholder="12/30" autocomplete="off" maxlength="7"></div>
+         <div><label for="testCardCvv">CVV</label><input id="testCardCvv" type="password" inputmode="numeric" placeholder="123" autocomplete="off" maxlength="4"></div>
+       </div>
+       <small>Dummy inputs only. Cleared immediately on submit and never transmitted.</small>
+     </div>
+     <div class="actions" style="margin-top:16px">
+       <button type="submit" id="testPayBtn" class="primary">Pay ${amount} (Test Mode)</button>
+     </div>
+   </form>
+   <div id="demoStatus" role="status" aria-live="polite" style="margin-top:14px"></div>
+ </section>`,
     );
     click("backPlans", () => {
       sessionStorage.removeItem("selectedPlan");
       billing();
     });
-    if (billing_enabled) click("upgrade", async () => {
-      await api("billing/checkout", "POST");
-      await billing();
+    if ($("openTeamInquiry")) click("openTeamInquiry", () => {
+      sessionStorage.removeItem("selectedPlan");
+      contactTeam();
     });
-    const options = $("demoOptions"), status = $("demoStatus");
-    click("demoStart", () => {
-      status.textContent = "";
-      options.innerHTML = '<button id="passDemo">Simulate success</button><button id="failDemo">Simulate failure</button><button id="stopDemo">Cancel</button>';
-      for (const [id, outcome] of [["passDemo", "successful"], ["failDemo", "failed"], ["stopDemo", "cancelled"]]) {
-        click(id, () => {
-          options.replaceChildren();
-          status.textContent = "Simulation " + outcome + ". No money was charged or plan changed.";
-          $("demoStart").hidden = false;
-          $("demoStart").focus();
-        });
+    let activeMethod = "qr";
+    function selectMethod(method) {
+      activeMethod = method;
+      for (const [key, tabId, boxId] of [
+        ["qr", "tabQr", "methodQr"],
+        ["upi", "tabUpi", "methodUpi"],
+        ["card", "tabCard", "methodCard"],
+      ]) {
+        const active = key === method;
+        $(tabId).classList.toggle("primary", active);
+        $(tabId).setAttribute("aria-selected", String(active));
+        $(boxId).hidden = !active;
       }
-      $("demoStart").hidden = true;
-      options.firstElementChild.focus();
+      $("demoStatus").replaceChildren();
+    }
+    click("tabQr", () => selectMethod("qr"));
+    click("tabUpi", () => selectMethod("upi"));
+    click("tabCard", () => selectMethod("card"));
+    form("testPayForm", () => {
+      const entered =
+        activeMethod === "upi"
+          ? $("testUpiId").value.trim()
+          : activeMethod === "card"
+            ? $("testCardNum").value.trim()
+            : "QR";
+      if (activeMethod === "upi" && !entered) {
+        $("demoStatus").innerHTML = '<p class="danger">Please enter a test UPI ID (for example, demo@upi).</p>';
+        return;
+      }
+      if (activeMethod === "card" && (!$("testCardNum").value.trim() || !$("testCardExp").value.trim() || !$("testCardCvv").value.trim())) {
+        $("demoStatus").innerHTML = '<p class="danger">Please fill in the dummy test card fields (do not use a real card).</p>';
+        return;
+      }
+      // Immediately clear any entered test values; never store or transmit them.
+      for (const id of ["testUpiId", "testCardName", "testCardNum", "testCardExp", "testCardCvv"]) {
+        if ($(id)) $(id).value = "";
+      }
+      $("demoStatus").innerHTML = `<div class="panel" style="border:2px solid #087e6c">
+        <strong>Payment Mode is currently in Test Mode</strong>
+        <p style="margin:6px 0 0">Plan: <strong>${esc(selectedPlan)}</strong> · Amount shown: <strong>${amount}</strong> · No money was deducted from your account and your plan was not changed.</p>
+      </div>`;
     });
     return;
   }
@@ -1793,7 +1873,10 @@ async function billing() {
  <h2>Payment receipts</h2><div id="receipts"></div>`,
   );
   run(() => listReceipts());
-  if ($("contactTeam")) click("contactTeam", contactTeam);
+  if ($("contactTeam")) click("contactTeam", () => {
+    sessionStorage.setItem("selectedPlan", "Team");
+    billing();
+  });
   if ($("choosePro")) click("choosePro", () => {
     sessionStorage.setItem("selectedPlan", "Pro");
     billing();

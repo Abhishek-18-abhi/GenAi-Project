@@ -65,34 +65,54 @@ st.caption("Budget totals include reservations. Limits reset in UTC.")
 st.subheader("Recent usage")
 st.dataframe(data["history"])
 checkout_plan = st.session_state.get("billing_checkout_plan")
-if checkout_plan == "Pro" and not sub:
-    pro = next((item for item in data["plans"] if item["name"] == "Pro"), {})
-    st.subheader("Review Pro plan")
-    st.write(f"Selected plan: **{pro.get('name', 'Pro')}**")
-    st.write(f"{pro.get('monthly_documents', 0)} PDFs / month")
-    st.write(f"{pro.get('max_pages', 0)} pages · {pro.get('max_mb', 0)} MB each")
-    st.write(
-        f"{pro['monthly_questions']} questions"
-        if pro.get("monthly_questions")
-        else "Unlimited questions subject to fair use"
+if checkout_plan in ("Pro", "Team") and not sub:
+    is_team = checkout_plan == "Team"
+    amount = "₹1,999" if is_team else "₹499"
+    plan_info = next((item for item in data["plans"] if item["name"] == checkout_plan), {})
+    st.subheader(f"{checkout_plan} checkout · TEST MODE")
+    st.warning(
+        "TEST MODE — NO REAL MONEY WILL BE DEDUCTED. Do not enter real card or bank details. "
+        "This runs locally without contacting any payment gateway."
     )
-    if not data["billing_enabled"]:
-        st.info("Paid upgrades are currently unavailable.")
+    st.metric(f"{checkout_plan} Plan Amount (Test Mode)", f"{amount} / month")
+    if is_team:
+        st.write("Shared workspaces, team billing & priority support for your organization.")
+        if st.button("Request Team access instead"):
+            del st.session_state["billing_checkout_plan"]
+            st.session_state.billing_contact = True
+            st.rerun()
+    else:
+        st.write(
+            f"{plan_info.get('monthly_documents', 100)} PDFs / month · "
+            f"{plan_info.get('max_pages', 300)} pages · {plan_info.get('max_mb', 50)} MB each"
+        )
     if st.button("Back to plans"):
         del st.session_state["billing_checkout_plan"]
         st.rerun()
-    if data["billing_enabled"] and st.button("Continue to checkout", type="primary"):
-        api("POST", "billing/checkout")
-        st.rerun()
-    st.subheader("Checkout simulator · TEST / SIMULATED")
-    st.caption(
-        "This browser only demonstration never contacts Razorpay, changes your plan, or charges money."
+    method = st.radio(
+        "Choose payment method",
+        ["Scan QR Code", "UPI ID", "Card Details"],
+        horizontal=True,
+        key="test_pay_method",
     )
-    for outcome in ("success", "failure", "cancellation"):
-        if st.button("Simulate " + outcome):
-            st.info(
-                "Simulated " + outcome + ". No money was charged or plan changed."
-            )
+    if method == "Scan QR Code":
+        st.info(f"TEST QR CODE — Amount: **{amount}** (Placeholder only; not a real payment QR.)")
+    elif method == "UPI ID":
+        st.text_input("UPI ID (test only, e.g. demo@upi)", key="test_upi_id", max_chars=100)
+    else:
+        st.text_input("Cardholder name (test only)", key="test_card_name", max_chars=80)
+        st.text_input("Card number (test only — do not use a real card)", key="test_card_num", max_chars=23)
+        c1, c2 = st.columns(2)
+        c1.text_input("Expiry (MM/YY)", key="test_card_exp", max_chars=7)
+        c2.text_input("CVV", type="password", key="test_card_cvv", max_chars=4)
+    if st.button(f"Pay {amount} (Test Mode)", type="primary"):
+        for k in ("test_upi_id", "test_card_name", "test_card_num", "test_card_exp", "test_card_cvv"):
+            st.session_state.pop(k, None)
+        st.info(
+            f"**Payment Mode is currently in Test Mode**\n\n"
+            f"Plan: {checkout_plan} · Amount shown: {amount} · "
+            f"No money was deducted from your account and your plan was not changed."
+        )
 else:
     st.subheader("Plan options")
     for col, item in zip(st.columns(3), data["plans"]):
@@ -101,11 +121,9 @@ else:
             if item["name"] == usage["name"]:
                 st.caption("Current plan")
             if item["name"] == "Team":
-                st.caption("Request access for your organization")
+                st.caption("Request access or preview test checkout")
                 if st.button("Choose Team", key="contact_team"):
-                    for key in ("contact_org", "contact_size", "contact_message"):
-                        st.session_state.pop(key, None)
-                    st.session_state.billing_contact = True
+                    st.session_state.billing_checkout_plan = "Team"
                     st.rerun()
                 continue
             if not item["active"]:
