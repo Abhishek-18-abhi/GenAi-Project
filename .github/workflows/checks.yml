@@ -87,11 +87,15 @@ jobs:
               "GRANT CONNECT ON DATABASE documind TO documind_app",
               "GRANT USAGE ON SCHEMA public TO documind_app",
               "GRANT SELECT ON public.alembic_version, public.plans, public.erased_usage TO documind_app",
-              "GRANT SELECT (id, neon_id, email, name, role, verified_at, preferences, avatar_data), INSERT (neon_id, email, name, verified_at), UPDATE (email, name, verified_at, preferences, avatar_data) ON public.users TO documind_app",
-              "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.documents, public.document_pages, public.document_blobs, public.chunks, public.conversations, public.messages, public.ingestion_jobs, public.upload_intents, public.limit_windows, public.ai_charges, public.payment_events, public.folders, public.annotations, public.notifications, public.study_materials, public.flashcards, public.exam_attempts, public.study_plans, public.intelligence_cache TO documind_app",
+              "GRANT SELECT (id, neon_id, email, name, role, verified_at, preferences, avatar_data, suspended, pro_expires_at, last_active_at), INSERT (neon_id, email, name, verified_at), UPDATE (email, name, verified_at, preferences, avatar_data, suspended, pro_expires_at, last_active_at) ON public.users TO documind_app",
+              "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.documents, public.document_pages, public.document_blobs, public.chunks, public.conversations, public.messages, public.ingestion_jobs, public.upload_intents, public.limit_windows, public.ai_charges, public.payment_events, public.folders, public.annotations, public.notifications, public.study_materials, public.flashcards, public.exam_attempts, public.study_plans, public.intelligence_cache, public.workspace_comments, public.platform_settings TO documind_app",
               "GRANT SELECT, INSERT, UPDATE ON public.usage_records, public.subscriptions, public.payments TO documind_app",
               "GRANT SELECT, INSERT, DELETE ON public.workspaces, public.workspace_members, public.workspace_docs TO documind_app",
-              "GRANT UPDATE (accepted) ON public.workspace_members TO documind_app",
+              "GRANT SELECT, INSERT ON public.workspace_activity TO documind_app",
+              "GRANT UPDATE (department, brand_color, brand_name, owner_id) ON public.workspaces TO documind_app",
+              "GRANT UPDATE (accepted, role, expires_at, owner_id) ON public.workspace_members TO documind_app",
+              "GRANT UPDATE (approval_status, owner_id) ON public.workspace_docs TO documind_app",
+              "GRANT SELECT, INSERT (user_id, subject, message, category), UPDATE (status, admin_note, updated_at) ON public.support_tickets TO documind_app",
               "GRANT SELECT, INSERT (user_id, organization, team_size, message), UPDATE (handled) ON public.team_inquiries TO documind_app",
               "GRANT EXECUTE ON FUNCTION public.dm_shared(uuid,uuid,int) TO documind_app",
               "GRANT EXECUTE ON FUNCTION public.dm_session_ok(uuid,timestamptz), public.dm_uid(), public.dm_budget(), public.dm_admin_stats(), public.dm_admin_costs(integer), public.dm_metrics(uuid), public.dm_cleanup(), public.dm_erase(uuid,uuid,text), public.dm_claim_notifications(), public.dm_admin_users(integer,text), public.dm_admin_pro(uuid,boolean) TO documind_app",
@@ -100,7 +104,7 @@ jobs:
               for stmt in grants:
                   conn.execute(stmt)
           PY
-          python -m alembic -c backend/alembic.ini downgrade 019
+          python -m alembic -c backend/alembic.ini downgrade 020
           python -m alembic -c backend/alembic.ini upgrade head
       - name: Run database-gated backend integration suites as documind_app
         working-directory: backend

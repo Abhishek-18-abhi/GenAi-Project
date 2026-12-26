@@ -588,6 +588,16 @@ def validate_safe_url(url: str) -> tuple[str, list[str]]:
     return normalized, resolved_ips
 
 
+def ocr_languages() -> list[str]:
+    """Return available local OCR language codes without external calls."""
+    tess = Path(__file__).resolve().parents[1] / "tessdata"
+    if tess.is_dir():
+        langs = sorted(p.stem for p in tess.glob("*.traineddata"))
+        if langs:
+            return langs
+    return ["eng"]
+
+
 def dispatch_format(filename: str, data: bytes) -> tuple[str, list[dict]]:
     """Dispatch a non-PDF file to its safe parser and return (source_format, pages)."""
     ext = Path(filename or "").suffix.lower().lstrip(".")
