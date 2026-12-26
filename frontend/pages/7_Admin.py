@@ -4,7 +4,7 @@ import unicodedata
 from urllib.parse import quote, urlencode
 
 import streamlit as st
-from utils.api_client import api
+from utils.api_client import api, api_optional, api_try
 
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")
 
@@ -48,11 +48,15 @@ def _rows_to_csv(rows: list[dict]) -> str:
     return buf.getvalue()
 
 
-st.title("Service overview")
+if st.session_state.get("me", {}).get("role") != "admin":
+    st.error("Administrator access required.")
+    st.stop()
+
+st.title("Admin dashboard")
 mask_col, note_col = st.columns([1, 3])
 mask_emails = mask_col.checkbox("Mask emails", value=False, key="admin_mask_emails")
 note_col.caption(
-    "Email masking hides addresses in this view only; it is not full anonymization "
+    "Masking covers email fields in this view and audit CSV only; it is not full anonymization "
     "and preserves original database records."
 )
 
@@ -64,34 +68,9 @@ def _display_email(value: str | None) -> str:
 
 
 data = api("GET", "admin")
-hidden_metrics = {"global_monthly_usd", "global_monthly_tokens"}
-visible_items = [(k, v) for k, v in data.items() if k not in hidden_metrics]
-for i, (label, value) in enumerate(visible_items):
-    if i % 3 == 0:
-        cols = st.columns(3)
-    cols[i % 3].metric(
-        label.replace("_", " ").title(),
-        f"${value:.4f}"
-        if label in ("monthly_estimated_usd", "estimated_usd")
-        else f"{value:,}"
-        if isinstance(value, int)
-        else value,
-    )
-
-budget_usd = float(data.get("global_monthly_usd") or 0)
-used_usd = float(data.get("monthly_estimated_usd") or 0)
-if budget_usd > 0:
-    ratio = min(1.0, used_usd / budget_usd)
-    st.progress(ratio, text=f"Global monthly AI budget: ${used_usd:.4f} / ${budget_usd:.2f}")
-
-with st.expander("System health & database runtime role"):
-    health = api("GET", "admin/health")
-    role = health.get("runtime_role", {})
-    st.write(f"Status: **{health.get('status', 'unknown')}** · Role: `{role.get('role', '—')}`")
-    st.caption(
-        f"Superuser: {role.get('superuser')} · BYPASSRLS: {role.get('bypassrls')} · "
-        f"Owned tenant tables: {len(role.get('owned_tenant_tables') or [])}"
-    )
+users_metric, inquiries_metric = st.columns(2)
+users_metric.metric("Registered users", data["users"])
+inquiries_metric.metric("Open plan inquiries", data.get("open_inquiries", 0))
 
 st.subheader("User directory")
 with st.form("admin_user_search"):
@@ -151,35 +130,6 @@ if user_offset and st.button("Previous users"):
 if users["more"] and st.button("Next users"):
     st.session_state.admin_user_offset = user_offset + 20
     st.session_state.pop("admin_pro_pending", None)
-    st.rerun()
-
-st.subheader("Account costs this month")
-st.caption(
-    "Estimated USD from token ceilings, including unsettled requests. Local inference records zero provider cost."
-)
-offset = st.session_state.get("cost_offset", 0)
-costs = api("GET", f"admin/costs?offset={offset}")
-display_costs = [
-    {
-        k: _display_email(v) if "email" in k.lower() and isinstance(v, str) else v
-        for k, v in row.items()
-    }
-    for row in costs["items"]
-]
-st.dataframe(display_costs)
-if display_costs:
-    st.download_button(
-        "Download costs CSV",
-        _rows_to_csv(display_costs),
-        "admin-costs.csv",
-        "text/csv",
-        key="admin_costs_csv",
-    )
-if offset and st.button("Previous"):
-    st.session_state.cost_offset = offset - 50
-    st.rerun()
-if costs["more"] and st.button("Next"):
-    st.session_state.cost_offset = offset + 50
     st.rerun()
 
 open_inquiries = int(data.get("open_inquiries", 0))
@@ -278,3 +228,144 @@ if audit_offset and st.button("Previous audit entries"):
 if audit_data["more"] and st.button("Next audit entries"):
     st.session_state.audit_offset = audit_offset + 20
     st.rerun()
+
+with st.expander("Analytics"):
+    if not st.session_state.get("admin_analytics_open"):
+        if st.button("Load analytics", key="admin_analytics_open_btn"):
+            st.session_state.admin_analytics_open = True
+            st.rerun()
+    else:
+        analytics = api_optional("GET", "admin/analytics", default=None)
+        if analytics is None:
+            st.info("Analytics are not available yet.")
+        else:
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("DAU", str(analytics.get("dau", 0)))
+            c2.metric("MAU", str(analytics.get("mau", 0)))
+            conv = analytics.get("conversion") or {}
+            c3.metric("Simulated", str(conv.get("simulated", analytics.get("simulated_users", 0))))
+            c4.metric(
+                "Complimentary / Paid",
+                f"{conv.get('complimentary', analytics.get('complimentary_users', 0))} / "
+                f"{conv.get('paid', analytics.get('paid_users', 0))}",
+            )
+            idx = analytics.get("indexing") or {}
+            lat = analytics.get("latency") or {}
+            i1, i2, i3 = st.columns(3)
+            i1.metric("Indexed documents", str(idx.get("ready", analytics.get("indexed_documents", 0))))
+            i2.metric("Latency p50", f"{lat.get('p50_ms', analytics.get('latency_p50_ms', 0))} ms")
+            i3.metric("Latency p95", f"{lat.get('p95_ms', analytics.get('latency_p95_ms', 0))} ms")
+
+with st.expander("Support Tickets"):
+    if not st.session_state.get("admin_tickets_open"):
+        if st.button("Load support tickets", key="admin_tickets_open_btn"):
+            st.session_state.admin_tickets_open = True
+            st.rerun()
+    else:
+        tickets_payload = api_optional("GET", "admin/tickets", default=None)
+        if tickets_payload is None:
+            st.info("Support tickets are not available yet.")
+        else:
+            ticket_items = (
+                tickets_payload
+                if isinstance(tickets_payload, list)
+                else tickets_payload.get("items", [])
+            )
+            if not ticket_items:
+                st.caption("No support tickets found.")
+            ticket_statuses = ["open", "in_progress", "resolved", "closed"]
+            for ticket in ticket_items:
+                tid = str(ticket.get("id") or "")
+                t_status = str(ticket.get("status") or "open").lower()
+                if t_status not in ticket_statuses:
+                    t_status = "open"
+                with st.container(border=True):
+                    st.caption(
+                        f"{ticket.get('subject') or 'Ticket'} · "
+                        f"{_display_email(ticket.get('email'))} · {ticket.get('created_at') or ''}"
+                    )
+                    if ticket.get("message"):
+                        st.text(str(ticket["message"]))
+                    scol, bcol = st.columns([2, 1])
+                    chosen = scol.selectbox(
+                        "Status",
+                        ticket_statuses,
+                        index=ticket_statuses.index(t_status),
+                        key=f"admin_ticket_status_{tid}",
+                    )
+                    if bcol.button("Update status", key=f"admin_ticket_update_{tid}"):
+                        ok, _, err = api_try(
+                            "PATCH",
+                            "admin/tickets/" + quote(tid, safe=""),
+                            json={"status": chosen},
+                        )
+                        if ok:
+                            st.success(f"Ticket updated to {chosen}.")
+                            st.rerun()
+                        else:
+                            st.warning(err or "Could not update ticket status.")
+
+with st.expander("Platform Settings"):
+    if not st.session_state.get("admin_platform_open"):
+        if st.button("Load platform settings", key="admin_platform_open_btn"):
+            st.session_state.admin_platform_open = True
+            st.rerun()
+    else:
+        psettings = api_optional("GET", "admin/platform/settings", default=None)
+        if psettings is None:
+            st.info("Platform settings are not available yet.")
+        else:
+            with st.form("admin_platform_settings_form"):
+                maintenance = st.toggle(
+                    "Maintenance mode",
+                    value=bool(psettings.get("maintenance_mode", False)),
+                    key="admin_platform_maintenance",
+                )
+                announcement = st.text_area(
+                    "Platform announcement",
+                    value=str(psettings.get("announcement") or ""),
+                    max_chars=500,
+                    key="admin_platform_announcement",
+                )
+                upload_limit = st.number_input(
+                    "Upload limit override (MB, 0 = plan default)",
+                    min_value=0,
+                    max_value=500,
+                    value=int(psettings.get("upload_limit_mb") or 0),
+                    key="admin_platform_upload_limit",
+                )
+                if st.form_submit_button("Save platform settings"):
+                    ok, _, err = api_try(
+                        "PATCH",
+                        "admin/platform/settings",
+                        json={
+                            "maintenance_mode": maintenance,
+                            "announcement": announcement.strip(),
+                            "upload_limit_mb": int(upload_limit),
+                        },
+                    )
+                    if ok:
+                        st.success("Platform settings saved.")
+                        st.rerun()
+                    else:
+                        st.warning(err or "Could not save platform settings.")
+
+with st.expander("Proposed Plan Feature Matrix"):
+    st.badge("Proposal Only", color="orange")
+    st.caption(
+        "Proposal Only — illustrative plan comparison for review; does not change active billing limits."
+    )
+    if not st.session_state.get("admin_matrix_open"):
+        if st.button("Load proposed plan matrix", key="admin_matrix_open_btn"):
+            st.session_state.admin_matrix_open = True
+            st.rerun()
+    else:
+        matrix = api_optional("GET", "admin/subscription-matrix", default=None)
+        if matrix is None:
+            st.info("Proposed plan feature matrix is not available yet.")
+        else:
+            rows = matrix if isinstance(matrix, list) else matrix.get("items", matrix.get("rows", []))
+            if rows:
+                st.dataframe(rows, use_container_width=True, hide_index=True)
+            else:
+                st.caption("No matrix rows returned.")

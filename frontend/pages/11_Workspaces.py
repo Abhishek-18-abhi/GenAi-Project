@@ -1,5 +1,5 @@
 import streamlit as st
-from utils.api_client import api
+from utils.api_client import api, api_optional, api_try
 
 st.title("Workspaces")
 st.caption(
@@ -7,10 +7,25 @@ st.caption(
 )
 uid = st.session_state.me["id"]
 
+ROLE_OPTIONS = ["admin", "editor", "viewer"]
+APPROVAL_OPTIONS = ["approved", "pending", "rejected"]
+APPROVAL_COLORS = {"approved": "green", "pending": "orange", "rejected": "red"}
+
 
 def change(method, path, **kwargs):
     api(method, path, **kwargs)
     st.rerun()
+
+
+def _items(payload, keys=("items", "comments", "events", "activity")) -> list:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in keys:
+            val = payload.get(key)
+            if isinstance(val, list):
+                return val
+    return []
 
 
 with st.expander("Create a workspace"):
@@ -49,6 +64,9 @@ if st.session_state.get("workspace") not in spaces:
 wid = st.selectbox("Workspace", list(spaces), format_func=spaces.get, key="workspace")
 path = "workspaces/" + wid
 space = api("GET", path)
+if space.get("department") or space.get("brand_name"):
+    meta_parts = [p for p in (space.get("brand_name"), space.get("department")) if p]
+    st.caption(" · ".join(meta_parts))
 docs = {d["id"]: d for d in space["documents"]}
 if space["owned"]:
     with st.expander("Manage readers and shared PDFs"):
@@ -60,12 +78,36 @@ if space["owned"]:
             if st.form_submit_button("Invite reader") and email.strip():
                 change("POST", path + "/members", json={"email": email.strip()})
         for member in space["members"]:
-            label, action = st.columns([4, 1])
+            member_id = member["user_id"]
+            current_role = str(member.get("role") or "viewer").lower()
+            if current_role not in ROLE_OPTIONS:
+                current_role = "viewer"
+            label, role_col, save_col, action = st.columns([3, 1.4, 1, 1])
             label.text(
-                member["email"] + (" · Reader" if member["accepted"] else " · Pending")
+                member["email"]
+                + (" · Reader" if member["accepted"] else " · Pending")
+                + f" · {current_role.title()}"
             )
-            if action.button("Remove", key=wid + member["user_id"]):
-                change("DELETE", path + "/members/" + member["user_id"])
+            selected_role = role_col.selectbox(
+                "Role",
+                ROLE_OPTIONS,
+                index=ROLE_OPTIONS.index(current_role),
+                label_visibility="collapsed",
+                key=f"ws_role_{wid}_{member_id}",
+            )
+            if save_col.button("Save role", key=f"ws_save_role_{wid}_{member_id}"):
+                ok, _, err = api_try(
+                    "PATCH",
+                    f"{path}/members/{member_id}/role",
+                    json={"role": selected_role},
+                )
+                if ok:
+                    st.success(f"Updated role to {selected_role}.")
+                    st.rerun()
+                else:
+                    st.warning(err or "Role updates are not available yet.")
+            if action.button("Remove", key=wid + member_id):
+                change("DELETE", path + "/members/" + member_id)
         available = {
             d["id"]: d["filename"]
             for d in api("GET", "documents")
@@ -96,20 +138,144 @@ if docs:
         format_func=lambda k: docs[k]["filename"] + " · " + k[:6],
         key="doc" + wid,
     )
-    count = docs[did]["page_count"]
+    current_doc = docs[did]
+    approval_status = str(current_doc.get("approval_status") or "approved").lower()
+    if approval_status not in APPROVAL_OPTIONS:
+        approval_status = "pending"
+    count = current_doc["page_count"]
     number = right.number_input(f"Page of {count}", 1, count, key=wid + did)
     resource = path + "/documents/" + did
     with st.container(border=True):
-        st.badge("Read only", color="green")
+        badge_col, status_col = st.columns([1, 2])
+        badge_col.badge("Read only", color="green")
+        status_col.badge(
+            f"Approval: {approval_status}",
+            color=APPROVAL_COLORS.get(approval_status, "gray"),
+        )
         st.text(
             api("GET", f"{resource}/pages/{number}")["content"]
             or "No text on this page."
         )
-    if space["owned"] and st.button("Stop sharing this PDF", key="stop" + wid + did):
-        change("DELETE", resource)
+    if space["owned"]:
+        ap_col, ap_btn_col, stop_col = st.columns([2, 1.2, 2])
+        chosen_status = ap_col.selectbox(
+            "Document approval status",
+            APPROVAL_OPTIONS,
+            index=APPROVAL_OPTIONS.index(approval_status),
+            key=f"ws_approval_{wid}_{did}",
+        )
+        if ap_btn_col.button("Save status", key=f"ws_save_approval_{wid}_{did}"):
+            ok, _, err = api_try(
+                "PATCH",
+                f"{resource}/approval",
+                json={"status": chosen_status},
+            )
+            if ok:
+                st.success(f"Approval status updated to {chosen_status}.")
+                st.rerun()
+            else:
+                st.warning(err or "Approval status updates are not available yet.")
+        if stop_col.button("Stop sharing this PDF", key="stop" + wid + did):
+            change("DELETE", resource)
 else:
     st.info("No PDFs shared yet.")
+
+with st.expander("Comments"):
+    comments_key = f"ws_comments_open_{wid}"
+    if not st.session_state.get(comments_key):
+        if st.button("Load comments", key=f"ws_comments_btn_{wid}"):
+            st.session_state[comments_key] = True
+            st.rerun()
+    else:
+        payload = api_optional("GET", f"{path}/comments", default=None)
+        if payload is None:
+            st.info("Workspace comments are not available yet.")
+        else:
+            comments = _items(payload, ("items", "comments"))
+            if not comments:
+                st.caption("No comments yet.")
+            for c in comments:
+                author = c.get("author") or c.get("author_email") or "Member"
+                ts = c.get("created_at") or ""
+                with st.container(border=True):
+                    st.caption(f"{author} · {ts}" if ts else str(author))
+                    st.text(c.get("content") or c.get("body") or "")
+            with st.form(f"ws_comment_form_{wid}"):
+                body = st.text_area("Add a comment", max_chars=2000, key=f"ws_comment_body_{wid}")
+                if st.form_submit_button("Post comment") and body.strip():
+                    ok, _, err = api_try(
+                        "POST",
+                        f"{path}/comments",
+                        json={"body": body.strip()},
+                    )
+                    if ok:
+                        st.success("Comment posted.")
+                        st.rerun()
+                    else:
+                        st.warning(err or "Could not post comment right now.")
+
+with st.expander("Activity History"):
+    activity_key = f"ws_activity_open_{wid}"
+    if not st.session_state.get(activity_key):
+        if st.button("Load activity history", key=f"ws_activity_btn_{wid}"):
+            st.session_state[activity_key] = True
+            st.rerun()
+    else:
+        payload = api_optional("GET", f"{path}/activity", default=None)
+        if payload is None:
+            st.info("Activity history is not available yet.")
+        else:
+            events = _items(payload, ("items", "events", "activity"))
+            if not events:
+                st.caption("No activity recorded yet.")
+            for ev in events:
+                action_name = ev.get("action") or "event"
+                actor = ev.get("actor") or ev.get("actor_email") or "System"
+                ts = ev.get("created_at") or ""
+                summary = ev.get("summary") or ev.get("detail") or ""
+                with st.container(border=True):
+                    st.caption(f"{action_name} · {actor}" + (f" · {ts}" if ts else ""))
+                    if summary:
+                        st.text(str(summary))
+
 with st.expander("Workspace settings"):
+    if space["owned"]:
+        st.subheader("Branding & department")
+        with st.form(f"ws_branding_form_{wid}"):
+            dept = st.text_input(
+                "Department",
+                value=str(space.get("department") or ""),
+                max_chars=120,
+                key=f"ws_dept_{wid}",
+            )
+            brand_name = st.text_input(
+                "Brand / team label",
+                value=str(space.get("brand_name") or ""),
+                max_chars=120,
+                key=f"ws_brand_name_{wid}",
+            )
+            brand_color = st.text_input(
+                "Brand accent color (hex)",
+                value=str(space.get("brand_color") or ""),
+                max_chars=16,
+                key=f"ws_brand_color_{wid}",
+            )
+            if st.form_submit_button("Save branding"):
+                settings_payload = {
+                    "department": dept.strip(),
+                    "brand_name": brand_name.strip(),
+                    "brand_color": brand_color.strip(),
+                }
+                ok, _, err = api_try(
+                    "PATCH",
+                    f"{path}/settings",
+                    json=settings_payload,
+                )
+                if ok:
+                    st.success("Workspace branding updated.")
+                    st.rerun()
+                else:
+                    st.warning(err or "Workspace branding settings are not available yet.")
     action = "Delete workspace" if space["owned"] else "Leave workspace"
     confirm = st.checkbox(
         "I understand that access will end. Original PDFs stay in the owner’s library.",
