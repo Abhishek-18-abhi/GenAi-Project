@@ -20,6 +20,48 @@ def check_password_reset(browser):
     requests = []
 
     audit_entries = []
+    platform_state = {
+        "maintenance_mode": False,
+        "announcement": "Scheduled maintenance Sunday 02:00 UTC.",
+        "feature_flags": {"study_center": True, "intelligence_hub": True},
+        "max_upload_mb": 25,
+    }
+    tickets_state = [
+        {
+            "id": "t1",
+            "subject": "Upload timeout on large scan",
+            "email": "sample+ticket@example.org",
+            "message": "A 45 MB PDF timed out during upload.",
+            "status": "open",
+            "admin_note": "",
+            "created_at": "2026-01-03T10:00:00Z",
+        }
+    ]
+    ws_comments = [
+        {
+            "id": "c1",
+            "author_name": "Sample",
+            "author_email": email,
+            "body": "Please review @teammate@example.org",
+            "document_name": "Sample.pdf",
+            "created_at": "2026-01-02T09:00:00Z",
+        }
+    ]
+    ws_activity = [
+        {
+            "id": "ev1",
+            "action": "document.shared",
+            "actor_email": email,
+            "summary": "Shared Sample.pdf",
+            "created_at": "2026-01-02T08:00:00Z",
+        }
+    ]
+    ws_members = [
+        {"user_id": "m1", "email": "teammate@example.org", "accepted": True, "role": "editor"}
+    ]
+    ws_docs = [
+        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending"}
+    ]
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
@@ -93,7 +135,6 @@ def check_navigation(page):
         "Recent",
         "Trash",
         "Plan & usage",
-        "Admin",
     ]
     account = page.locator("#accountButton")
     account_menu = page.locator("#accountMenu")
@@ -324,6 +365,48 @@ def check(browser, navigation_only=False):
     }
 
     audit_entries = []
+    platform_state = {
+        "maintenance_mode": False,
+        "announcement": "Scheduled maintenance Sunday 02:00 UTC.",
+        "feature_flags": {"study_center": True, "intelligence_hub": True},
+        "max_upload_mb": 25,
+    }
+    tickets_state = [
+        {
+            "id": "t1",
+            "subject": "Upload timeout on large scan",
+            "email": "sample+ticket@example.org",
+            "message": "A 45 MB PDF timed out during upload.",
+            "status": "open",
+            "admin_note": "",
+            "created_at": "2026-01-03T10:00:00Z",
+        }
+    ]
+    ws_comments = [
+        {
+            "id": "c1",
+            "author_name": "Sample",
+            "author_email": email,
+            "body": "Please review @teammate@example.org",
+            "document_name": "Sample.pdf",
+            "created_at": "2026-01-02T09:00:00Z",
+        }
+    ]
+    ws_activity = [
+        {
+            "id": "ev1",
+            "action": "document.shared",
+            "actor_email": email,
+            "summary": "Shared Sample.pdf",
+            "created_at": "2026-01-02T08:00:00Z",
+        }
+    ]
+    ws_members = [
+        {"user_id": "m1", "email": "teammate@example.org", "accepted": True, "role": "editor"}
+    ]
+    ws_docs = [
+        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending"}
+    ]
     def serve(route):
         req = route.request
         parsed = urlsplit(req.url)
@@ -474,11 +557,23 @@ def check(browser, navigation_only=False):
         elif name == "study/overview":
             avg = round(sum(e["score_pct"] for e in study_exams) / len(study_exams)) if study_exams else 82
             route.fulfill(json={
+                "due_cards": len(study_flashcards),
                 "due_flashcards": len(study_flashcards),
+                "exams_count": len(study_exams) or 1,
+                "avg_exam_score": avg,
                 "average_exam_score": avg,
                 "streak_days": 4,
+                "achievements": [
+                    {"title": "First Quiz", "earned": True, "progress": 1, "target": 1},
+                    {"title": "Consistent Reader", "earned": True, "progress": 4, "target": 4},
+                ],
                 "badges": ["First Quiz", "Consistent Reader"],
                 "weak_topics": ["Gate Geometry"],
+                "recommended_next": {
+                    "label": "Review due flashcards",
+                    "reason": "Stay ahead of your spaced-repetition queue.",
+                    "action": "review_flashcards",
+                },
                 "recommended_action": {
                     "title": "Review due flashcards",
                     "detail": "Stay ahead of your spaced-repetition queue.",
@@ -658,6 +753,87 @@ def check(browser, navigation_only=False):
             route.fulfill(status=404, json={"detail": "No avatar"})
         elif navigation_only and name == "workspaces":
             route.fulfill(json=[])
+        elif name == "platform/banner":
+            route.fulfill(json={"announcement": platform_state["announcement"]})
+        elif name == "workspaces" and req.method == "GET":
+            route.fulfill(json=[{"id": "w1", "name": "Ops Team", "owned": True, "accepted": True, "owner": "Sample"}])
+        elif name == "workspaces/w1" and req.method == "GET":
+            route.fulfill(json={
+                "id": "w1",
+                "name": "Ops Team",
+                "owned": True,
+                "role": "owner",
+                "department": "Operations",
+                "documents": ws_docs,
+                "members": ws_members,
+            })
+        elif name == "workspaces/w1/comments" and req.method == "GET":
+            route.fulfill(json={"items": ws_comments})
+        elif name == "workspaces/w1/comments" and req.method == "POST":
+            body = req.post_data_json
+            item = {
+                "id": f"c{len(ws_comments) + 1}",
+                "author_name": "Sample",
+                "author_email": email,
+                "body": body["body"],
+                "document_name": "Sample.pdf" if body.get("document_id") else None,
+                "created_at": "2026-01-04T10:00:00Z",
+            }
+            ws_comments.append(item)
+            ws_activity.insert(0, {
+                "id": f"ev{len(ws_activity) + 1}",
+                "action": "comment.created",
+                "actor_email": email,
+                "summary": "Posted a comment",
+                "created_at": "2026-01-04T10:00:00Z",
+            })
+            route.fulfill(json=item)
+        elif name == "workspaces/w1/activity":
+            route.fulfill(json={"items": ws_activity})
+        elif name == "workspaces/w1/members/m1" and req.method == "PATCH":
+            ws_members[0]["role"] = req.post_data_json["role"]
+            route.fulfill(json={"ok": True, "role": ws_members[0]["role"]})
+        elif name == "workspaces/w1/documents/sample/approval" and req.method == "PATCH":
+            ws_docs[0]["approval_status"] = req.post_data_json["status"]
+            route.fulfill(json={"ok": True, "approval_status": ws_docs[0]["approval_status"]})
+        elif name == "workspaces/w1/transfer" and req.method == "POST":
+            assert req.post_data_json["confirm"] == "TRANSFER"
+            route.fulfill(json={"ok": True})
+        elif name == "admin/analytics":
+            route.fulfill(json={
+                "dau": 14,
+                "mau": 82,
+                "conversions": {"simulated": 9, "complimentary": 3, "paid": 5},
+                "indexing": {"success": 120, "failed": 4},
+                "latency_ms": {"p50": 380, "p95": 940},
+            })
+        elif name == "admin/tickets" and req.method == "GET":
+            st = qs.get("status", ["all"])[0]
+            items = tickets_state if st == "all" else [t for t in tickets_state if t["status"] == st]
+            route.fulfill(json={"items": items})
+        elif name == "admin/tickets/t1" and req.method == "PATCH":
+            tickets_state[0].update(req.post_data_json)
+            route.fulfill(json=tickets_state[0])
+        elif name == "admin/platform/settings" and req.method == "GET":
+            route.fulfill(json=platform_state)
+        elif name == "admin/platform/settings" and req.method == "PATCH":
+            platform_state.update(req.post_data_json)
+            route.fulfill(json=platform_state)
+        elif name == "admin/subscription-matrix":
+            route.fulfill(json={
+                "note": "Proposal Only · Not Enforced in billing or quotas.",
+                "plans": [
+                    {"name": "Free", "price_display": "₹0", "monthly_documents": 10, "monthly_questions": 5, "max_mb": 10, "features": ["Core Q&A"]},
+                    {"name": "Pro", "price_display": "₹499", "monthly_documents": 50, "monthly_questions": 200, "max_mb": 50, "features": ["Study Center", "Intelligence"]},
+                ],
+            })
+        elif name == "admin/users/u1/temp-pro" and req.method == "PATCH":
+            days = req.post_data_json["days"]
+            user["temp_pro_until"] = "2026-02-01T00:00:00Z"
+            route.fulfill(json={"ok": True, "days": days})
+        elif name == "admin/users/u1/suspend" and req.method == "PATCH":
+            user["suspended"] = bool(req.post_data_json["suspended"])
+            route.fulfill(json={"ok": True, "suspended": user["suspended"]})
         elif navigation_only and name == "auth/logout":
             route.fulfill(json={"ok": True})
         elif name == "usage" and complimentary:
@@ -801,17 +977,22 @@ def check(browser, navigation_only=False):
 
         return printed
 
-    nav("Admin")
-    expect(page.locator("#costs")).to_be_attached()
+    def switch_mode():
+        page.click("#accountButton")
+        page.click("#accountMode")
+
+    switch_mode()
+    expect(page.locator("#adminOverview")).to_be_visible()
+    expect(page.locator("#costs, #adminHealth, #exportCostsCsv")).to_have_count(0)
     page.evaluate("window.releaseDocs()")
     # Wait for the stale fetch and the next browser paint.
     page.evaluate(
         "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
     )
-    expect(page.locator("h1")).to_have_text("Service overview")
+    expect(page.locator("h1")).to_have_text("Overview")
     expect(page.locator("nav").get_by_text("Upload", exact=True)).to_have_count(0)
     # Phase 6: Dashboard + Notifications + Ctrl+K Command Palette
-    nav("Dashboard")
+    switch_mode()
     expect(page.locator("h1")).to_contain_text("Welcome back")
     expect(page.locator("#resumeReading")).to_contain_text("Resume page 1")
     expect(page.locator("#notifBadge")).to_have_text("1")
@@ -1005,7 +1186,8 @@ def check(browser, navigation_only=False):
         {"organization": organization, "team_size": 12, "message": message}
     ] * 2
     assert not billing_mutations
-    nav("Admin")
+    switch_mode()
+    page.click("#manageUsers")
     users = page.locator("#users")
     expect(users).to_contain_text(user["name"])
     expect(users.locator("em")).to_have_count(0)
@@ -1030,12 +1212,15 @@ def check(browser, navigation_only=False):
     try:
         users.get_by_text("Grant Pro").click()
         expect(users).to_contain_text("Complimentary")
+        nav("Activity History")
         expect(page.locator("#auditLog")).to_contain_text("Granted Pro")
         with page.expect_download() as audit_dl:
             page.click("#exportAuditCsv")
         assert "pro.grant" in audit_dl.value.path().read_text(encoding="utf-8-sig")
+        nav("Users")
         users.get_by_text("Revoke Pro").click()
         expect(users).to_contain_text("Free")
+        nav("Activity History")
         expect(page.locator("#auditLog")).to_contain_text("Revoked Pro")
         with page.expect_download() as audit_dl2:
             page.click("#exportAuditCsv")
@@ -1044,7 +1229,8 @@ def check(browser, navigation_only=False):
         page.remove_listener("dialog", accept_action)
     assert grants == [True, False]
     page.set_viewport_size({"width": 1280, "height": 720})
-    expect(page.get_by_role("heading", name="Team Plan Inquiries", exact=False)).to_be_visible()
+    nav("Team Plan Inquiries")
+    expect(page.locator("#adminInquiries h2")).to_be_visible()
     inbox = page.locator("#inquiries")
     expect(inbox).to_contain_text(organization)
     expect(inbox).to_contain_text(email)
@@ -1054,6 +1240,7 @@ def check(browser, navigation_only=False):
     expect(inbox.locator(".badge")).to_have_text("Handled")
     inbox.get_by_role("button", name="Reopen").click()
     expect(inbox.locator(".badge")).to_have_text("Open")
+    nav("Switch to User Mode")
     nav("Plan")
     page.click("#choosePro")
     expect(page.get_by_text("Pro checkout", exact=False)).to_be_visible()
@@ -1179,6 +1366,50 @@ def check(browser, navigation_only=False):
     expect(page.locator("#intelBody")).to_contain_text("15/15")
     expect(page.locator("#intelBody")).to_contain_text("420 ms")
     expect(page.locator("#intelBody")).to_contain_text("1150 ms")
+    # Phase 9: Global banner + Workspaces collaboration
+    expect(page.locator("#platformBanner")).to_contain_text("Scheduled maintenance")
+    nav("Workspaces")
+    page.get_by_role("button", name="Open", exact=True).click()
+    expect(page.locator("#wsHeaderBadges")).to_contain_text("Operations")
+    expect(page.locator("#wsCommentsList")).to_contain_text("@teammate@example.org")
+    expect(page.locator("#wsActivityList")).to_contain_text("document.shared")
+    expect(page.locator("#wsTransferPanel")).to_contain_text("Transfer Ownership")
+    page.fill("#wsCommentBody", "Looks good @teammate@example.org")
+    page.click("#wsCommentForm button[type=submit]")
+    expect(page.locator("#wsCommentsList")).to_contain_text("Looks good")
+    page.select_option(".ws-role-select", "admin")
+    expect(page.locator("#notice")).to_contain_text("admin")
+    page.get_by_role("button", name="Approve", exact=True).click()
+    expect(page.locator("#sharedDocs")).to_contain_text("approved")
+    # Phase 9: Admin Analytics, Support Tickets, Platform Management & Matrix
+    switch_mode()
+    nav("Analytics")
+    expect(page.locator("#analyticsBody")).to_contain_text("14")
+    expect(page.locator("#analyticsBody")).to_contain_text("82")
+    expect(page.locator("#analyticsBody")).to_contain_text("Simulated (Test Mode)")
+    expect(page.locator("#analyticsBody")).to_contain_text("Complimentary (Admin)")
+    expect(page.locator("#analyticsBody")).to_contain_text("Paid (Live)")
+    expect(page.locator("#analyticsBody")).to_contain_text("380 ms")
+    expect(page.locator("#analyticsBody")).to_contain_text("940 ms")
+    with page.expect_download() as analytics_dl:
+        page.click("#exportAnalyticsCsv")
+    assert "DAU" in analytics_dl.value.path().read_text(encoding="utf-8-sig")
+    nav("Support Tickets")
+    expect(page.locator("#ticketsList")).to_contain_text("Upload timeout on large scan")
+    page.locator(".admin-ticket-controls select").first.select_option("in_progress")
+    page.locator(".admin-ticket-controls textarea").first.fill("Investigating upload limit.")
+    page.locator(".admin-ticket-controls button").first.click()
+    expect(page.locator("#ticketsList")).to_contain_text("in progress")
+    nav("Platform")
+    expect(page.locator("#adminMatrixCard")).to_contain_text("Proposal Only · Not Enforced")
+    expect(page.locator("#subscriptionMatrixBody")).to_contain_text("₹499")
+    page.fill("#pmAnnouncement", "Updated platform announcement.")
+    page.fill("#pmUploadLimit", "40")
+    page.click("#platformSettingsForm button[type=submit]")
+    expect(page.locator("#pmStatus")).to_have_text("Settings saved.")
+    expect(page.locator("#platformBanner")).to_contain_text("Updated platform announcement.")
+    page.click("#platformBanner button[aria-label='Dismiss announcement']")
+    expect(page.locator("#platformBanner")).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("document.querySelectorAll('[style]').length === 0")
     assert not test_checkout_requests
