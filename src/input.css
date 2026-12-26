@@ -2839,3 +2839,244 @@ html[data-theme="dark"] .sm2-5 { border-color: #3a6485; color: #a9cbfa; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ============================================================
+   Phase 8: Multi-Format & Intelligence Hub
+   ============================================================ */
+.intel-format-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.intel-format-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 650;
+  background: #e6f2ea;
+  color: #155346;
+  border: 1px solid #bfd7c8;
+}
+.intel-format-disabled {
+  background: #f1f3f2;
+  color: #5b6964;
+  border-color: #d2dad6;
+}
+.intel-notice {
+  border: 1px solid #e6c677;
+  background: #fff8e6;
+  color: #6b4c00;
+  border-radius: 12px;
+  padding: 12px 15px;
+  font-size: 14px;
+}
+.intel-notice-safe {
+  border-color: #b7d7c7;
+  background: #edf7f1;
+  color: #164b3f;
+}
+.intel-result-card {
+  border: 1px solid #b9d4c6;
+  background: #eef6f0;
+  border-radius: 12px;
+  padding: 12px 15px;
+}
+.intel-prompt-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.intel-prompt-chip {
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f5f9f6;
+  border: 1px solid var(--line);
+  color: #193d34;
+  text-align: left;
+}
+.intel-prompt-chip:hover {
+  background: #e3f1e9;
+  border-color: #9ec0b0;
+}
+.intel-entity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 14px;
+}
+.intel-bucket h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.intel-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.intel-item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8fbf8;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.intel-cite-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.intel-cite-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #e3f2dc;
+  color: #115546;
+  border: 1px solid #bddebb;
+  white-space: nowrap;
+}
+.intel-conflict-card.is-conflict {
+  border-left: 4px solid #c23b3b;
+}
+.intel-conflict-card.is-agree {
+  border-left: 4px solid #1f8a5b;
+}
+.intel-finding-item {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  background: #f9fbf9;
+  font-size: 14px;
+}
+.intel-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  background: #edf2ee;
+  color: #2f4f45;
+  border: 1px solid var(--line);
+}
+.intel-diff-ratio {
+  background: #eef4ff;
+  color: #1f4888;
+  border-color: #c8d8f5;
+}
+.intel-diff-add {
+  background: #daf3e5;
+  color: #10553a;
+  border-color: #a8d9be;
+}
+.intel-diff-del {
+  background: #fde4e4;
+  color: #982124;
+  border-color: #e9b2b2;
+}
+.intel-diff-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.intel-diff-line {
+  padding: 6px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.intel-diff-line.is-add {
+  background: #eaf7ef;
+  color: #114b34;
+  border-left: 3px solid #1f8a5b;
+}
+.intel-diff-line.is-del {
+  background: #fdeeee;
+  color: #841e21;
+  border-left: 3px solid #c23b3b;
+}
+
+/* Dark theme overrides for Intelligence Hub */
+html[data-theme="dark"] .intel-format-badge {
+  background: #223d33;
+  color: #9de8c4;
+  border-color: #3a6354;
+}
+html[data-theme="dark"] .intel-format-disabled {
+  background: #26312d;
+  color: #9fb0a8;
+  border-color: #3c4d46;
+}
+html[data-theme="dark"] .intel-notice {
+  background: #3a3019;
+  border-color: #7d6326;
+  color: #f4dca0;
+}
+html[data-theme="dark"] .intel-notice-safe {
+  background: #1e3830;
+  border-color: #3f6d5b;
+  color: #a9e6c9;
+}
+html[data-theme="dark"] .intel-result-card,
+html[data-theme="dark"] .intel-prompt-chip,
+html[data-theme="dark"] .intel-item-row,
+html[data-theme="dark"] .intel-finding-item {
+  background: #1f312a;
+  color: #e4eee8;
+  border-color: #3b5048;
+}
+html[data-theme="dark"] .intel-prompt-chip:hover {
+  background: #2d473d;
+  border-color: #558470;
+}
+html[data-theme="dark"] .intel-cite-chip {
+  background: #244034;
+  color: #a6e9c8;
+  border-color: #3f6c58;
+}
+html[data-theme="dark"] .intel-diff-badge {
+  background: #263831;
+  color: #cde0d6;
+  border-color: #3f554c;
+}
+html[data-theme="dark"] .intel-diff-ratio {
+  background: #20344d;
+  color: #a9cbfa;
+  border-color: #385a87;
+}
+html[data-theme="dark"] .intel-diff-add {
+  background: #1e4635;
+  color: #9de8c4;
+  border-color: #3a7558;
+}
+html[data-theme="dark"] .intel-diff-del {
+  background: #4a2325;
+  color: #f8b2b4;
+  border-color: #824044;
+}
+html[data-theme="dark"] .intel-diff-line.is-add {
+  background: #1c3a2d;
+  color: #a8ebcb;
+}
+html[data-theme="dark"] .intel-diff-line.is-del {
+  background: #402022;
+  color: #f8b8ba;
+}

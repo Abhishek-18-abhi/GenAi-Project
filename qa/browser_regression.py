@@ -87,6 +87,7 @@ def check_navigation(page):
         "Summaries",
         "Study Center",
         "Tools",
+        "Intelligence",
         "Workspaces",
         "Favorites",
         "Recent",
@@ -308,6 +309,19 @@ def check(browser, navigation_only=False):
     study_exams = []
     study_plans = []
     study_reviews = []
+    sample_doc_v2 = {
+        "id": "sample2",
+        "filename": "Sample-v2.pdf",
+        "status": "ready",
+        "page_count": 2,
+        "created_at": "2026-01-05",
+        "is_favorite": False,
+        "category": "report",
+        "tags": ["finance"],
+        "folder_id": None,
+        "last_page": 1,
+        "deleted_at": None,
+    }
 
     audit_entries = []
     def serve(route):
@@ -379,7 +393,7 @@ def check(browser, navigation_only=False):
             if qs.get("trashed") == ["true"]:
                 route.fulfill(json=trashed_docs)
             else:
-                route.fulfill(json=[] if sample_doc["deleted_at"] else [sample_doc])
+                route.fulfill(json=[] if sample_doc["deleted_at"] else [sample_doc, sample_doc_v2])
         elif name == "documents/sample" and req.method == "PATCH":
             sample_doc.update(req.post_data_json)
             route.fulfill(json=sample_doc)
@@ -590,6 +604,53 @@ def check(browser, navigation_only=False):
                     route.fulfill(json=p)
                     return
             route.fulfill(status=404, json={"detail": "Not found"})
+        elif name == "intelligence/import-format" and req.method == "POST":
+            route.fulfill(json={"id": "imp1", "filename": "notes.md", "format": "md", "page_count": 1, "chunk_count": 3, "status": "ready"})
+        elif name == "intelligence/import-url" and req.method == "POST":
+            body = req.post_data_json
+            assert body["url"].startswith("https://")
+            route.fulfill(json={"id": "url1", "title": "Example Article", "url": body["url"], "format": "html", "chunk_count": 4, "status": "ready"})
+        elif name == "intelligence/entities" and req.method == "POST":
+            route.fulfill(json={
+                "dates": [{"value": "2026-01-01", "page": 1}],
+                "numbers": [{"value": "42 days", "page": 1}],
+                "entities": [{"name": "North Gate", "page": 1}],
+                "definitions": [{"term": "Box", "definition": "Storage container beside the gate.", "page": 1}],
+                "equations": [{"equation": "E = mc^2", "page": 1}],
+            })
+        elif name.startswith("intelligence/prompts/"):
+            route.fulfill(json={"prompts": ["Summarize the gate location.", "List all dates in this document."]})
+        elif name == "intelligence/compare-matrix" and req.method == "POST":
+            route.fulfill(json={
+                "columns": ["Sample.pdf", "Sample-v2.pdf"],
+                "rows": [
+                    {"aspect": "Gate location", "values": ["North gate", "South gate"]},
+                ],
+            })
+        elif name == "intelligence/conflicts" and req.method == "POST":
+            route.fulfill(json={
+                "contradictions": [{"topic": "Gate side", "detail": "v1 states North, v2 states South.", "citations": [{"document": "Sample.pdf", "page": 1}]}],
+                "agreements": [{"topic": "Container", "detail": "Both reference the same box.", "citations": [{"document": "Sample-v2.pdf", "page": 1}]}],
+            })
+        elif name == "intelligence/cross-summary" and req.method == "POST":
+            route.fulfill(json={"summary": "### Synthesis\nBoth versions describe the box; the gate side changed.", "citations": [{"document": "Sample.pdf", "page": 1}]})
+        elif name == "intelligence/version-diff" and req.method == "POST":
+            route.fulfill(json={
+                "change_ratio": 0.25,
+                "added": ["Box is beside the south gate."],
+                "removed": ["Box is beside the north gate."],
+                "unchanged_count": 3,
+            })
+        elif name == "intelligence/evaluation":
+            route.fulfill(json={
+                "historical_benchmarks": [
+                    {"suite": "RAG Retrieval", "split": "Full 104 / Holdout 56", "score": "10/10", "notes": "Offline historical snapshot"},
+                    {"suite": "Citation Grounding", "split": "Verification set", "score": "15/15", "notes": "Exact page citations verified"},
+                ],
+                "feedback": {"up": 12, "down": 2},
+                "latency": {"p50": 420, "p95": 1150},
+                "cache": {"entries": 18, "hits": 34, "misses": 9},
+            })
         elif name == "profile" and req.method == "PATCH":
             profile_state.update(req.post_data_json)
             route.fulfill(json=profile_state)
@@ -1082,6 +1143,42 @@ def check(browser, navigation_only=False):
     expect(page.locator("#planList")).to_contain_text("Computer Networks")
     page.locator("#planList input[type='checkbox']").first.check()
     expect(page.locator("#planList")).to_contain_text("1 / 2 topics completed")
+    # Phase 8: Intelligence Hub
+    nav("Intelligence")
+    expect(page.locator("#intelFormatStrip")).to_contain_text(".docx")
+    expect(page.locator("#intelFormatStrip")).to_contain_text("Audio (disabled)")
+    page.fill("#intelUrl", "https://example.org/article")
+    page.click("#intelUrlBtn")
+    expect(page.locator("#intelUrlOut")).to_contain_text("Webpage imported")
+    # Entities & Equations + suggested prompts
+    page.locator('[data-intel-tab="entities"]').click()
+    expect(page.locator("#intelPromptsOut")).to_contain_text("Summarize the gate location.")
+    page.click("#intelExtractBtn")
+    expect(page.locator("#intelEntitiesOut")).to_contain_text("2026-01-01")
+    expect(page.locator("#intelEntitiesOut")).to_contain_text("E = mc^2")
+    # Compare & Conflicts
+    page.locator('[data-intel-tab="compare"]').click()
+    page.click("#intelMatrixBtn")
+    expect(page.locator("#intelCompareOut")).to_contain_text("North gate")
+    page.click("#intelConflictsBtn")
+    expect(page.locator("#intelCompareOut")).to_contain_text("Contradictions (1)")
+    expect(page.locator("#intelCompareOut")).to_contain_text("Agreements (1)")
+    page.click("#intelCrossBtn")
+    expect(page.locator("#intelCompareOut")).to_contain_text("Synthesis")
+    # Version Diff
+    page.locator('[data-intel-tab="diff"]').click()
+    page.click("#intelDiffBtn")
+    expect(page.locator("#intelDiffOut")).to_contain_text("Change ratio: 25%")
+    expect(page.locator("#intelDiffOut")).to_contain_text("south gate")
+    expect(page.locator("#intelDiffOut")).to_contain_text("3 unchanged")
+    # Evaluation Dashboard
+    page.locator('[data-intel-tab="evaluation"]').click()
+    expect(page.locator("#intelBody")).to_contain_text("Historical Offline Benchmark")
+    expect(page.locator("#intelBody")).to_contain_text("Full 104 / Holdout 56")
+    expect(page.locator("#intelBody")).to_contain_text("10/10")
+    expect(page.locator("#intelBody")).to_contain_text("15/15")
+    expect(page.locator("#intelBody")).to_contain_text("420 ms")
+    expect(page.locator("#intelBody")).to_contain_text("1150 ms")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("document.querySelectorAll('[style]').length === 0")
     assert not test_checkout_requests

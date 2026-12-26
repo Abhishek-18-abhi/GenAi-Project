@@ -165,6 +165,7 @@ function navEntries() {
     ["Summaries", () => summaries()],
     ["Study Center", () => studyCenter()],
     ["Tools", () => tools()],
+    ["Intelligence", () => intelligence()],
     ["Workspaces", () => spaces()],
     ["Favorites", () => favoritesView()],
     ["Recent", () => recentView()],
@@ -817,6 +818,7 @@ const NAV_ICONS = {
   Summaries: "M4 6h16M4 12h12M4 18h8",
   "Study Center": "M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5",
   Tools: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z",
+  Intelligence: "M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
   Workspaces: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87",
   Favorites: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
   Recent: "M12 8v4l3 3M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
@@ -5319,6 +5321,730 @@ async function studyCenter(initialTab = "overview") {
     });
 
     await Promise.all([loadDeck(), loadPlans()]);
+  }
+
+  drawTabStrip();
+  await renderActiveTab();
+}
+
+/* ============================================================
+   Phase 8: Multi-Format & Intelligence Hub
+   ============================================================ */
+function intelFormatCitation(item) {
+  if (!item || typeof item !== "object") return "";
+  const doc = item.document || item.filename || item.doc || "";
+  const p = item.page ?? item.page_number;
+  if (doc && p) return doc + " · p. " + p;
+  if (p) return "p. " + p;
+  return doc;
+}
+
+function intelRenderCitations(parent, cites) {
+  const list = Array.isArray(cites) ? cites : [];
+  if (!list.length) return;
+  const row = document.createElement("div");
+  row.className = "intel-cite-row";
+  for (const c of list) {
+    const label = typeof c === "string" ? c : intelFormatCitation(c);
+    if (!label) continue;
+    const chip = document.createElement("span");
+    chip.className = "intel-cite-chip";
+    chip.textContent = label;
+    row.append(chip);
+  }
+  if (row.childNodes.length) parent.append(row);
+}
+
+function intelNormalizeValue(val) {
+  if (val === null || val === undefined) return "—";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) return val.map(intelNormalizeValue).join(", ");
+  if (typeof val === "object") {
+    return val.text || val.value || val.name || val.term || val.equation || val.label || JSON.stringify(val);
+  }
+  return String(val);
+}
+
+async function intelligence(initialTab = "formats") {
+  clearStudyExamTimer();
+  const allDocs = await libraryDocuments().catch(() => []);
+  const readyDocs = allDocs.filter((d) => d.status === "ready" && !d.deleted_at);
+  docs = readyDocs;
+  const docChoices = readyDocs.map((d) => [d.id, d.filename]);
+  const tabs = [
+    ["formats", "Import Formats"],
+    ["entities", "Entities & Equations"],
+    ["compare", "Compare & Conflicts"],
+    ["diff", "Version Diff"],
+    ["evaluation", "Evaluation Dashboard"],
+  ];
+  let activeTab = tabs.some(([k]) => k === initialTab) ? initialTab : "formats";
+  show(
+    "Intelligence",
+    `<div class="study-hero">
+       <div>
+         <span class="eyebrow">Advanced RAG &amp; multi-format analysis</span>
+         <h1>Intelligence Hub</h1>
+       </div>
+       <button type="button" id="intelRefresh" class="plain">Refresh</button>
+     </div>
+     <div class="study-tabs" role="tablist" aria-label="Intelligence sections" id="intelTabs"></div>
+     <div id="intelBody" role="tabpanel"></div>`,
+  );
+  const myView = viewVersion;
+  const tabsEl = $("intelTabs");
+  const bodyEl = $("intelBody");
+
+  function drawTabStrip() {
+    tabsEl.replaceChildren();
+    for (const [key, label] of tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.className = "study-tab" + (key === activeTab ? " active" : "");
+      btn.setAttribute("aria-selected", String(key === activeTab));
+      btn.dataset.intelTab = key;
+      btn.textContent = label;
+      btn.onclick = () => {
+        if (key === activeTab) return;
+        activeTab = key;
+        drawTabStrip();
+        run(() => renderActiveTab(), btn);
+      };
+      tabsEl.append(btn);
+    }
+  }
+  click("intelRefresh", () => renderActiveTab());
+
+  async function renderActiveTab() {
+    if (myView !== viewVersion || !bodyEl.isConnected) return;
+    bodyEl.replaceChildren();
+    if (activeTab === "formats") return renderIntelFormats();
+    if (activeTab === "entities") return renderIntelEntities();
+    if (activeTab === "compare") return renderIntelCompare();
+    if (activeTab === "diff") return renderIntelDiff();
+    if (activeTab === "evaluation") return renderIntelEvaluation();
+  }
+
+  /* ---------- TAB 1: Import Formats & Safe Webpage URL ---------- */
+  async function renderIntelFormats() {
+    const supported = [
+      ".pdf",
+      ".docx",
+      ".pptx",
+      ".txt",
+      ".md",
+      ".csv",
+      ".xlsx",
+      ".png / .jpg (OCR)",
+    ];
+    bodyEl.innerHTML = `
+      <section class="panel">
+        <span class="eyebrow">Supported formats</span>
+        <h2 class="mt-1">Multi-format document ingestion</h2>
+        <div class="intel-format-strip" id="intelFormatStrip"></div>
+        <div class="intel-notice mt-3" role="note">
+          <strong>Audio transcription disabled:</strong> Audio/video transcription is intentionally disabled because no paid speech-to-text service is configured on this deployment.
+        </div>
+      </section>
+      <div class="study-grid-2">
+        <form class="panel m-0" id="intelFormatForm">
+          <h2>Upload a document</h2>
+          <p class="sub">Import Word, PowerPoint, Markdown, spreadsheets, text, PDFs, or images for OCR indexing.</p>
+          <label for="intelFile">Choose file</label>
+          <input id="intelFile" type="file" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg" required />
+          <div class="actions mt-4">
+            <button type="submit" class="primary" id="intelUploadBtn">Upload &amp; index</button>
+          </div>
+          <div id="intelUploadOut" class="mt-3" aria-live="polite"></div>
+        </form>
+        <form class="panel m-0" id="intelUrlForm">
+          <h2>Import Webpage URL</h2>
+          <div class="intel-notice intel-notice-safe" role="note">
+            <strong>SSRF-safe HTTPS only:</strong> Only public <code>https://</code> webpages are accepted. Localhost, private IP ranges, and non-HTTPS schemes are blocked server-side.
+          </div>
+          <label for="intelUrl">Public HTTPS URL</label>
+          <input id="intelUrl" type="url" placeholder="https://example.org/article" pattern="https://.*" required />
+          <div class="actions mt-4">
+            <button type="submit" class="primary" id="intelUrlBtn">Import webpage</button>
+          </div>
+          <div id="intelUrlOut" class="mt-3" aria-live="polite"></div>
+        </form>
+      </div>`;
+    const strip = $("intelFormatStrip");
+    for (const ext of supported) {
+      const b = document.createElement("span");
+      b.className = "intel-format-badge";
+      b.textContent = ext;
+      strip.append(b);
+    }
+    const disabledBadge = document.createElement("span");
+    disabledBadge.className = "intel-format-badge intel-format-disabled";
+    disabledBadge.textContent = "Audio (disabled)";
+    strip.append(disabledBadge);
+
+    function renderImportResult(container, res, heading) {
+      container.replaceChildren();
+      const card = document.createElement("div");
+      card.className = "intel-result-card";
+      const h = document.createElement("strong");
+      h.textContent = heading;
+      const meta = document.createElement("p");
+      meta.className = "sub m-0 mt-1";
+      const docName = res.filename || res.title || res.url || "Document";
+      const parts = [docName];
+      if (res.format || res.file_type) parts.push("Format: " + (res.format || res.file_type));
+      if (res.page_count !== undefined) parts.push(res.page_count + " page(s)");
+      if (res.chunk_count !== undefined || res.chunks !== undefined) parts.push((res.chunk_count ?? res.chunks) + " chunk(s)");
+      if (res.status) parts.push("Status: " + res.status);
+      meta.textContent = parts.join(" · ");
+      card.append(h, meta);
+      container.append(card);
+    }
+
+    form("intelFormatForm", async () => {
+      const fileInput = $("intelFile");
+      const file = fileInput.files?.[0];
+      if (!file) return notify("Select a file to upload.");
+      const out = $("intelUploadOut");
+      out.innerHTML = `<p class="sub m-0">Uploading and parsing ${esc(file.name)}…</p>`;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api("intelligence/import-format", "POST", fd);
+      invalidateLibrary();
+      if (myView !== viewVersion || activeTab !== "formats" || !out.isConnected) return;
+      renderImportResult(out, res, "Imported successfully");
+      fileInput.value = "";
+      notify("Imported " + (res.filename || file.name) + ".");
+    });
+
+    form("intelUrlForm", async () => {
+      const rawUrl = $("intelUrl").value.trim();
+      if (!/^https:\/\//i.test(rawUrl)) {
+        return notify("Only public https:// URLs are allowed.");
+      }
+      const out = $("intelUrlOut");
+      out.innerHTML = `<p class="sub m-0">Fetching and indexing webpage safely…</p>`;
+      const res = await api("intelligence/import-url", "POST", { url: rawUrl });
+      invalidateLibrary();
+      if (myView !== viewVersion || activeTab !== "formats" || !out.isConnected) return;
+      renderImportResult(out, res, "Webpage imported");
+      $("intelUrl").value = "";
+      notify("Webpage imported into your library.");
+    });
+  }
+
+  /* ---------- TAB 2: Entities, Equations & Suggested Prompts ---------- */
+  async function renderIntelEntities() {
+    if (!readyDocs.length) {
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready documents yet</h2><p class="sub">Upload a document in Library or Import Formats to extract entities, definitions, and equations.</p></div>`;
+      return;
+    }
+    bodyEl.innerHTML = `
+      <form class="panel" id="intelEntityForm">
+        <h2>Structured Extraction &amp; Prompts</h2>
+        <p class="sub">Extract dates, numbers, named entities, definitions, and equations with page citations from any indexed document.</p>
+        <div class="study-form-grid">
+          <div>
+            <label for="intelEntityDoc">Document</label>
+            <select id="intelEntityDoc">${options(docChoices)}</select>
+          </div>
+          <div class="actions items-end">
+            <button type="submit" class="primary" id="intelExtractBtn">Extract entities &amp; equations</button>
+          </div>
+        </div>
+      </form>
+      <section class="panel" id="intelPromptsPanel">
+        <div class="row">
+          <h2 class="m-0">Suggested document prompts</h2>
+          <button type="button" class="plain" id="intelLoadPromptsBtn">Reload prompts</button>
+        </div>
+        <div id="intelPromptsOut" class="intel-prompt-strip mt-3" aria-live="polite"></div>
+      </section>
+      <section id="intelEntitiesOut" aria-live="polite"></section>`;
+
+    async function loadPrompts(docId) {
+      const box = $("intelPromptsOut");
+      if (!box || !docId) return;
+      box.innerHTML = `<p class="sub m-0">Loading suggested prompts…</p>`;
+      try {
+        const res = await api("intelligence/prompts/" + encodeURIComponent(docId));
+        if (myView !== viewVersion || activeTab !== "entities" || !box.isConnected) return;
+        const prompts = Array.isArray(res) ? res : (res.prompts || res.items || []);
+        box.replaceChildren();
+        if (!prompts.length) {
+          const p = document.createElement("p");
+          p.className = "sub m-0";
+          p.textContent = "No suggested prompts available for this document.";
+          box.append(p);
+          return;
+        }
+        for (const item of prompts) {
+          const text = typeof item === "string" ? item : (item.prompt || item.text || item.question || "");
+          if (!text) continue;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "intel-prompt-chip";
+          btn.textContent = text;
+          btn.onclick = () => chat(docId);
+          box.append(btn);
+        }
+      } catch {
+        if (box.isConnected) box.innerHTML = `<p class="sub m-0">Suggested prompts are unavailable right now.</p>`;
+      }
+    }
+
+    const docSel = $("intelEntityDoc");
+    docSel.onchange = () => loadPrompts(docSel.value);
+    click("intelLoadPromptsBtn", () => loadPrompts(docSel.value));
+    loadPrompts(docSel.value);
+
+    function renderEntityBucket(title, items) {
+      const card = document.createElement("section");
+      card.className = "panel m-0 intel-bucket";
+      const h3 = document.createElement("h3");
+      h3.textContent = title;
+      const count = document.createElement("span");
+      count.className = "badge";
+      count.textContent = String(items.length);
+      const head = document.createElement("div");
+      head.className = "row mb-2";
+      head.append(h3, count);
+      card.append(head);
+      if (!items.length) {
+        const p = document.createElement("p");
+        p.className = "sub m-0";
+        p.textContent = "None detected.";
+        card.append(p);
+        return card;
+      }
+      const list = document.createElement("ul");
+      list.className = "intel-item-list";
+      for (const entry of items) {
+        const li = document.createElement("li");
+        li.className = "intel-item-row";
+        const mainText = document.createElement("span");
+        if (entry && typeof entry === "object") {
+          const headTxt = entry.term || entry.name || entry.equation || entry.value || entry.text || "";
+          const tailTxt = entry.definition || entry.context || entry.description || entry.label || "";
+          if (headTxt && tailTxt) {
+            const strong = document.createElement("strong");
+            strong.textContent = headTxt;
+            const sep = document.createTextNode(" — " + tailTxt);
+            mainText.append(strong, sep);
+          } else {
+            mainText.textContent = headTxt || tailTxt || intelNormalizeValue(entry);
+          }
+          li.append(mainText);
+          const cite = intelFormatCitation(entry);
+          if (cite) {
+            const chip = document.createElement("span");
+            chip.className = "intel-cite-chip";
+            chip.textContent = cite;
+            li.append(chip);
+          }
+        } else {
+          mainText.textContent = String(entry);
+          li.append(mainText);
+        }
+        list.append(li);
+      }
+      card.append(list);
+      return card;
+    }
+
+    form("intelEntityForm", async () => {
+      const docId = docSel.value;
+      const out = $("intelEntitiesOut");
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Extracting structured entities &amp; equations…</p></div>`;
+      const res = await api("intelligence/entities", "POST", { document_id: docId });
+      if (myView !== viewVersion || activeTab !== "entities" || !out.isConnected) return;
+      const grid = document.createElement("div");
+      grid.className = "intel-entity-grid";
+      grid.append(
+        renderEntityBucket("Dates", Array.isArray(res.dates) ? res.dates : []),
+        renderEntityBucket("Numbers", Array.isArray(res.numbers) ? res.numbers : []),
+        renderEntityBucket("Entities", Array.isArray(res.entities) ? res.entities : []),
+        renderEntityBucket("Definitions", Array.isArray(res.definitions) ? res.definitions : []),
+        renderEntityBucket("Equations", Array.isArray(res.equations) ? res.equations : []),
+      );
+      out.replaceChildren(grid);
+    });
+  }
+
+  /* ---------- TAB 3: Compare, Conflicts & Cross-Document Summary ---------- */
+  async function renderIntelCompare() {
+    if (readyDocs.length < 2) {
+      bodyEl.innerHTML = `<div class="panel"><h2>At least 2 ready documents required</h2><p class="sub">Upload and index at least two documents to run Comparison Matrix, Contradictions &amp; Agreements, or Cross-Document Summary.</p></div>`;
+      return;
+    }
+    bodyEl.innerHTML = `
+      <section class="panel">
+        <h2>Multi-document Intelligence</h2>
+        <p class="sub">Select 2 to 5 documents to compare side by side, detect contradictions/agreements, or generate a cited cross-document synthesis.</p>
+        <div class="study-check-list" id="intelCompareDocs"></div>
+        <div class="actions mt-3">
+          <button type="button" class="primary" id="intelMatrixBtn">Comparison Matrix</button>
+          <button type="button" id="intelConflictsBtn">Contradictions &amp; Agreements</button>
+          <button type="button" id="intelCrossBtn">Cross-Document Summary</button>
+        </div>
+      </section>
+      <section id="intelCompareOut" aria-live="polite"></section>`;
+    buildDocCheckList($("intelCompareDocs"), readyDocs, "cmpdoc", readyDocs.slice(0, 2).map((d) => d.id));
+
+    function getSelectedIds() {
+      const ids = selectedCheckValues($("intelCompareDocs"));
+      if (ids.length < 2 || ids.length > 5) {
+        notify("Select between 2 and 5 documents.");
+        return null;
+      }
+      return ids;
+    }
+
+    click("intelMatrixBtn", async () => {
+      const ids = getSelectedIds();
+      if (!ids) return;
+      const out = $("intelCompareOut");
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Building comparison matrix…</p></div>`;
+      const res = await api("intelligence/compare-matrix", "POST", { document_ids: ids });
+      if (myView !== viewVersion || activeTab !== "compare" || !out.isConnected) return;
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      const h2 = document.createElement("h2");
+      h2.textContent = "Comparison Matrix";
+      panel.append(h2);
+      const cols = Array.isArray(res.columns) ? res.columns : (Array.isArray(res.documents) ? res.documents : []);
+      const rows = Array.isArray(res.rows) ? res.rows : (Array.isArray(res.matrix) ? res.matrix : []);
+      if (!rows.length) {
+        const p = document.createElement("p");
+        p.className = "sub m-0";
+        p.textContent = "No comparable aspects returned.";
+        panel.append(p);
+      } else {
+        const wrap = document.createElement("div");
+        wrap.className = "grid-scroll";
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const hr = document.createElement("tr");
+        const headers = cols.length ? ["Aspect", ...cols.map((c) => typeof c === "string" ? c : (c.filename || c.title || c.id || "Doc"))] : ["Aspect", "Comparison"];
+        for (const h of headers) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          hr.append(th);
+        }
+        thead.append(hr);
+        const tbody = document.createElement("tbody");
+        for (const r of rows) {
+          const tr = document.createElement("tr");
+          const tdAspect = document.createElement("td");
+          const aspectStrong = document.createElement("strong");
+          aspectStrong.textContent = r.aspect || r.topic || r.dimension || "Aspect";
+          tdAspect.append(aspectStrong);
+          tr.append(tdAspect);
+          const vals = r.values || r.cells;
+          if (Array.isArray(vals)) {
+            for (const v of vals) {
+              const td = document.createElement("td");
+              td.textContent = intelNormalizeValue(v);
+              if (v && typeof v === "object" && v.citations) intelRenderCitations(td, v.citations);
+              tr.append(td);
+            }
+          } else if (vals && typeof vals === "object") {
+            for (const col of cols) {
+              const key = typeof col === "string" ? col : (col.id || col.filename || col.title);
+              const td = document.createElement("td");
+              const cellVal = vals[key] ?? vals[typeof col === "object" ? col.filename : key];
+              td.textContent = intelNormalizeValue(cellVal);
+              if (cellVal && typeof cellVal === "object" && cellVal.citations) intelRenderCitations(td, cellVal.citations);
+              tr.append(td);
+            }
+          } else {
+            const td = document.createElement("td");
+            td.textContent = intelNormalizeValue(r.summary || r.detail || r.text || "—");
+            tr.append(td);
+          }
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        panel.append(wrap);
+      }
+      out.replaceChildren(panel);
+    });
+
+    click("intelConflictsBtn", async () => {
+      const ids = getSelectedIds();
+      if (!ids) return;
+      const out = $("intelCompareOut");
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Analyzing contradictions and agreements…</p></div>`;
+      const res = await api("intelligence/conflicts", "POST", { document_ids: ids });
+      if (myView !== viewVersion || activeTab !== "compare" || !out.isConnected) return;
+      const grid = document.createElement("div");
+      grid.className = "study-grid-2";
+
+      function buildCard(title, items, variant) {
+        const card = document.createElement("section");
+        card.className = "panel m-0 intel-conflict-card " + variant;
+        const h2 = document.createElement("h2");
+        h2.textContent = title + " (" + items.length + ")";
+        card.append(h2);
+        if (!items.length) {
+          const p = document.createElement("p");
+          p.className = "sub m-0";
+          p.textContent = "None identified.";
+          card.append(p);
+          return card;
+        }
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.className = "intel-finding-item";
+          const st = document.createElement("strong");
+          st.textContent = item.topic || item.claim || item.title || "Finding";
+          const body = document.createElement("p");
+          body.className = "m-0 mt-1";
+          body.textContent = item.detail || item.description || item.summary || intelNormalizeValue(item);
+          row.append(st, body);
+          intelRenderCitations(row, item.citations || item.sources);
+          card.append(row);
+        }
+        return card;
+      }
+
+      grid.append(
+        buildCard("Contradictions", Array.isArray(res.conflicts) ? res.conflicts : Array.isArray(res.contradictions) ? res.contradictions : [], "is-conflict"),
+        buildCard("Agreements", Array.isArray(res.agreements) ? res.agreements : [], "is-agree"),
+      );
+      out.replaceChildren(grid);
+    });
+
+    click("intelCrossBtn", async () => {
+      const ids = getSelectedIds();
+      if (!ids) return;
+      const out = $("intelCompareOut");
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Synthesizing cross-document summary…</p></div>`;
+      const res = await api("intelligence/cross-summary", "POST", { document_ids: ids });
+      if (myView !== viewVersion || activeTab !== "compare" || !out.isConnected) return;
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      const h2 = document.createElement("h2");
+      h2.textContent = "Cross-Document Summary";
+      panel.append(h2);
+      const mdBox = document.createElement("div");
+      mdBox.className = "md-body";
+      renderMarkdownSafe(mdBox, res.summary || res.text || res.markdown || "", res.citations || []);
+      panel.append(mdBox);
+      intelRenderCitations(panel, res.citations || res.sources);
+      out.replaceChildren(panel);
+    });
+  }
+
+  /* ---------- TAB 4: Version Diff ---------- */
+  async function renderIntelDiff() {
+    if (!readyDocs.length) {
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready documents yet</h2><p class="sub">Upload at least two document versions to compare line-by-line changes.</p></div>`;
+      return;
+    }
+    bodyEl.innerHTML = `
+      <form class="panel" id="intelDiffForm">
+        <h2>Document Version Diff</h2>
+        <p class="sub">Compare two documents side by side to inspect added, removed, and unchanged lines.</p>
+        <div class="study-form-grid">
+          <div>
+            <label for="intelDiffLeft">Left (baseline)</label>
+            <select id="intelDiffLeft">${options(docChoices)}</select>
+          </div>
+          <div>
+            <label for="intelDiffRight">Right (updated)</label>
+            <select id="intelDiffRight">${options(docChoices)}</select>
+          </div>
+          <div class="actions items-end">
+            <button type="submit" class="primary" id="intelDiffBtn">Compare versions</button>
+          </div>
+        </div>
+      </form>
+      <section id="intelDiffOut" aria-live="polite"></section>`;
+    if (readyDocs.length > 1) $("intelDiffRight").value = readyDocs[1].id;
+
+    form("intelDiffForm", async () => {
+      const leftId = $("intelDiffLeft").value;
+      const rightId = $("intelDiffRight").value;
+      const out = $("intelDiffOut");
+      out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Computing document version diff…</p></div>`;
+      const res = await api("intelligence/version-diff", "POST", {
+        left_document_id: leftId,
+        right_document_id: rightId,
+      });
+      if (myView !== viewVersion || activeTab !== "diff" || !out.isConnected) return;
+      const added = Array.isArray(res.added) ? res.added : (Array.isArray(res.added_lines) ? res.added_lines : []);
+      const removed = Array.isArray(res.removed) ? res.removed : (Array.isArray(res.removed_lines) ? res.removed_lines : []);
+      const unchangedCount = Number(res.unchanged_count ?? res.unchanged ?? 0);
+      const rawRatio = Number(res.change_ratio ?? 0);
+      const ratioPct = rawRatio <= 1 && rawRatio > 0 ? Math.round(rawRatio * 1000) / 10 : Math.round(rawRatio * 10) / 10;
+
+      const panel = document.createElement("div");
+      panel.className = "panel";
+      const badges = document.createElement("div");
+      badges.className = "study-chips mb-3";
+      const ratioBadge = document.createElement("span");
+      ratioBadge.className = "intel-diff-badge intel-diff-ratio";
+      ratioBadge.textContent = "Change ratio: " + ratioPct + "%";
+      const addBadge = document.createElement("span");
+      addBadge.className = "intel-diff-badge intel-diff-add";
+      addBadge.textContent = "+" + added.length + " added";
+      const remBadge = document.createElement("span");
+      remBadge.className = "intel-diff-badge intel-diff-del";
+      remBadge.textContent = "−" + removed.length + " removed";
+      const unchBadge = document.createElement("span");
+      unchBadge.className = "intel-diff-badge";
+      unchBadge.textContent = unchangedCount + " unchanged";
+      badges.append(ratioBadge, addBadge, remBadge, unchBadge);
+      panel.append(badges);
+
+      const grid = document.createElement("div");
+      grid.className = "study-grid-2";
+
+      function buildDiffList(title, lines, cls, prefix) {
+        const box = document.createElement("div");
+        const h3 = document.createElement("h3");
+        h3.textContent = title;
+        box.append(h3);
+        if (!lines.length) {
+          const p = document.createElement("p");
+          p.className = "sub m-0";
+          p.textContent = "No lines in this section.";
+          box.append(p);
+          return box;
+        }
+        const pre = document.createElement("div");
+        pre.className = "intel-diff-lines";
+        for (const line of lines) {
+          const row = document.createElement("div");
+          row.className = "intel-diff-line " + cls;
+          row.textContent = prefix + " " + intelNormalizeValue(line);
+          pre.append(row);
+        }
+        box.append(pre);
+        return box;
+      }
+
+      grid.append(
+        buildDiffList("Removed lines", removed, "is-del", "−"),
+        buildDiffList("Added lines", added, "is-add", "+"),
+      );
+      panel.append(grid);
+      out.replaceChildren(panel);
+    });
+  }
+
+  /* ---------- TAB 5: Evaluation Dashboard ---------- */
+  async function renderIntelEvaluation() {
+    bodyEl.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Loading evaluation metrics…</p></div>`;
+    let data = null;
+    try {
+      data = await api("intelligence/evaluation");
+    } catch (e) {
+      if (myView !== viewVersion || activeTab !== "evaluation" || !bodyEl.isConnected) return;
+      bodyEl.innerHTML = `<div class="panel" role="alert"><p class="m-0">Could not load evaluation dashboard: ${esc(e.message)}</p></div>`;
+      return;
+    }
+    if (myView !== viewVersion || activeTab !== "evaluation" || !bodyEl.isConnected) return;
+    const fb = data.feedback || data.feedback_trends || {};
+    const up = Number(fb.up ?? fb.thumbs_up ?? fb.positive ?? 0);
+    const down = Number(fb.down ?? fb.thumbs_down ?? fb.negative ?? 0);
+    const lat = data.latency || data.latency_ms || {};
+    const p50 = lat.p50 ?? lat.p50_ms ?? null;
+    const p95 = lat.p95 ?? lat.p95_ms ?? null;
+    const cache = data.cache || data.query_cache || {};
+    const benchmarks = Array.isArray(data.historical_benchmarks)
+      ? data.historical_benchmarks
+      : (Array.isArray(data.benchmarks) ? data.benchmarks : []);
+
+    bodyEl.replaceChildren();
+
+    const stats = document.createElement("div");
+    stats.className = "study-stats-grid";
+    const statCards = [
+      ["Feedback Trends", "👍 " + up + "  ·  👎 " + down],
+      ["Latency p50", p50 !== null ? p50 + " ms" : "—"],
+      ["Latency p95", p95 !== null ? p95 + " ms" : "—"],
+      ["Cache hits / misses", (cache.hits ?? 0) + " / " + (cache.misses ?? 0)],
+    ];
+    for (const [label, value] of statCards) {
+      const card = document.createElement("div");
+      card.className = "stat";
+      const s = document.createElement("small");
+      s.textContent = label;
+      const b = document.createElement("b");
+      b.textContent = value;
+      card.append(s, b);
+      stats.append(card);
+    }
+    bodyEl.append(stats);
+
+    const benchPanel = document.createElement("section");
+    benchPanel.className = "panel";
+    const benchHead = document.createElement("div");
+    benchHead.className = "row";
+    const h2 = document.createElement("h2");
+    h2.className = "m-0";
+    h2.textContent = "Historical Offline Benchmark";
+    const tag = document.createElement("span");
+    tag.className = "badge";
+    tag.textContent = "Offline snapshot · not live confidence";
+    benchHead.append(h2, tag);
+    benchPanel.append(benchHead);
+
+    const note = document.createElement("p");
+    note.className = "sub mt-2";
+    note.textContent = "Verified historical evaluation runs (Full 104 / Holdout 56). No invented confidence percentages are displayed.";
+    benchPanel.append(note);
+
+    const wrap = document.createElement("div");
+    wrap.className = "grid-scroll";
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    for (const col of ["Suite", "Split / Scope", "Score", "Notes"]) {
+      const th = document.createElement("th");
+      th.textContent = col;
+      hr.append(th);
+    }
+    thead.append(hr);
+    const tbody = document.createElement("tbody");
+    if (benchmarks.length) {
+      for (const row of benchmarks) {
+        const tr = document.createElement("tr");
+        for (const val of [row.suite || row.name || "Benchmark", row.split || row.scope || "—", row.score || row.result || "—", row.notes || "—"]) {
+          const td = document.createElement("td");
+          td.textContent = String(val);
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+    } else {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.textContent = "No historical benchmark entries returned.";
+      tr.append(td);
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    wrap.append(table);
+    benchPanel.append(wrap);
+    bodyEl.append(benchPanel);
+
+    const cachePanel = document.createElement("section");
+    cachePanel.className = "panel";
+    const ch2 = document.createElement("h2");
+    ch2.textContent = "Query Cache Statistics";
+    cachePanel.append(ch2);
+    const cp = document.createElement("p");
+    cp.className = "sub m-0";
+    const size = cache.entries ?? cache.size ?? 0;
+    cp.textContent = "Entries: " + size + " · Hits: " + (cache.hits ?? 0) + " · Misses: " + (cache.misses ?? 0) + (cache.hit_rate !== undefined && cache.hit_rate !== null ? " · Hit ratio: " + cache.hit_rate : "");
+    cachePanel.append(cp);
+    bodyEl.append(cachePanel);
   }
 
   drawTabStrip();
