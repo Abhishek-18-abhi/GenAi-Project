@@ -26,6 +26,14 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 
 These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
 
+## Phase 8 — Advanced RAG & Multi-Format Intelligence
+
+DocuMind now includes a multi-format **Intelligence Hub** (web + Streamlit) supporting safe ingestion of **DOCX, PPTX, TXT, Markdown, CSV, XLSX, PNG/JPG (local OCR)**, and **SSRF-safe HTTPS webpage import** (with zip-bomb, path-traversal, XXE, and HTML-script stripping guards; audio transcription honestly disabled without paid services). Deterministic analysis provides **Entities & Equations extraction**, **Comparison Matrix**, **Contradictions & Agreements**, **Cross-Document Summaries**, **Version Diff**, **Document-Specific Suggested Prompts**, a **tenant-safe LRU TTL query cache**, and an **Evaluation Dashboard** separating historical offline benchmark baselines from live feedback/latency metrics. *Note: Phase 8 migration `020_phase8_intelligence.py` is committed locally and pending publishing approval.*
+
+| Multi-Format & URL Import | Compare Matrix & Conflicts | Evaluation Dashboard |
+| --- | --- | --- |
+| [![Multi-format upload and SSRF-safe URL import](docs/screenshots/phase8-intelligence-formats.png)](docs/screenshots/phase8-intelligence-formats.png) | [![Multi-document comparison matrix and contradiction detection](docs/screenshots/phase8-compare-conflicts.png)](docs/screenshots/phase8-compare-conflicts.png) | [![Evaluation dashboard with historical benchmark, feedback, latency and cache](docs/screenshots/phase8-evaluation.png)](docs/screenshots/phase8-evaluation.png) |
+
 ## Phase 7 — Student & Examination Mode (Study Center)
 
 DocuMind now includes a dedicated **Study Center** (in both web and Python Streamlit clients) powered by deterministic, zero-paid-AI extractive analysis over your indexed PDFs: structured chapter notes, key concepts, definitions, formula sheets, **interactive collapsible tree mind maps**, quick revision guides, beginner/advanced explanations, **2/5/8/10-mark answer outlines**, **syllabus coverage mapping** (`covered`/`partial`/`missing`), **past-year paper (PYQ) frequency analysis** (with an explicit non-guarantee disclaimer), **timed mock exams & viva practice**, **SM-2 spaced-repetition flashcards**, and an **exam-date study planner** with streaks and achievements. *Note: Phase 7 migration `019_phase7_study.py` is committed locally and pending publishing approval.*

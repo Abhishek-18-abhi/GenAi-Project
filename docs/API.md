@@ -33,6 +33,9 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST, GET | /study/exams/generate, /study/exams/submit, /study/exams/attempts | Mock exams, MCQs, short/descriptive/viva prompts, objective + keyword rubric scoring and history |
 | POST, GET | /study/flashcards/generate, /study/flashcards, /study/flashcards/{id}/review | SM-2 spaced-repetition flashcards (`?due_only=true`, rating `1–5`) |
 | GET, POST, PATCH, DELETE | /study/plans, /study/plans/{id} | Exam-date study planner, daily goals, `completed_topics` and streak tracking |
+| GET, POST | /intelligence/formats, /intelligence/import-format, /intelligence/import-url | Multi-format ingestion (DOCX, PPTX, TXT, MD, CSV, XLSX, PNG/JPG OCR) and SSRF-safe HTTPS webpage import (audio transcription disabled) |
+| POST | /intelligence/entities, /intelligence/compare-matrix, /intelligence/version-diff, /intelligence/conflicts, /intelligence/cross-summary | Entities/equations, 2–5 doc comparison matrix, line diff, contradictions/agreements, and cross-document summary |
+| GET | /intelligence/prompts/{document_id}, /intelligence/evaluation | Document-specific suggested prompts and Evaluation Dashboard (historical baselines, feedback trends, latency p50/p95, cache stats) |
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
