@@ -50,6 +50,10 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | GET | /admin/inquiries | Admin-only private inquiry inbox (supports `status=open\|handled\|all`, returns `open_count`) |
 | PATCH | /admin/inquiries/{id} | Admin-only update of `handled` |
 | GET | /billing/receipts | Personal receipts for captured payments |
+| GET, DELETE, POST | /auth/sessions, /auth/sessions/{id}, /auth/sessions/revoke-all | List active devices, revoke one session (404 foreign/missing), or sign out all devices (`keep_current`) |
+| GET | /auth/security-events, /auth/security-status | Recent security activity log (limit 1–100) and honest managed-provider MFA status/guidance |
+| GET, PATCH | /account/export, /account/privacy | GDPR-style JSON personal data export (excludes hashes/tokens) and retention (`null`/`0`/`7–3650` days) & privacy preferences |
+| GET | /status, /admin/monitoring | Public privacy-safe service status and admin-only operational metrics (no emails/doc text) |
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
 
