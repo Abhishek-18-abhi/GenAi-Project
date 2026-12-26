@@ -98,10 +98,12 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
 
     with patch("requests.request", request):
         ui = AppTest.from_file(str(PAGES / "7_Admin.py"), default_timeout=45)
+        ui.session_state["me"] = {"role": "admin"}
         ui.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         ui.run()
         assert not ui.exception
-        assert any("Status: **ok**" in item.value and "documind_app" in item.value for item in ui.markdown)
+        assert ui.title[0].value == "Admin dashboard"
+        assert not any(path.startswith(("admin/health", "admin/costs")) for _,path,_ in calls)
         assert any(item.value == "Actor: admin@example.org" for item in ui.text)
         assert any(item.value == "Target: reader@example.org" for item in ui.text)
         assert any("not full anonymization" in item.value for item in ui.caption)
@@ -111,7 +113,7 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
         assert any(item.value == "r***@example.org" for item in ui.text)
         assert any(item.value == "Actor: a***@example.org" for item in ui.text)
         assert any(item.value == "Target: r***@example.org" for item in ui.text)
-        assert list(ui.dataframe[0].value["email"]) == ["r***@example.org"]
+        assert not ui.dataframe  # No account cost table in the business dashboard.
         mask_box = next(item for item in ui.checkbox if item.key == "admin_mask_emails")
         mask_box.uncheck().run()
         assert any(item.value == "reader@example.org" for item in ui.text)

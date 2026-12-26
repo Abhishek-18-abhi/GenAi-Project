@@ -99,6 +99,7 @@ def test_team_contact_and_private_inbox() -> None:
         assert button(ui, "Choose Business")
 
         admin = AppTest.from_file(str(pages / "7_Admin.py"))
+        admin.session_state["me"] = {"role": "admin"}
         admin.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         admin.run()
         assert any(item.value == "Team Plan Inquiries (1 open)" for item in admin.subheader)
