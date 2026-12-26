@@ -31,6 +31,7 @@ from .api.v1 import (
     documents,
     intelligence,
     productivity,
+    security,
     study,
     summaries,
     tools,
@@ -216,5 +217,6 @@ for module in [
     study,
     intelligence,
     collaboration,
+    security,
 ]:
     app.include_router(module.router, prefix="/api/v1")
