@@ -26,6 +26,10 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 
 These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
 
+## Phase 9 — Business Collaboration & Administration
+
+DocuMind now includes **advanced workspace collaboration** (roles: `owner`/`admin`/`editor`/`viewer`, document approval workflow, comments & `@mentions`, activity history, department branding, ownership transfer with `TRANSFER` confirmation) and an **expanded Admin platform suite** (**Analytics** separating simulated vs complimentary vs paid conversions with privacy-safe CSV export, **Support Tickets** triage, **Platform Management** with maintenance mode, announcements, feature flags & safe upload limits, **Suspend/Reactivate** & **Temp Pro**, and a **Proposed Plan Feature Matrix** marked `proposal_only`). *Note: Phase 9 migration `021_phase9_business_admin.py` is committed locally and pending publishing approval.*
+
 ## Phase 8 — Advanced RAG & Multi-Format Intelligence
 
 DocuMind now includes a multi-format **Intelligence Hub** (web + Streamlit) supporting safe ingestion of **DOCX, PPTX, TXT, Markdown, CSV, XLSX, PNG/JPG (local OCR)**, and **SSRF-safe HTTPS webpage import** (with zip-bomb, path-traversal, XXE, and HTML-script stripping guards; audio transcription honestly disabled without paid services). Deterministic analysis provides **Entities & Equations extraction**, **Comparison Matrix**, **Contradictions & Agreements**, **Cross-Document Summaries**, **Version Diff**, **Document-Specific Suggested Prompts**, a **tenant-safe LRU TTL query cache**, and an **Evaluation Dashboard** separating historical offline benchmark baselines from live feedback/latency metrics. *Note: Phase 8 migration `020_phase8_intelligence.py` is committed locally and pending publishing approval.*

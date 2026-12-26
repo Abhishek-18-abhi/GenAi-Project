@@ -36,6 +36,9 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | GET, POST | /intelligence/formats, /intelligence/import-format, /intelligence/import-url | Multi-format ingestion (DOCX, PPTX, TXT, MD, CSV, XLSX, PNG/JPG OCR) and SSRF-safe HTTPS webpage import (audio transcription disabled) |
 | POST | /intelligence/entities, /intelligence/compare-matrix, /intelligence/version-diff, /intelligence/conflicts, /intelligence/cross-summary | Entities/equations, 2–5 doc comparison matrix, line diff, contradictions/agreements, and cross-document summary |
 | GET | /intelligence/prompts/{document_id}, /intelligence/evaluation | Document-specific suggested prompts and Evaluation Dashboard (historical baselines, feedback trends, latency p50/p95, cache stats) |
+| PATCH, POST, GET, DELETE | /workspaces/{id}/settings, /members/{mid}/role, /documents/{did}/approval, /transfer, /comments, /activity | Workspace branding/department, roles (`admin`/`editor`/`viewer`), approval workflow, ownership transfer (`TRANSFER`), comments/mentions & activity |
+| GET, PATCH | /admin/analytics, /admin/users/{id}/status, /admin/users/{id}/pro-temp | Platform analytics (simulated/complimentary/paid separated), suspend/reactivate, temporary Pro grant (`days` 1–365) |
+| GET, POST, PATCH | /tickets, /admin/tickets, /admin/tickets/{id}, /platform/banner, /admin/platform/settings, /admin/subscription-matrix | Support tickets, announcements, maintenance mode, feature flags, upload limit override (`1–100 MB`), and proposed Free/Pro/Business matrix (`proposal_only`) |
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
