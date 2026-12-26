@@ -122,6 +122,14 @@ def test_navigation() -> None:
         "study/exams/attempts": [],
         "study/flashcards?due_only=true": [],
         "study/plans": [],
+        "intelligence/evaluation": {
+            "latency_p50_ms": 120,
+            "latency_p95_ms": 340,
+            "feedback": {"positive": 4, "negative": 1, "total": 5},
+            "cache": {"hits": 10, "misses": 2, "hit_rate": 0.833, "entries": 12},
+            "benchmarks": [{"label": "Historical v1", "recall_at_5": 0.86, "mrr": 0.74}],
+        },
+        "intelligence/prompts/1": {"prompts": ["Summarize the main argument."]},
         "admin": {"users": 1, "open_inquiries": 0, "global_monthly_usd": 25.0, "global_monthly_tokens": 10000000, "monthly_estimated_usd": 0.0, "estimated_usd": 0.0},
         "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
         "admin/users?offset=0&q=": {"items": [], "more": False},
@@ -174,6 +182,7 @@ def test_navigation() -> None:
             "10_Privacy",
             "11_Workspaces",
             "12_Study",
+            "13_Intelligence",
         ]:
             ui.switch_page("pages/" + page + ".py").run()
             assert not ui.exception, page

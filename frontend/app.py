@@ -42,6 +42,7 @@ else:
         )
     organize = [
         st.Page("pages/9_Tools.py", title="Document tools", icon=":material/build:"),
+        st.Page("pages/13_Intelligence.py", title="Intelligence", icon=":material/auto_awesome:"),
         st.Page("pages/11_Workspaces.py", title="Workspaces", icon=":material/groups:"),
     ]
     pages = {"Read": reading, "Organize": organize, "Account": account}
