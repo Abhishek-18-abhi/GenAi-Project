@@ -3269,3 +3269,308 @@ html[data-theme="dark"] .ws-mention {
   background: #244034;
   color: #a6e9c8;
 }
+
+/* ============================================================
+   Phase 10: Security & Privacy UI, Legal Footer & Status Page
+   ============================================================ */
+.policy-footer {
+  max-width: 740px;
+  margin: 2rem auto 3rem;
+  padding: 1.25rem 4vw 0;
+  border-top: 1px solid var(--line);
+}
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 20px;
+  font-size: 14px;
+}
+.legal-links a[aria-current="page"] {
+  color: #577069;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.sec-panel {
+  margin-top: 18px;
+}
+.sec-block {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.sec-block:first-of-type {
+  margin-top: 12px;
+}
+.sec-block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sec-block-head h3 {
+  font-size: 18px;
+  margin: 0 0 4px;
+}
+.sec-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sec-block-actions button {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.sec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f9fbf9;
+}
+.sec-row-main {
+  min-width: 0;
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+.sec-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}
+.sec-meta {
+  display: block;
+  margin-top: 3px;
+  color: #577069;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sec-badge-current {
+  background: #dcefe4;
+  color: #155b4d;
+  font-size: 12px;
+  padding: 2px 8px;
+}
+.sec-event-badge {
+  background: #eef4f1;
+  color: #1f4f42;
+  font-size: 12px;
+  padding: 2px 8px;
+  text-transform: capitalize;
+}
+.sec-mfa-box {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f9f6;
+}
+.sec-mfa-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sec-mfa-note {
+  margin: 0;
+  font-size: 14px;
+  color: #3e5750;
+}
+.sec-retention-row {
+  max-width: 320px;
+}
+.sec-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0;
+}
+.sec-toggle-list label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.sec-error {
+  color: #a03224;
+  font-size: 14px;
+  margin: 6px 0 0;
+}
+.sec-empty {
+  color: #577069;
+  font-size: 14px;
+  margin: 6px 0 0;
+}
+.sec-status-text {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.sec-legal-footer {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-size: 14px;
+}
+
+/* Status page */
+.status-page {
+  max-width: 820px;
+}
+.status-header {
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+.status-header h1 {
+  margin-bottom: 4px;
+}
+.status-refresh-btn {
+  flex: none;
+}
+.status-overall-row {
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.status-overall-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex: none;
+  background: #8aa39a;
+}
+.status-dot.is-ok {
+  background: #1f8a5b;
+}
+.status-dot.is-degraded {
+  background: #c98a12;
+}
+.status-dot.is-down {
+  background: #b83728;
+}
+.status-badge.is-ok {
+  background: #e4f5df;
+  color: #1f5c39;
+}
+.status-badge.is-degraded {
+  background: #fff4d6;
+  color: #7c5206;
+}
+.status-badge.is-down {
+  background: #feeae1;
+  color: #a03224;
+}
+.status-message {
+  margin: 10px 0 0;
+}
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.status-card {
+  margin: 0;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.status-card strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.status-error {
+  border-color: #e9b9ad;
+  background: #fff5f2;
+  color: #7f2419;
+}
+.status-error .sub {
+  color: #8b3b31;
+}
+
+@media (max-width: 540px) {
+  .sec-row {
+    align-items: flex-start;
+  }
+  .sec-row button {
+    width: 100%;
+  }
+  .sec-block-actions {
+    width: 100%;
+  }
+  .sec-block-actions button {
+    flex: 1 1 auto;
+  }
+  .status-header {
+    flex-direction: column;
+  }
+  .status-refresh-btn {
+    width: 100%;
+  }
+}
+
+/* Dark theme overrides for Phase 10 */
+html[data-theme="dark"] .legal-links a[aria-current="page"],
+html[data-theme="dark"] .sec-meta,
+html[data-theme="dark"] .sec-empty {
+  color: #b4c8bd;
+}
+html[data-theme="dark"] .sec-row,
+html[data-theme="dark"] .sec-mfa-box {
+  background: #1f312a;
+  border-color: #3b5048;
+}
+html[data-theme="dark"] .sec-mfa-note {
+  color: #cde0d6;
+}
+html[data-theme="dark"] .sec-badge-current,
+html[data-theme="dark"] .status-badge.is-ok {
+  background: #1e4635;
+  color: #9de8c4;
+}
+html[data-theme="dark"] .sec-event-badge {
+  background: #244034;
+  color: #a6e9c8;
+}
+html[data-theme="dark"] .status-badge.is-degraded {
+  background: #3d3119;
+  color: #f4dca0;
+}
+html[data-theme="dark"] .status-badge.is-down {
+  background: #4a2325;
+  color: #f8b2b4;
+}
+html[data-theme="dark"] .status-error {
+  background: #3d1f21;
+  border-color: #7c3b3d;
+  color: #f8c4c5;
+}
+html[data-theme="dark"] .status-error .sub {
+  color: #eab0b2;
+}
+html[data-theme="dark"] .sec-error {
+  color: #f8a9a1;
+}

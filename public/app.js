@@ -3748,6 +3748,96 @@ function profile(proof = null) {
            <p id="profileStatus" role="status" class="sub m-0 mt-2"></p>
          </form>
        </div>
+       <section class="panel sec-panel" id="securityPrivacy" aria-labelledby="securityPrivacyHeading">
+         <h2 id="securityPrivacyHeading">Security &amp; Privacy</h2>
+         <p class="sub m-0">Manage active devices, review recent account security events, export your data, and control retention preferences.</p>
+
+         <div class="sec-block">
+           <div class="sec-block-head">
+             <div>
+               <h3>Active sessions &amp; devices</h3>
+               <small>Revoke unfamiliar sessions immediately.</small>
+             </div>
+             <div class="sec-block-actions">
+               <button type="button" id="secRefreshSessions">Refresh</button>
+               <button type="button" id="secRevokeAll" class="danger">Sign out all devices</button>
+             </div>
+           </div>
+           <div id="secSessions" class="sec-list" aria-live="polite">
+             <p class="sec-empty">Loading active sessions&hellip;</p>
+           </div>
+         </div>
+
+         <div class="sec-block">
+           <div class="sec-block-head">
+             <div>
+               <h3>Two-factor authentication (MFA)</h3>
+               <small>Account sign-in protection status.</small>
+             </div>
+           </div>
+           <div id="secMfa" class="sec-mfa-box" aria-live="polite">
+             <p class="sec-empty m-0">Checking MFA status&hellip;</p>
+           </div>
+         </div>
+
+         <div class="sec-block">
+           <div class="sec-block-head">
+             <div>
+               <h3>Security activity</h3>
+               <small>Recent logins, session revocations, privacy updates, and data exports.</small>
+             </div>
+             <div class="sec-block-actions">
+               <button type="button" id="secRefreshEvents">Refresh</button>
+             </div>
+           </div>
+           <div id="secEvents" class="sec-list" aria-live="polite">
+             <p class="sec-empty">Loading security events&hellip;</p>
+           </div>
+         </div>
+
+         <div class="sec-block">
+           <div class="sec-block-head">
+             <div>
+               <h3>Export My Data (JSON)</h3>
+               <small>Download a copy of your account profile, documents metadata, study items, and settings.</small>
+             </div>
+             <div class="sec-block-actions">
+               <button type="button" id="secExportBtn">Download JSON export</button>
+             </div>
+           </div>
+           <p id="secExportStatus" class="sec-status-text sub" role="status"></p>
+         </div>
+
+         <div class="sec-block">
+           <div class="sec-block-head">
+             <div>
+               <h3>Document retention &amp; privacy preferences</h3>
+               <small>Leave retention blank or 0 to keep documents indefinitely, or set 7&ndash;3650 days.</small>
+             </div>
+           </div>
+           <form id="privacyPrefsForm">
+             <div class="sec-retention-row">
+               <label for="privRetentionDays">Document retention (days)</label>
+               <input type="number" id="privRetentionDays" min="0" max="3650" step="1" placeholder="Keep indefinitely (0 or blank)">
+             </div>
+             <div class="sec-toggle-list">
+               <label><input type="checkbox" id="privEssentialOnly"> Essential storage &amp; cookies only</label>
+               <label><input type="checkbox" id="privAnalyticsOptIn"> Opt in to privacy-safe product analytics</label>
+               <label><input type="checkbox" id="privProductEmails"> Receive occasional product update emails</label>
+             </div>
+             <div class="actions">
+               <button type="submit" class="primary" id="privSaveBtn">Save privacy preferences</button>
+             </div>
+             <p id="privStatus" class="sec-status-text sub" role="status"></p>
+           </form>
+         </div>
+
+         <nav aria-label="Legal and service status links" class="sec-legal-footer">
+           <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+           <a href="/terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a>
+           <a href="/status.html" target="_blank" rel="noopener">Service status</a>
+         </nav>
+       </section>
        <details id="eraseDetails"><summary class="danger">Delete my account and all data</summary>
          <form id="erase"><p>This permanently removes your login, PDFs, vectors, chats, summaries, workspaces and receipts. Save receipts first. Cancel recurring billing or pending checkout in Plan. You lose any remaining paid access. <a href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
          <label for="erasePassword">Current password</label><input type="password" autocomplete="current-password" required minlength="8" maxlength="128" id="erasePassword">
@@ -3756,6 +3846,281 @@ function profile(proof = null) {
        </details>
      </div>`,
   );
+  function formatSecTime(value) {
+    if (!value) return "—";
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+  }
+  function makeSecMessage(text, className = "sec-empty") {
+    const p = document.createElement("p");
+    p.className = className;
+    p.textContent = text;
+    return p;
+  }
+  function applyPrivacyPrefsToForm(raw) {
+    const prefsObj = raw && typeof raw === "object" ? raw : {};
+    const daysInput = $("privRetentionDays");
+    const essentialBox = $("privEssentialOnly");
+    const analyticsBox = $("privAnalyticsOptIn");
+    const emailsBox = $("privProductEmails");
+    if (!daysInput || !essentialBox || !analyticsBox || !emailsBox) return;
+    const days = prefsObj.retention_days;
+    daysInput.value = days === null || days === undefined || Number(days) === 0 ? "" : String(days);
+    essentialBox.checked = prefsObj.essential_only !== undefined ? Boolean(prefsObj.essential_only) : true;
+    analyticsBox.checked = Boolean(prefsObj.analytics_opt_in);
+    emailsBox.checked = Boolean(prefsObj.product_emails);
+  }
+  async function loadSessions() {
+    const container = $("secSessions");
+    if (!container) return;
+    container.replaceChildren(makeSecMessage("Loading active sessions…"));
+    try {
+      const data = await api("auth/sessions");
+      if (!$("secSessions")) return;
+      const list = Array.isArray(data) ? data : (data?.sessions || data?.items || []);
+      container.replaceChildren();
+      if (!list.length) {
+        container.append(makeSecMessage("No active sessions found."));
+        return;
+      }
+      for (const s of list) {
+        const sid = s?.sid || s?.id || s?.session_id || "";
+        const isCurrent = Boolean(
+          s?.current ||
+            s?.is_current ||
+            (tokens?.session_id && sid && sid === tokens.session_id),
+        );
+        const row = document.createElement("div");
+        row.className = "sec-row";
+
+        const info = document.createElement("div");
+        info.className = "sec-row-main";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "sec-row-title";
+        const strong = document.createElement("strong");
+        strong.textContent = String(s?.label || s?.device_label || s?.user_agent || "Browser session");
+        titleRow.append(strong);
+        if (isCurrent) {
+          const badge = document.createElement("span");
+          badge.className = "badge sec-badge-current";
+          badge.textContent = "Current";
+          titleRow.append(badge);
+        }
+        info.append(titleRow);
+
+        const ua = s?.user_agent && s?.label ? String(s.user_agent) : "";
+        const ipHint = s?.ip_hint || s?.ip || "—";
+        const lastUsed = formatSecTime(s?.last_used_at || s?.last_used || s?.updated_at || s?.created_at);
+        const meta = document.createElement("small");
+        meta.className = "sec-meta";
+        const parts = [`IP: ${ipHint}`, `Last used: ${lastUsed}`];
+        if (ua) parts.unshift(ua);
+        meta.textContent = parts.join(" · ");
+        info.append(meta);
+
+        row.append(info);
+        if (sid) {
+          const revokeBtn = document.createElement("button");
+          revokeBtn.type = "button";
+          revokeBtn.className = "danger";
+          revokeBtn.textContent = isCurrent ? "Sign out" : "Revoke";
+          revokeBtn.setAttribute(
+            "aria-label",
+            `${isCurrent ? "Sign out current" : "Revoke"} session ${strong.textContent}`,
+          );
+          revokeBtn.onclick = () =>
+            run(async () => {
+              if (
+                isCurrent &&
+                !confirm("Sign out of your current session?")
+              ) {
+                return;
+              }
+              await api("auth/sessions/" + encodeURIComponent(sid), "DELETE");
+              if (isCurrent) {
+                reset();
+                notify("Signed out of this session.");
+                return;
+              }
+              notify("Session revoked.");
+              loadSessions();
+              loadSecurityEvents();
+            }, revokeBtn);
+          row.append(revokeBtn);
+        }
+        container.append(row);
+      }
+    } catch (err) {
+      if (!$("secSessions")) return;
+      container.replaceChildren(
+        makeSecMessage(err?.message || "Could not load active sessions.", "sec-error"),
+      );
+    }
+  }
+  async function loadSecurityEvents() {
+    const container = $("secEvents");
+    if (!container) return;
+    container.replaceChildren(makeSecMessage("Loading security events…"));
+    try {
+      const data = await api("auth/security-events");
+      if (!$("secEvents")) return;
+      const list = Array.isArray(data) ? data : (data?.events || data?.items || []);
+      container.replaceChildren();
+      if (!list.length) {
+        container.append(makeSecMessage("No recent security events recorded."));
+        return;
+      }
+      for (const ev of list.slice(0, 20)) {
+        const row = document.createElement("div");
+        row.className = "sec-row";
+
+        const info = document.createElement("div");
+        info.className = "sec-row-main";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "sec-row-title";
+        const rawType = String(ev?.event_type || ev?.type || ev?.action || "event");
+        const badge = document.createElement("span");
+        badge.className = "badge sec-event-badge";
+        badge.textContent = rawType.replaceAll("_", " ").replaceAll(".", " ");
+        titleRow.append(badge);
+
+        const summaryText = ev?.summary || ev?.detail || ev?.message || "";
+        if (summaryText) {
+          const span = document.createElement("span");
+          span.textContent = String(summaryText);
+          titleRow.append(span);
+        }
+        info.append(titleRow);
+
+        const meta = document.createElement("small");
+        meta.className = "sec-meta";
+        const metaParts = [formatSecTime(ev?.created_at || ev?.timestamp || ev?.at)];
+        if (ev?.ip_hint || ev?.ip) metaParts.push(`IP: ${ev.ip_hint || ev.ip}`);
+        meta.textContent = metaParts.join(" · ");
+        info.append(meta);
+
+        row.append(info);
+        container.append(row);
+      }
+    } catch (err) {
+      if (!$("secEvents")) return;
+      container.replaceChildren(
+        makeSecMessage(err?.message || "Could not load security activity.", "sec-error"),
+      );
+    }
+  }
+  async function loadSecurityStatus() {
+    const mfaBox = $("secMfa");
+    if (!mfaBox) return;
+    mfaBox.replaceChildren(makeSecMessage("Checking MFA status…", "sec-empty m-0"));
+    try {
+      const data = await api("auth/security-status");
+      if (!$("secMfa")) return;
+      mfaBox.replaceChildren();
+
+      const head = document.createElement("div");
+      head.className = "sec-mfa-head";
+      const label = document.createElement("strong");
+      label.textContent = "MFA status:";
+      head.append(label);
+
+      const mfaEnabled = Boolean(data?.mfa_enabled ?? data?.two_factor_enabled);
+      const badge = document.createElement("span");
+      badge.className = mfaEnabled ? "badge sec-badge-current" : "badge sec-event-badge";
+      badge.textContent = mfaEnabled
+        ? "Enabled via identity provider"
+        : (data?.mfa_status ? String(data.mfa_status) : "Managed by identity provider");
+      head.append(badge);
+      mfaBox.append(head);
+
+      const note = document.createElement("p");
+      note.className = "sec-mfa-note";
+      note.textContent =
+        data?.mfa_guidance ||
+        data?.mfa_message ||
+        data?.guidance ||
+        "DocuMind does not store custom TOTP secrets. Two-factor authentication is managed through your connected identity provider (for example, Google or Neon Auth).";
+      mfaBox.append(note);
+
+      if (data?.privacy || data?.preferences) {
+        applyPrivacyPrefsToForm(data.privacy || data.preferences);
+      }
+    } catch (err) {
+      if (!$("secMfa")) return;
+      mfaBox.replaceChildren(
+        makeSecMessage(
+          err?.message || "Could not load security status right now.",
+          "sec-error m-0",
+        ),
+      );
+    }
+  }
+  applyPrivacyPrefsToForm(me?.privacy || me?.privacy_preferences || {});
+  click("secRefreshSessions", loadSessions);
+  click("secRefreshEvents", loadSecurityEvents);
+  click("secRevokeAll", async () => {
+    if (
+      !confirm(
+        "Sign out of all devices and revoke every active session? You will need to sign in again.",
+      )
+    ) {
+      return;
+    }
+    await api("auth/sessions/revoke-all", "POST");
+    reset();
+    notify("Signed out of all devices.");
+  });
+  click("secExportBtn", async () => {
+    const statusEl = $("secExportStatus");
+    if (statusEl) statusEl.textContent = "Preparing JSON export…";
+    const data = await api("account/export");
+    const blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "documind-data-export.json";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (statusEl) statusEl.textContent = "Export downloaded as documind-data-export.json.";
+    notify("Personal data export downloaded.");
+    loadSecurityEvents();
+  });
+  form("privacyPrefsForm", async () => {
+    const statusEl = $("privStatus");
+    const rawDays = $("privRetentionDays").value.trim();
+    let retentionDays = 0;
+    if (rawDays !== "") {
+      const parsed = Number(rawDays);
+      if (!Number.isInteger(parsed) || (parsed !== 0 && (parsed < 7 || parsed > 3650))) {
+        if (statusEl) {
+          statusEl.textContent = "Enter 0 (or leave blank) to keep indefinitely, or between 7 and 3650 days.";
+        }
+        return;
+      }
+      retentionDays = parsed;
+    }
+    const payload = {
+      retention_days: retentionDays,
+      essential_only: $("privEssentialOnly").checked,
+      analytics_opt_in: $("privAnalyticsOptIn").checked,
+      product_emails: $("privProductEmails").checked,
+    };
+    const res = await api("account/privacy", "PATCH", payload);
+    me.privacy = res?.privacy || res || payload;
+    applyPrivacyPrefsToForm(me.privacy);
+    if (statusEl) statusEl.textContent = "Privacy preferences saved.";
+    notify("Privacy preferences updated.");
+    loadSecurityEvents();
+  });
+  loadSessions();
+  loadSecurityStatus();
+  loadSecurityEvents();
   function syncAvatarPreview() {
     const box = $("profileAvatarPreview");
     if (!box) return;

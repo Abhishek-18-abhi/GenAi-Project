@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Service status · DocuMind AI</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/favicon.svg" />
+    <script src="/status.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">DocuMind AI</a>
+      <a href="/">Return to workspace</a>
+    </header>
+    <main class="policy status-page">
+      <div class="row status-header">
+        <div>
+          <h1>Service status</h1>
+          <p class="sub m-0">Live availability summary for DocuMind AI core services.</p>
+        </div>
+        <button type="button" id="statusRefresh" class="status-refresh-btn">
+          Refresh
+        </button>
+      </div>
+
+      <section class="panel status-summary" aria-live="polite" aria-atomic="true">
+        <div class="row status-overall-row">
+          <div class="status-overall-label">
+            <span id="statusDot" class="status-dot is-loading" aria-hidden="true"></span>
+            <strong id="statusOverall">Checking service status&hellip;</strong>
+          </div>
+          <span id="statusBadge" class="badge status-badge">Loading</span>
+        </div>
+        <p id="statusMessage" class="sub status-message">
+          Contacting <code>/api/v1/status</code>&hellip;
+        </p>
+      </section>
+
+      <section class="status-grid" aria-label="Component status">
+        <div class="panel status-card">
+          <span class="sub">API</span>
+          <strong id="statusApi">&mdash;</strong>
+        </div>
+        <div class="panel status-card">
+          <span class="sub">Database</span>
+          <strong id="statusDb">&mdash;</strong>
+        </div>
+        <div class="panel status-card">
+          <span class="sub">Version</span>
+          <strong id="statusVersion">&mdash;</strong>
+        </div>
+        <div class="panel status-card">
+          <span class="sub">Last updated</span>
+          <strong id="statusTimestamp">&mdash;</strong>
+        </div>
+      </section>
+
+      <div id="statusError" class="panel status-error" role="alert" hidden>
+        <strong>Unable to load service status</strong>
+        <p id="statusErrorText" class="sub m-0">
+          The status endpoint did not respond. Please try refreshing in a moment.
+        </p>
+      </div>
+    </main>
+    <footer class="policy-footer">
+      <nav aria-label="Legal and status links" class="legal-links">
+        <a href="/">Workspace</a>
+        <a href="/privacy.html">Privacy policy</a>
+        <a href="/terms.html">Terms &amp; Conditions</a>
+        <a href="/status.html" aria-current="page">Service status</a>
+      </nav>
+    </footer>
+  </body>
+</html>

@@ -15,8 +15,9 @@
     <main class="policy">
       <h1>Privacy policy</h1>
       <p>
-        DocuMind uses information you provide to organize PDFs, answer
-        questions, generate summaries and manage your plan.
+        DocuMind uses information you provide to organize documents, answer
+        questions, generate summaries, build study materials and manage your
+        plan.
       </p>
       <h2>Your account and files</h2>
       <p>
@@ -28,11 +29,13 @@
         refresh cookie. Sign out on shared devices.
       </p>
       <p>
-        Neon Postgres stores uploaded files, extracted text including OCR,
-        searchable numerical representations of passages, summaries,
-        conversations and citations. Vercel hosts the app and processes indexing
-        jobs. During sign-in, credentials pass through the application to Neon
-        Auth.
+        Neon Postgres stores uploaded files (including multi-format documents
+        such as PDF, DOCX, PPTX, TXT, Markdown and spreadsheets where enabled),
+        extracted text including OCR, searchable numerical representations of
+        passages, summaries, study center data (flashcards, quizzes, progress
+        and study notes), conversations and citations. Vercel hosts the app and
+        processes indexing jobs. During sign-in, credentials pass through the
+        application to Neon Auth.
       </p>
       <h2>Workspaces</h2>
       <p>
@@ -82,8 +85,26 @@
         and mark them handled. Submitting does not send an automatic email or
         start a payment. Please keep sensitive information out of the message.
       </p>
-      <h2>Account access</h2>
-      <p>Forgot password sends a managed email reset code. A successful reset revokes existing app sessions. Administrators can search profiles and grant or revoke complimentary Pro access without collecting payment or changing paid subscriptions.</p>
+      <h2>Account access, security activity &amp; preferences</h2>
+      <p>
+        Forgot password sends a managed email reset code. A successful reset
+        revokes existing app sessions. Administrators can search profiles and
+        grant or revoke complimentary Pro access without collecting payment or
+        changing paid subscriptions.
+      </p>
+      <p>
+        DocuMind records security activity logs (such as sign-ins, session
+        revocations, privacy preference updates and account exports) and active
+        device session metadata (label or user agent, IP hint and last-used
+        time) so you can review and revoke sessions in Profile &rarr; Security
+        &amp; Privacy.
+      </p>
+      <p>
+        From Profile &rarr; Security &amp; Privacy, you can download a personal
+        data export in JSON format and configure document retention preferences
+        (keep indefinitely or between 7 and 3650 days) alongside optional
+        analytics and product email settings.
+      </p>
       <h2>Remove your information</h2>
       <p>
         Delete individual PDFs in Library. Whole-library conversations may still
@@ -101,8 +122,16 @@
         records held by payment and model providers. Those services manage their
         own retention. For help with a deletion problem, contact the operator of
         your DocuMind instance. Never share a password, verification code or
-        private PDF in a public issue.
+        private document in a public issue.
       </p>
     </main>
+    <footer class="policy-footer">
+      <nav aria-label="Legal and status links" class="legal-links">
+        <a href="/">Workspace</a>
+        <a href="/privacy.html" aria-current="page">Privacy policy</a>
+        <a href="/terms.html">Terms &amp; Conditions</a>
+        <a href="/status.html">Service status</a>
+      </nav>
+    </footer>
   </body>
 </html>
