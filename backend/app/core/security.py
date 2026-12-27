@@ -65,18 +65,40 @@ async def user(
     """Logout and refresh invalidate previous tokens immediately."""
     start = perf_counter()
     claims = decode(auth.credentials if auth else "", "access")
-    async with db() as s:
+    async with db(claims["uid"]) as s:
         row = await s.one(
-            """SELECT u.id,u.email,u.role,u.name,s.id sid FROM users u
+            """SELECT u.id,u.email,u.role,u.name,s.id sid,
+          (SELECT jsonb_object_agg(key,value) FROM platform_settings
+           WHERE key IN ('maintenance_mode','feature_flags')) controls,
+          (u.last_active_at IS NULL OR u.last_active_at < now()-interval '10 minutes') AS touch
+        FROM users u
         JOIN sessions s ON u.id=s.user_id WHERE u.id=:uid AND s.id=:sid AND s.nonce=:nonce
-        AND expires_at>now() AND dm_session_ok(u.id,s.created_at) AND (NOT :managed OR u.neon_id IS NOT NULL)""",
+        AND NOT u.suspended AND expires_at>now() AND dm_session_ok(u.id,s.created_at)
+        AND (NOT :managed OR u.neon_id IS NOT NULL)""",
             managed=bool(settings.neon_auth_base_url),
             **claims,
         )
         if not row:
             raise HTTPException(401, "Session expired.")
+        if row.pop("touch", False):
+            await s.rows("""UPDATE users SET last_active_at=now() WHERE id=:uid
+                            AND (last_active_at IS NULL OR last_active_at<now()-interval '10 minutes')""",
+                         uid=row["id"])
     actor.set(row["id"])
     await limit("account", str(row["id"]), 90)
+    controls = row.pop("controls", None) or {}
+    if row["role"] != "admin":
+        path = request.url.path.partition("/api/v1/")[2].split("/")[0]
+        feature = {"study": "study_center", "intelligence": "intelligence_hub",
+                   "workspaces": "workspaces"}.get(path)
+        if feature and (controls.get("feature_flags") or {}).get(feature) is False:
+            raise HTTPException(503, "This feature is temporarily unavailable.")
+        if (controls.get("maintenance_mode") or {}).get("enabled") and (
+            request.method not in {"GET", "HEAD", "OPTIONS"} and
+            path in {"documents", "chat", "workspaces", "intelligence", "study",
+                     "summaries", "tools", "folders", "annotations"}
+        ):
+            raise HTTPException(503, "Maintenance in progress. Please try again later.")
     request.state.auth_ms = (perf_counter() - start) * 1000
     return row
 

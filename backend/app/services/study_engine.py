@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from random import SystemRandom
 from typing import Any
 
 from .tools import extract, facts
@@ -42,14 +43,17 @@ _STOPWORDS = frozenset(
 
 _FORMULA_CHARS = re.compile(r"[=∑∫√^%/±×÷≈≠≤≥αβγδεθλμνπρστφωΔΩ]")
 _HEADING_RE = re.compile(
-    r"^(?:(?:chapter|unit|module|section|part)\s+[\divx]+[:.\-–]?\s*.+|\d+(?:\.\d+){0,2}\s+[A-Z].+|[A-Z][A-Z0-9\s,&\-]{3,60})$"
+    r"^(?:(?i:chapter|unit|module|section|part)\s+[\dIVXivx]+\b.*"
+    r"|\d+(?:\.\d+){0,2}\s+[A-Z].+|[A-Z][A-Z0-9\s,&\-]{3,60})$"
 )
 _DEF_VERB_RE = re.compile(
     r"^([A-Z][A-Za-z0-9\s\-()/]{2,60}?)\s+(?:is defined as|refers to|means|is a|is an|is the)\s+(.{12,260})$",
     re.IGNORECASE,
 )
 _QUESTION_RE = re.compile(
-    r"^(?:Q\.?\s*\d+[a-z]?[:.)\-]\s*|\d+[.)]\s+|\([a-zivx]+\)\s+)?(.{12,280}\?|(?i:(?:explain|define|describe|discuss|derive|compare|differentiate|state|list|calculate|evaluate|show that|prove that|write short notes on|what is|why is|how does)\b.{8,260}))$"
+    r"^(?:Q\.?\s*\d+[a-z]?[:.)\-]?\s*|\d+[.)]\s+|\([a-zivx]+\)\s+)?"
+    r"(.{5,280}\?|(?:explain|define|describe|discuss|derive|compare|differentiate|state|list|calculate|evaluate|show that|prove that|write short notes on|what is|why is|how does)\b.{3,260})$",
+    re.IGNORECASE,
 )
 _TOPIC_PREFIX_RE = re.compile(
     r"^(?:(?:chapter|unit|module|section|topic)\s+[\divx]+[:.\-–]?\s*|\d+(?:\.\d+)*[:.)]?\s*|[-•*]\s*)",
@@ -64,8 +68,8 @@ def _clean_text(value: str) -> str:
 def _tokenize(text: str) -> list[str]:
     return [
         tok
-        for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9\-]{2,}", text.lower())
-        if tok not in _STOPWORDS and len(tok) >= 3
+        for tok in re.findall(r"[^\W\d_][\w\-]+", text.casefold())
+        if tok not in _STOPWORDS
     ]
 
 
@@ -103,12 +107,13 @@ def _sentences(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in facts(pages):
         val = _clean_text(item["value"])
-        if len(val) < 12:
+        field = _clean_text(item["field"])
+        if not field or len(val) < 12 or _extract_heading(f"{field}: {val}" if field != "Passage" else val):
             continue
         rows.append(
             {
                 "page_number": int(item["page"]),
-                "field": _clean_text(item["field"]),
+                "field": field,
                 "text": val,
             }
         )
@@ -122,13 +127,12 @@ def _filter_by_topic(
         return items
     q_tokens = _token_set(topic)
     if not q_tokens:
-        return items
-    matched = [
+        return []
+    return [
         item
         for item in items
         if q_tokens & _token_set(f"{item.get('field', '')} {item.get('text', '')}")
     ]
-    return matched if matched else items
 
 
 def sm2_next(
@@ -155,11 +159,12 @@ def sm2_next(
         elif reps == 1:
             new_interval = 6
         else:
-            new_interval = max(1, round(interval * ef))
+            # Early manual reviews can otherwise grow the date past datetime.max.
+            new_interval = min(3650, max(1, round(interval * ef)))
         new_reps = reps + 1
 
     new_ease = ef + (0.1 - (5 - rating) * (0.08 + (5 - rating) * 0.02))
-    new_ease = max(1.3, round(new_ease, 2))
+    new_ease = min(99.99, max(1.3, round(new_ease, 2)))
     base_time = now or datetime.now(timezone.utc)
     due_at = base_time + timedelta(days=new_interval)
     return {
@@ -179,33 +184,23 @@ def _extract_heading(line: str) -> bool:
 def _build_notes(pages: list[dict[str, Any]], topic: str | None) -> dict[str, Any]:
     sections: list[dict[str, Any]] = []
     q_tokens = _token_set(topic) if topic else set()
-    for p in pages:
-        page_num = int(p.get("page_number") or 1)
-        lines = [_clean_text(ln) for ln in str(p.get("content") or "").splitlines()]
-        lines = [ln for ln in lines if ln]
-        if not lines:
+    heading = ""
+    current = None
+    for page_num, line in _split_lines(pages):
+        if _extract_heading(line):
+            heading = line
+            current = None
             continue
-        heading = f"Page {page_num}"
-        bullets: list[str] = []
-        for ln in lines:
-            if q_tokens and not (q_tokens & _token_set(ln)) and not _extract_heading(ln):
-                continue
-            if _extract_heading(ln) and not bullets:
-                heading = ln
-                continue
-            if len(ln) >= 12:
-                bullets.append(ln[:260])
-        if not bullets and not q_tokens:
-            bullets = [ln[:260] for ln in lines[:6]]
-        if bullets:
-            sections.append(
-                {
-                    "heading": heading,
-                    "page_number": page_num,
-                    "bullets": bullets[:8],
-                }
-            )
-    return {"sections": sections[:40]}
+        if q_tokens and not q_tokens.intersection(_token_set(f"{heading} {line}")):
+            continue
+        if current is None or current["page_number"] != page_num:
+            if len(sections) >= 40:
+                break
+            current = {"heading": heading or f"Page {page_num}", "page_number": page_num, "bullets": []}
+            sections.append(current)
+        if len(current["bullets"]) < 8:
+            current["bullets"].append(line[:260])
+    return {"sections": sections}
 
 
 def _build_concepts(pages: list[dict[str, Any]], topic: str | None) -> dict[str, Any]:
@@ -244,6 +239,8 @@ def _build_definitions(pages: list[dict[str, Any]], topic: str | None) -> dict[s
 
     for page_num, line in _split_lines(pages):
         if q_tokens and not (q_tokens & _token_set(line)):
+            continue
+        if _extract_heading(line):
             continue
         m = _DEF_VERB_RE.match(line)
         if m:
@@ -305,29 +302,13 @@ def _build_mindmap(
 ) -> dict[str, Any]:
     root = topic.strip() if topic and topic.strip() else re.sub(r"\.pdf$", "", filename, flags=re.I)
     children: list[dict[str, Any]] = []
-    q_tokens = _token_set(topic) if topic else set()
-
-    for p in pages[:12]:
-        page_num = int(p.get("page_number") or 1)
-        lines = [_clean_text(ln) for ln in str(p.get("content") or "").splitlines()]
-        lines = [ln for ln in lines if ln]
-        if q_tokens:
-            lines = [ln for ln in lines if q_tokens & _token_set(ln)]
-        if not lines:
-            continue
-        label = next((ln for ln in lines if _extract_heading(ln)), f"Page {page_num}")
-        subnodes = []
-        for ln in lines:
-            if ln == label or len(ln) < 12:
-                continue
-            subnodes.append({"label": ln[:90], "page": page_num})
-            if len(subnodes) >= 4:
-                break
+    for section in _build_notes(pages, topic)["sections"][:12]:
+        page_num = section["page_number"]
         children.append(
             {
-                "label": label[:80],
+                "label": section["heading"][:80],
                 "page": page_num,
-                "children": subnodes,
+                "children": [{"label": ln[:90], "page": page_num} for ln in section["bullets"][:4]],
             }
         )
     return {"root": root[:80], "children": children}
@@ -335,6 +316,11 @@ def _build_mindmap(
 
 def _build_revision(pages: list[dict[str, Any]], topic: str | None) -> dict[str, Any]:
     sents = _filter_by_topic(_sentences(pages), topic)
+    # Count distinct source passages mentioning each term, so repetition in one
+    # sentence cannot inflate the priority of a practice question.
+    mentions = Counter(
+        token for s in sents for token in _token_set(f"{s['field']} {s['text']}")
+    )
     ranked = sorted(
         sents,
         key=lambda s: (
@@ -352,7 +338,31 @@ def _build_revision(pages: list[dict[str, Any]], topic: str | None) -> dict[str,
         }
         for s in ranked[:20]
     ]
-    return {"bullets": bullets}
+    questions = {}
+    for s in ranked:
+        definition = _DEF_VERB_RE.match(s["text"])
+        if s["field"] != "Passage":
+            focus = s["field"]
+        elif definition:
+            focus = definition[1]
+        else:
+            focus = max(_tokenize(s["text"]), key=mentions.get, default="")
+        tokens = _tokenize(focus)
+        if not tokens or focus.casefold() in questions or s["text"].endswith("?"):
+            continue
+        questions[focus.casefold()] = {
+            "question": f"What does the source say about {focus}?",
+            "topic": focus,
+            "frequency": max(mentions[t] for t in tokens),
+            "page_number": s["page_number"],
+            "evidence": s["text"][:320],
+        }
+    return {
+        "bullets": bullets,
+        "important_questions": sorted(questions.values(), key=lambda q: -q["frequency"])[:10],
+        "priority_basis": "Ranked by passages mentioning the most frequent term in each topic. "
+        "These are practice prompts, not predictions.",
+    }
 
 
 def _build_level(
@@ -398,6 +408,8 @@ def _build_marks_outline(
         raise ValueError("marks must be one of 2, 5, 8, or 10.")
     sents = _filter_by_topic(_sentences(pages), topic)
     defs = _build_definitions(pages, topic)["definitions"]
+    if not defs and not sents:
+        return {"marks": marks, "sections": [], "notice": "No matching passage found."}
     lead_def = defs[0] if defs else None
     focus_topic = topic.strip() if topic and topic.strip() else (
         lead_def["term"] if lead_def else _topic_from_text(sents[0]["text"]) if sents else "Topic"
@@ -565,7 +577,7 @@ def _extract_syllabus_topics(syllabus_pages: list[dict[str, Any]]) -> list[str]:
     seen: set[str] = set()
     for _, line in _split_lines(syllabus_pages):
         cleaned = _TOPIC_PREFIX_RE.sub("", line).strip(" :.-–")
-        if len(cleaned) < 4 or len(cleaned) > 120:
+        if len(cleaned) < 2 or len(cleaned) > 120:
             continue
         if len(_tokenize(cleaned)) == 0:
             continue
@@ -623,7 +635,7 @@ def map_syllabus(
                     }
                 )
         matches.sort(key=lambda m: m["overlap"], reverse=True)
-        if best_score >= 0.5:
+        if best_score >= 0.75:
             status = "covered"
         elif best_score >= 0.2:
             status = "partial"
@@ -650,26 +662,34 @@ def map_syllabus(
             **counts,
             "readiness_pct": readiness_pct,
         },
-        "disclaimer": EXTRACTIVE_DISCLAIMER,
+        "disclaimer": "Best page keyword overlap estimates coverage. At least 75% is covered, "
+        "20% to under 75% is partial, and below 20% is missing. Check the source pages.",
     }
 
 
 def analyze_pyq(papers: list[dict[str, Any]]) -> dict[str, Any]:
     """Extract and cluster repeated questions across past papers."""
     extracted: list[dict[str, Any]] = []
+    truncated = False
     for paper in papers:
         doc_id = str(paper.get("document_id") or "")
         fname = str(paper.get("filename") or "Paper.pdf")
+        paper_count = 0
         for page_num, line in _split_lines(paper.get("pages") or []):
-            if len(line) < 12 or len(line) > 320:
+            if len(line) > 320:
                 continue
+            line = re.sub(r"\s*[\[(]\s*\d+\s*(?:marks?|pts?)?\s*[\])]\s*$", "", line, flags=re.I)
             m = _QUESTION_RE.match(line)
             if not m:
                 continue
             q_text = m.group(1).strip()
             toks = _token_set(q_text)
-            if len(toks) < 2:
+            if not toks:
                 continue
+            if paper_count == 150:
+                truncated = True
+                break
+            paper_count += 1
             extracted.append(
                 {
                     "question": q_text,
@@ -745,9 +765,12 @@ def analyze_pyq(papers: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "total_questions": len(extracted),
         "papers_analyzed": len(papers),
+        "truncated": truncated,
         "clusters": formatted_clusters[:40],
         "topics": topics_summary,
-        "disclaimer": PYQ_DISCLAIMER,
+        "disclaimer": PYQ_DISCLAIMER + (
+            " Analysis was limited to the first 150 detected questions per paper." if truncated else ""
+        ),
     }
 
 
@@ -760,9 +783,19 @@ def generate_exam(
 ) -> dict[str, Any]:
     """Generate grounded MCQ, short, descriptive, viva, or mixed mock exam prompts."""
     safe_count = max(1, min(30, int(count)))
-    rows, _ = extract(pages)
-    cards = tool_study(rows)
+    cards = []
+    if mode in ("mcq", "mock"):
+        rows, _ = extract(pages)
+        rows = [
+            row for row in rows
+            if not _extract_heading(row["value"] if row["field"] == "Passage" else f"{row['field']}: {row['value']}")
+        ]
+        cards = [card for card in tool_study(rows, limit=30) if len(card["choices"]) > 1]
+        if difficulty == "hard":
+            cards.sort(key=lambda c: len(c["choices"]), reverse=True)
     sents = _sentences(pages)
+    if difficulty in ("easy", "hard"):
+        sents.sort(key=lambda s: len(s["text"]), reverse=difficulty == "hard")
 
     questions: list[dict[str, Any]] = []
     idx = 0
@@ -770,11 +803,15 @@ def generate_exam(
     def _next_mcq(card: dict[str, Any]) -> dict[str, Any]:
         nonlocal idx
         idx += 1
+        distractors = [c for c in card["choices"] if c != card["answer"]]
+        limit = {"easy": 1, "medium": 2, "hard": 3}[difficulty]
+        choices = [card["answer"], *distractors[:limit]]
+        SystemRandom().shuffle(choices)
         return {
             "id": f"q{idx}",
             "type": "mcq",
             "prompt": card["prompt"],
-            "choices": card["choices"],
+            "choices": choices,
             "answer": card["answer"],
             "evidence": card["evidence"],
             "page_number": int(card["page"]),
@@ -807,24 +844,15 @@ def generate_exam(
     if mode == "mcq":
         for card in cards[:safe_count]:
             questions.append(_next_mcq(card))
-        for sent in sents:
-            if len(questions) >= safe_count:
-                break
-            questions.append(_next_open(sent, "short"))
     elif mode in ("short", "descriptive", "viva"):
-        ordered = (
-            sorted(sents, key=lambda s: len(s["text"]), reverse=(difficulty == "hard"))
-            if difficulty in ("easy", "hard")
-            else sents
-        )
-        for sent in ordered[:safe_count]:
+        for sent in sents[:safe_count]:
             questions.append(_next_open(sent, mode))
     else:
         # mock: mix of MCQ, short, descriptive
         mcq_target = max(1, round(safe_count * 0.5))
         for card in cards[:mcq_target]:
             questions.append(_next_mcq(card))
-        open_types = ["short", "descriptive", "viva"]
+        open_types = ["short", "descriptive"]
         for i, sent in enumerate(sents):
             if len(questions) >= safe_count:
                 break
@@ -860,19 +888,28 @@ def score_exam(
         if qtype == "mcq":
             is_correct = bool(given) and given.casefold() == expected.casefold()
             pts = 1.0 if is_correct else 0.0
-            rubric_note = "Exact objective match."
+            rubric_note = "Exact objective match, ignoring case and surrounding spaces."
+            explanation = f"The source supports “{expected}” on page {q.get('page_number', 1)}."
         else:
             exp_tokens = _token_set(expected)
             giv_tokens = _token_set(given)
-            if not giv_tokens:
-                pts = 0.0
-            elif not exp_tokens:
-                pts = 1.0 if given else 0.0
+            if not exp_tokens:
+                pts = float(bool(given) and given == expected)
+                rubric_note = "No keywords available. Exact text match required."
+                explanation = "Check the symbols and values against the cited passage."
             else:
-                overlap = len(exp_tokens & giv_tokens) / len(exp_tokens)
+                matched = exp_tokens & giv_tokens
+                overlap = len(matched) / len(exp_tokens)
                 pts = round(min(1.0, overlap / 0.55), 2)
+                rubric_note = (
+                    "Keyword self-check only. Credit scales linearly to full at 55% "
+                    "keyword coverage. A score of 0.60 passes. Meaning is not evaluated."
+                )
+                missing = sorted(exp_tokens - matched)
+                explanation = f"Matched {len(matched)} of {len(exp_tokens)} source keywords."
+                if missing:
+                    explanation += " Review " + ", ".join(missing[:6]) + "."
             is_correct = pts >= 0.6
-            rubric_note = "Extractive keyword-overlap rubric (self-check against evidence quote)."
 
         earned += pts
         if not is_correct:
@@ -890,6 +927,7 @@ def score_exam(
                 "score": pts,
                 "correct": is_correct,
                 "rubric": rubric_note,
+                "explanation": explanation,
             }
         )
 
@@ -925,7 +963,7 @@ def compute_achievements(stats: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "id": "streak_7",
             "title": "7-Day Streak",
-            "description": "Study flashcards or complete exams for 7 consecutive days.",
+            "description": "Review cards, complete topics or finish exams for 7 consecutive days.",
             "earned": streak >= 7,
             "progress": min(streak, 7),
             "target": 7,
@@ -933,7 +971,7 @@ def compute_achievements(stats: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "id": "mock_master",
             "title": "Mock Master",
-            "description": "Score 80% or higher on an exam attempt.",
+            "description": "Score 80% or higher on a mock exam.",
             "earned": best_mock >= 80.0,
             "progress": round(min(best_mock, 80.0), 1),
             "target": 80,
@@ -966,22 +1004,25 @@ def build_schedule(
     today: date | None = None,
 ) -> list[dict[str, Any]]:
     """Distribute uncompleted topics across remaining days until exam_date."""
-    completed = {t.casefold() for t in (completed_topics or [])}
+    seen = {t.strip().casefold() for t in (completed_topics or [])}
     pending: list[str] = []
     for t in topics:
         label = t.get("topic") if isinstance(t, dict) else str(t)
         label = str(label or "").strip()
-        if label and label.casefold() not in completed:
+        if label and label.casefold() not in seen:
             pending.append(label)
+            seen.add(label.casefold())
     if not pending:
         return []
 
-    start = today or date.today()
+    start = today or datetime.now(timezone.utc).date()
     target = exam_date
     if isinstance(target, str) and target:
         target = date.fromisoformat(target)
-    if isinstance(target, date) and target >= start:
-        days_left = max(1, (target - start).days + 1)
+    if isinstance(target, date):
+        if target < start:
+            return []
+        days_left = (target - start).days + 1
     else:
         days_left = max(1, min(len(pending), 7))
 

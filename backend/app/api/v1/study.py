@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -92,28 +92,16 @@ async def _load_doc_pages(
 
 
 async def _bump_streak(s, uid: UUID) -> None:
-    today = date.today()
-    yesterday = today - timedelta(days=1)
-    plans = await s.rows(
-        """SELECT id, streak_days, last_studied_on
-        FROM study_plans
-        WHERE user_id=:uid""",
-        uid=uid,
+    await s.rows(
+        """INSERT INTO study_streaks(user_id,last_day,days)
+        VALUES(:uid,:today,1)
+        ON CONFLICT (user_id) DO UPDATE SET
+            days=CASE WHEN study_streaks.last_day=excluded.last_day-1
+                      THEN study_streaks.days+1 ELSE 1 END,
+            last_day=excluded.last_day
+        WHERE study_streaks.last_day < excluded.last_day""",
+        uid=uid, today=datetime.now(UTC).date(),
     )
-    for plan in plans:
-        last = plan.get("last_studied_on")
-        if last == today:
-            continue
-        new_streak = (int(plan.get("streak_days") or 0) + 1) if last == yesterday else 1
-        await s.rows(
-            """UPDATE study_plans
-            SET streak_days=:streak, last_studied_on=:today
-            WHERE id=:pid AND user_id=:uid""",
-            streak=new_streak,
-            today=today,
-            pid=plan["id"],
-            uid=uid,
-        )
 
 
 class GenerateRequest(BaseModel):
@@ -142,22 +130,37 @@ class ExamGenerateRequest(BaseModel):
 
 
 class ExamSubmitRequest(BaseModel):
-    document_id: UUID | None = None
-    mode: ExamMode = "mcq"
-    title: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
-    ]
-    questions: list[dict] = Field(min_length=1, max_length=50)
-    answers: dict[str, str] = Field(default_factory=dict)
-    duration_seconds: int = Field(default=0, ge=0, le=86400)
+    exam_id: UUID | None = None
+    # Earlier clients echo generated questions. Use only their session identifier.
+    questions: list[dict] = Field(default_factory=list, max_length=30)
+    answers: dict[str, Annotated[str, StringConstraints(max_length=5000)]] = Field(
+        default_factory=dict, max_length=30
+    )
 
 
 class FlashcardsGenerateRequest(BaseModel):
     document_id: UUID
+    count: int = Field(default=20, ge=1, le=30)
 
 
 class FlashcardReviewRequest(BaseModel):
     rating: int = Field(ge=1, le=5)
+
+
+def _topics(values: list[str]) -> list[str]:
+    unique = {}
+    for item in values:
+        label = item.strip()[:120]
+        if label:
+            unique.setdefault(label.casefold(), label)
+    return list(unique.values())
+
+
+def _current_plan(plan: dict) -> dict:
+    last = plan.get("last_studied_on")
+    if not last or last < datetime.now(UTC).date() - timedelta(days=1):
+        return {**plan, "streak_days": 0}
+    return plan
 
 
 class PlanCreateRequest(BaseModel):
@@ -182,22 +185,29 @@ class PlanUpdateRequest(BaseModel):
     completed_topics: list[str] | None = Field(default=None, max_length=100)
 
 
+_CARD_VISIBLE = """EXISTS (SELECT FROM documents d WHERE d.id=flashcards.document_id
+                  AND d.user_id=:uid AND d.deleted_at IS NULL AND d.status='ready')"""
+
+
 @router.get("/overview")
 async def study_overview(u: CurrentUser) -> dict:
     uid = u["id"]
     async with db(uid) as s:
         counts = await s.one(
-            """SELECT
-                (SELECT count(*) FROM flashcards WHERE user_id=:uid AND due_at <= now())::int AS due_cards,
-                (SELECT count(*) FROM flashcards WHERE user_id=:uid)::int AS flashcards_count,
+            f"""SELECT
+                (SELECT count(*) FROM flashcards WHERE user_id=:uid AND {_CARD_VISIBLE} AND due_at <= now())::int AS due_cards,
+                (SELECT count(*) FROM flashcards WHERE user_id=:uid AND {_CARD_VISIBLE})::int AS flashcards_count,
                 (SELECT coalesce(avg(CASE WHEN total > 0 THEN (score / total) * 100 ELSE 0 END), 0)
                     FROM exam_attempts WHERE user_id=:uid)::float AS avg_exam_score,
                 (SELECT coalesce(max(CASE WHEN total > 0 THEN (score / total) * 100 ELSE 0 END), 0)
-                    FROM exam_attempts WHERE user_id=:uid)::float AS best_mock_pct,
+                    FROM exam_attempts WHERE user_id=:uid AND mode='mock')::float AS best_mock_pct,
                 (SELECT count(*) FROM exam_attempts WHERE user_id=:uid)::int AS exams_count,
                 (SELECT count(*) FROM study_materials WHERE user_id=:uid AND kind='syllabus_map')::int AS syllabus_maps_count,
                 (SELECT count(*) FROM study_materials WHERE user_id=:uid AND kind='pyq_analysis')::int AS pyq_analyses_count,
-                (SELECT coalesce(max(streak_days), 0) FROM study_plans WHERE user_id=:uid)::int AS streak_days""",
+                coalesce((SELECT days FROM study_streaks WHERE user_id=:uid AND
+                    last_day >= (now() AT TIME ZONE 'UTC')::date-1),
+                    (SELECT max(streak_days) FROM study_plans WHERE user_id=:uid AND
+                    last_studied_on >= (now() AT TIME ZONE 'UTC')::date-1),0)::int AS streak_days""",
             uid=uid,
         )
         attempts = await s.rows(
@@ -239,7 +249,7 @@ async def study_overview(u: CurrentUser) -> dict:
             p.get("daily_goal_minutes") or 45,
             completed_topics=p.get("completed_topics") or [],
         )
-        enriched_plans.append({**p, "schedule": schedule})
+        enriched_plans.append({**_current_plan(p), "schedule": schedule})
 
     due_cards = int((counts or {}).get("due_cards") or 0)
     exams_count = int((counts or {}).get("exams_count") or 0)
@@ -370,6 +380,8 @@ async def delete_material(material_id: UUID, u: CurrentUser) -> dict:
 @router.post("/syllabus-map")
 async def create_syllabus_map(body: SyllabusMapRequest, u: CurrentUser) -> dict:
     uid = u["id"]
+    if body.syllabus_document_id in body.reference_document_ids:
+        raise HTTPException(422, "Choose reference documents other than the syllabus.")
     await limit("study-syllabus", str(uid), 15)
     async with db(uid) as s:
         syl_doc, syl_pages = await _load_doc_pages(s, uid, body.syllabus_document_id)
@@ -443,26 +455,61 @@ async def generate_exam_route(body: ExamGenerateRequest, u: CurrentUser) -> dict
             body.difficulty,
             body.count,
         )
+        if not exam["questions"]:
+            raise HTTPException(422, "Not enough source material for this exam. Try another question type or document.")
+        # Retain at most ten active sessions per learner, including this one.
+        await s.one("SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=uid)
+        await s.rows(
+            """DELETE FROM study_exams WHERE user_id=:uid AND
+               (started_at + (limit_seconds+30)*interval '1 second' < now()
+                OR id IN (SELECT id FROM study_exams WHERE user_id=:uid
+                          ORDER BY started_at DESC OFFSET 9))""", uid=uid,
+        )
+        session = await s.one(
+            """INSERT INTO study_exams(user_id,document_id,title,mode,questions,limit_seconds)
+               VALUES (:uid,:did,:title,:mode,CAST(:questions AS jsonb),:seconds)
+               RETURNING id""",
+            uid=uid, did=body.document_id, title=exam["title"][:160], mode=body.mode,
+            questions=json.dumps(exam["questions"]), seconds=(body.time_limit_minutes or 1440)*60,
+        )
+    public_fields = ("id", "type", "prompt", "choices", "difficulty", "topic", "page_number")
     return {
-        "document_id": str(body.document_id),
+        **exam, "title": exam["title"][:160],
+        "exam_id": session["id"], "document_id": str(body.document_id),
         "time_limit_minutes": body.time_limit_minutes,
-        **exam,
+        "questions": [
+            {**{k: q[k] for k in public_fields if k in q}, "exam_id": session["id"]}
+            for q in exam["questions"]
+        ],
     }
 
 
 @router.post("/exams/submit")
 async def submit_exam(body: ExamSubmitRequest, u: CurrentUser) -> dict:
     uid = u["id"]
-    graded = await asyncio.to_thread(score_exam, body.questions, body.answers)
+    exam_id = body.exam_id
+    if not exam_id:
+        try:
+            exam_id = UUID(str(body.questions[0]["exam_id"]))
+        except (KeyError, ValueError, IndexError):
+            raise HTTPException(422, "Start a new exam to submit answers.") from None
     async with db(uid) as s:
-        if body.document_id is not None:
-            owned = await s.one(
-                "SELECT id FROM documents WHERE id=:did AND user_id=:uid",
-                did=body.document_id,
-                uid=uid,
-            )
-            if not owned:
-                raise HTTPException(404, "Document unavailable.")
+        # Consume once in the same transaction as the attempt. Errors roll back.
+        exam = await s.one(
+            """DELETE FROM study_exams e WHERE e.id=:eid AND e.user_id=:uid
+               AND EXISTS (SELECT FROM documents d WHERE d.id=e.document_id
+                 AND d.user_id=:uid AND d.status='ready' AND d.deleted_at IS NULL)
+               RETURNING document_id, mode, title, questions, limit_seconds,
+                  floor(extract(epoch FROM (now()-started_at)))::int AS elapsed""",
+            eid=exam_id, uid=uid,
+        )
+        if not exam:
+            raise HTTPException(404, "Exam unavailable or already submitted.")
+        if exam["elapsed"] > exam["limit_seconds"] + 30:
+            raise HTTPException(410, "This exam has expired. Start a new exam.")
+        if body.answers.keys() - {q["id"] for q in exam["questions"]}:
+            raise HTTPException(422, "Answers must match this exam.")
+        graded = await asyncio.to_thread(score_exam, exam["questions"], body.answers)
         attempt = await s.one(
             """INSERT INTO exam_attempts(
                 user_id, document_id, mode, title, questions, answers,
@@ -476,14 +523,14 @@ async def submit_exam(body: ExamSubmitRequest, u: CurrentUser) -> dict:
             RETURNING id, document_id, mode, title, score, total,
                 duration_seconds, weak_topics, created_at""",
             uid=uid,
-            did=body.document_id,
-            mode=body.mode,
-            title=body.title,
-            questions=json.dumps(body.questions),
+            did=exam["document_id"],
+            mode=exam["mode"],
+            title=exam["title"],
+            questions=json.dumps(exam["questions"]),
             answers=json.dumps(body.answers),
             score=graded["score"],
             total=graded["total"],
-            duration=body.duration_seconds,
+            duration=max(0, min(exam["elapsed"], exam["limit_seconds"])),
             weak_topics=graded["weak_topics"],
         )
         await _bump_streak(s, uid)
@@ -511,11 +558,24 @@ async def generate_flashcards(body: FlashcardsGenerateRequest, u: CurrentUser) -
     async with db(uid) as s:
         doc, pages = await _load_doc_pages(s, uid, body.document_id)
         rows, _ = await asyncio.to_thread(extract, pages)
-        cards = await asyncio.to_thread(tool_study, rows)
+        cards = await asyncio.to_thread(tool_study, rows, limit=30)
         if not cards:
             return {"document_id": str(doc["id"]), "created": 0, "cards": []}
+        # Serialize repeated generation so it never resets an existing review.
+        await s.one("SELECT id FROM documents WHERE user_id=:uid AND id=:did FOR UPDATE",
+                    uid=uid, did=body.document_id)
+        existing = {row["prompt"] for row in await s.rows(
+            "SELECT prompt FROM flashcards WHERE document_id=:did AND user_id=:uid",
+            uid=uid, did=body.document_id,
+        )}
         created_cards = []
-        for card in cards[:25]:
+        for card in cards:
+            prompt = str(card["prompt"])[:500]
+            if prompt in existing:
+                continue
+            if len(created_cards) >= body.count:
+                break
+            existing.add(prompt)
             inserted = await s.one(
                 """INSERT INTO flashcards(
                     user_id, document_id, prompt, answer, evidence, page_number
@@ -525,7 +585,7 @@ async def generate_flashcards(body: FlashcardsGenerateRequest, u: CurrentUser) -
                     ease, interval_days, repetitions, due_at, created_at""",
                 uid=uid,
                 did=body.document_id,
-                prompt=str(card["prompt"])[:500],
+                prompt=prompt,
                 answer=str(card["answer"])[:500],
                 evidence=str(card.get("evidence") or "")[:600],
                 page=max(1, int(card.get("page") or 1)),
@@ -545,7 +605,7 @@ async def list_flashcards(
     document_id: UUID | None = None,
 ) -> list[dict]:
     uid = u["id"]
-    clauses = ["user_id=:uid"]
+    clauses = ["user_id=:uid", _CARD_VISIBLE]
     params: dict = {"uid": uid}
     if due_only:
         clauses.append("due_at <= now()")
@@ -572,9 +632,9 @@ async def review_flashcard(
     uid = u["id"]
     async with db(uid) as s:
         card = await s.one(
-            """SELECT id, ease, interval_days, repetitions
+            f"""SELECT id, ease, interval_days, repetitions
             FROM flashcards
-            WHERE id=:cid AND user_id=:uid""",
+            WHERE id=:cid AND user_id=:uid AND {_CARD_VISIBLE} FOR UPDATE""",
             cid=card_id,
             uid=uid,
         )
@@ -617,7 +677,7 @@ async def list_plans(u: CurrentUser) -> list[dict]:
         )
     return [
         {
-            **p,
+            **_current_plan(p),
             "schedule": build_schedule(
                 p.get("topics") or [],
                 p.get("exam_date"),
@@ -631,7 +691,7 @@ async def list_plans(u: CurrentUser) -> list[dict]:
 
 @router.post("/plans", status_code=201)
 async def create_plan(body: PlanCreateRequest, u: CurrentUser) -> dict:
-    clean_topics = [t.strip()[:120] for t in body.topics if t.strip()]
+    clean_topics = _topics(body.topics)
     async with db(u["id"]) as s:
         plan = await s.one(
             """INSERT INTO study_plans(user_id, subject, exam_date, daily_goal_minutes, topics)
@@ -674,15 +734,35 @@ async def update_plan(
             raise HTTPException(422, "Daily goal must be between 10 and 600 minutes.")
         updates.append("daily_goal_minutes=:goal")
         params["goal"] = body.daily_goal_minutes
-    if "topics" in fields:
-        clean_topics = [t.strip()[:120] for t in (body.topics or []) if t.strip()]
-        updates.append("topics=CAST(:topics AS jsonb)")
-        params["topics"] = json.dumps(clean_topics)
-    if "completed_topics" in fields:
-        clean_done = [t.strip()[:120] for t in (body.completed_topics or []) if t.strip()]
-        updates.append("completed_topics=:completed")
-        params["completed"] = clean_done
     async with db(u["id"]) as s:
+        if fields & {"topics", "completed_topics"}:
+            old = await s.one(
+                """SELECT topics,completed_topics FROM study_plans
+                   WHERE id=:pid AND user_id=:uid FOR UPDATE""",
+                pid=plan_id, uid=u["id"],
+            )
+            if not old:
+                raise HTTPException(404, "Study plan unavailable.")
+            topics = _topics((body.topics or []) if "topics" in fields else old["topics"])
+            previous = {t.casefold() for t in old["completed_topics"]}
+            done = previous
+            if "completed_topics" in fields:
+                done = {t.casefold() for t in _topics(body.completed_topics or [])}
+                if done - {t.casefold() for t in topics}:
+                    raise HTTPException(422, "Only listed topics can be marked complete.")
+            if "topics" in fields:
+                updates.append("topics=CAST(:topics AS jsonb)")
+                params["topics"] = json.dumps(topics)
+            updates.append("completed_topics=:completed")
+            params["completed"] = [t for t in topics if t.casefold() in done]
+            if done - previous:
+                updates.extend([
+                    """streak_days=CASE WHEN last_studied_on=:today THEN streak_days
+                       WHEN last_studied_on=CAST(:today AS date)-1 THEN streak_days+1 ELSE 1 END""",
+                    "last_studied_on=:today",
+                ])
+                params["today"] = datetime.now(UTC).date()
+                await _bump_streak(s, u["id"])
         plan = await s.one(
             f"UPDATE study_plans SET {', '.join(updates)} WHERE id=:pid AND user_id=:uid "
             "RETURNING id, subject, exam_date, daily_goal_minutes, topics, "

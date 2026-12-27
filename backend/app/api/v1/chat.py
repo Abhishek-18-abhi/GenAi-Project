@@ -16,11 +16,24 @@ from ...llm.base import Usage
 from ...llm.factory import provider
 from ...schemas.requests import ChatUpdate, Question
 from ...services.budget import generation
-from ...services.rag_pipeline import answer, followups, retrieve, search_text, sources
+from ...services.intelligence import evidence_status
+from ...services.rag_pipeline import (
+    QUOTE_NOTE,
+    answer,
+    followups,
+    retrieve,
+    search_text,
+    sources,
+)
 from ...services.usage_service import check, meter, usage
 from .productivity import _ensure_folder
 
 router = APIRouter(prefix="/chat")
+
+
+def _chat_evidence(citations, content):
+    # Provider availability notices aren't claims about the document.
+    return evidence_status(citations, content.removeprefix(QUOTE_NOTE + "\n"))
 
 
 @router.get("")
@@ -44,13 +57,17 @@ async def history(cid: UUID, u: CurrentUser) -> list[dict] | JSONResponse:
         ):
             # Keep the per-request trace in X-Request-ID only for indistinguishable 404 bodies.
             return JSONResponse({"detail": "Chat unavailable."}, status_code=404)
-        return await s.rows(
+        messages = await s.rows(
             """SELECT id,role,content,citations,is_saved,feedback,latency_ms,created_at
             FROM messages WHERE user_id=:uid
             AND conversation_id=:cid ORDER BY created_at,role DESC""",
             uid=u["id"],
             cid=cid,
         )
+    for message in messages:
+        if message["role"] == "assistant":
+            message["evidence_status"] = _chat_evidence(message["citations"], message["content"])
+    return messages
 
 
 @router.patch("/{cid}")
@@ -121,7 +138,7 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
     uid, did, cid = u["id"], body.document_id, body.conversation_id
     async with db() as s:
         if did and not await s.one(
-            "SELECT id FROM documents WHERE id=:did AND user_id=:uid AND status='ready'",
+            "SELECT id FROM documents WHERE id=:did AND user_id=:uid AND status='ready' AND deleted_at IS NULL",
             uid=uid,
             did=did,
         ):
@@ -251,6 +268,7 @@ async def chat(body: Question, u: CurrentUser, request: Request) -> StreamingRes
             latency_ms=latency_ms,
             title=body.question[:70] if body.conversation_id is None else None,
             citations=refs,
+            evidence_status=_chat_evidence(refs, reply),
             followups=followups(refs),
         )
 

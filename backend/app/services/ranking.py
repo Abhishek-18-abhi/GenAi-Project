@@ -1,9 +1,12 @@
 """Fuse retrieval ranks and rescore query-focused windows, preserving source offsets."""
 
+import hashlib
 import re
 from collections import Counter
 from math import log
 
+from ..core.config import settings
+from . import query_cache
 from .embeddings import embed
 from .untrusted import screened
 
@@ -66,7 +69,12 @@ def fuse(dense, sparse, limit=12):
     """Reciprocal Rank Fusion with k=60. Never combine incomparable raw scores."""
     rows = {}
     for ranking in (dense, sparse):
-        for rank, row in enumerate(ranking, 1):
+        seen = set()
+        for row in ranking:
+            if row["id"] in seen:
+                continue
+            seen.add(row["id"])
+            rank = len(seen)
             target = rows.setdefault(row["id"], dict(row, rrf=0.0))
             target["rrf"] += 1 / (60 + rank)
     return sorted(rows.values(), key=lambda r: (-r["rrf"], str(r["id"])))[:limit]
@@ -242,7 +250,32 @@ def layout_passage(question, row):
         return dict(row, excerpt=match[0], offset=match.start(), relevance=1.0)
 
 
-def rerank(question, vector, rows, minimum, threshold, limit=5):
+def _passage_vectors(uid, candidates):
+    """Reuse vectors only for identical, freshly authorized passage text."""
+    vectors = {}
+    missing = {}
+    for row, _, value, _ in candidates:
+        key = (row["document_id"], value)
+        if key in vectors or key in missing:
+            continue
+        scope = f"passage:{key[0]}:{settings.embedding_backend}:{settings.embedding_model}"
+        digest = hashlib.sha256(value.encode()).hexdigest()
+        cached = query_cache.get(uid, scope, digest) if uid is not None else None
+        if cached is None:
+            missing[key] = (scope, digest)
+        else:
+            vectors[key] = cached
+    if missing:
+        batch = embed([value for _, value in missing])
+        for key, vector in zip(missing, batch, strict=True):
+            vectors[key] = vector
+            if uid is not None:
+                scope, digest = missing[key]
+                query_cache.set(uid, scope, digest, vector)
+    return vectors
+
+
+def rerank(question, vector, rows, minimum, threshold, limit=5, uid=None):
     if not rows:
         return []
     if len({r.get("document_id") for r in rows}) == 1:
@@ -268,12 +301,9 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
             for row, (offset, value) in zip(rows, excerpts, strict=True)
             if value and screened(value) == value
         ][:1]
-    # BGE uses a short passage on the second pass, independent of the stored chunk mean.
-    vectors = embed([value for _, value in excerpts])
-    ranked = []
-    columns = any("\n\f\n" in row["content"] for row in rows)
-    for row, (offset, value), other in zip(rows, excerpts, vectors, strict=True):
-        similarity = sum(x * y for x, y in zip(vector, other, strict=True))
+    # Reject unsafe and incompatible passages before doing any second-pass inference.
+    candidates = []
+    for row, (offset, value) in zip(rows, excerpts, strict=True):
         if (
             not value
             or screened(value) != value
@@ -281,15 +311,23 @@ def rerank(question, vector, rows, minimum, threshold, limit=5):
         ):
             continue
         available = concepts(value)
-        coverage = sum(weight for w, weight in weights.items() if w in available) / (
-            sum(weights.values()) or 1
-        )
         if identifiers and not identifiers.issubset(
             set(re.findall(r"\b[a-z]{1,12}[-_]\d+\b", value.casefold()))
         ):
             continue
         if any(w.isdigit() and w not in available for w in words):
             continue
+        candidates.append((row, offset, value, available))
+
+    vectors = _passage_vectors(uid, candidates)
+    ranked = []
+    columns = any("\n\f\n" in row["content"] for row in rows)
+    for row, offset, value, available in candidates:
+        other = vectors[row["document_id"], value]
+        similarity = sum(x * y for x, y in zip(vector, other, strict=True))
+        coverage = sum(weight for w, weight in weights.items() if w in available) / (
+            sum(weights.values()) or 1
+        )
         # Prefer a contiguous multi-word field to unrelated hits in adjacent sentences.
         phrase_text = " ".join(tokens(value))
         phrase = len(words) > 1 and " ".join(terms(question)) in phrase_text

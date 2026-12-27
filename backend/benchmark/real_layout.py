@@ -100,7 +100,7 @@ def main():
             if not passed:
                 print("Miss", case["id"], case["question"])
         print(group, sum(checks), "/", len(checks))
-        if group == "regression" and not all(checks):
+        if not all(checks):
             failed = True
     if failed:
         raise SystemExit(1)

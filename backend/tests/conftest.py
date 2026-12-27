@@ -10,7 +10,8 @@ import pytest
 
 TEST_DATABASE_NAME = "documind"
 TEST_DATABASE_HOST = "127.0.0.1"
-TEST_DATABASE_PORT = 55432
+# Some Windows Docker hosts reserve 55400–55499. Only allow a second fixed loopback port.
+TEST_DATABASE_PORT = 45432 if os.getenv("DOCUMIND_TEST_ALT_PORT") == "1" else 55432
 os.environ.setdefault("JWT_SECRET", secrets.token_urlsafe(48))
 
 

@@ -127,12 +127,18 @@ def deliver(request, response, uid, sid, nonce):
 
 async def issue(s: Repository, uid: UUID, request: Request, response: Response) -> dict:
     sid, nonce = uuid4(), uuid4()
-    await s.rows(
-        "INSERT INTO sessions(id,user_id,nonce,expires_at) VALUES(:sid,:uid,:nonce,now()+interval '14 days')",
+    # Serialize sign-in with the administrator's suspension and session revocation.
+    session = await s.one(
+        """INSERT INTO sessions(id,user_id,nonce,expires_at)
+           SELECT :sid,id,:nonce,now()+interval '14 days'
+           FROM users WHERE id=:uid AND NOT suspended FOR UPDATE
+           RETURNING id""",
         uid=uid,
         sid=sid,
         nonce=nonce,
     )
+    if not session:
+        raise HTTPException(403, "Account access is disabled. Contact support.")
     return deliver(request, response, uid, sid, nonce)
 
 
@@ -203,8 +209,9 @@ async def refresh(
         row = await s.one(
             """UPDATE sessions SET nonce=:new,updated_at=now(),expires_at=now()+interval '14 days'
             WHERE id=:sid AND user_id=:uid AND nonce=:nonce AND expires_at>now()
-            AND dm_session_ok(user_id,created_at) AND (NOT :managed OR EXISTS
-            (SELECT FROM users WHERE users.id=:uid AND neon_id IS NOT NULL)) RETURNING id""",
+            AND dm_session_ok(user_id,created_at) AND EXISTS
+            (SELECT FROM users WHERE users.id=:uid AND NOT suspended
+             AND (NOT :managed OR neon_id IS NOT NULL)) RETURNING id""",
             new=nonce,
             managed=bool(settings.neon_auth_base_url),
             **data,

@@ -1,6 +1,7 @@
 """Retrieve within an owner boundary and stream an evidence-grounded answer."""
 
 import asyncio
+import hashlib
 import json
 import re
 from collections.abc import AsyncIterator
@@ -10,7 +11,7 @@ from uuid import UUID
 from ..core.config import settings
 from ..llm.base import GatewayUnavailable, LLMProvider, Usage
 from ..schemas.requests import Question
-from . import hindi
+from . import hindi, query_cache
 from .embeddings import embed
 from .ranking import bounds, fuse, lexical_query, rerank
 from .tools import facts
@@ -83,6 +84,11 @@ def validate_translation(original, translated):
 
 def contextual_query(question: str, previous: list[dict]) -> str:
     """Add a recent subject for anaphoric questions, never an assistant claim."""
+    replacement = re.fullmatch(
+        r"\s*(?:and|what about|how about)\s+(?:in\s+)?((?:19|20)\d{2}|[a-z]{1,12}[-_]\d+)[?.! ]*",
+        question,
+        re.I,
+    )
     if not re.search(
         r"\b(it|its|they|them|their|there|that|this|those|these|he|she|his|her)\b|^\s*(and|what about|how about)\b",
         question,
@@ -92,11 +98,24 @@ def contextual_query(question: str, previous: list[dict]) -> str:
     for turn in previous:
         if turn["role"] != "user":
             continue
-        prior = screened(turn["content"]).strip()
-        if not prior or re.search(
-            r"\b(it|its|they|their|there|that|this)\b", prior, re.IGNORECASE
+        prior = turn["content"].strip()
+        if not prior or screened(prior) != prior or re.search(
+            r"\b(it|its|they|their|there|that|this)\b|^\s*(?:and|what about|how about)\b", prior, re.IGNORECASE
         ):
             continue
+        if replacement:
+            # Numeric qualifiers are mandatory during ranking. Replace the old
+            # qualifier only when the user supplies a single unambiguous alternative.
+            pattern = (
+                r"(?<![\w-])(?:19|20)\d{2}\b"
+                if replacement[1].isdigit()
+                else r"\b[a-z]{1,12}[-_]\d+\b"
+            )
+            updated, count = re.subn(pattern, replacement[1], prior, flags=re.I)
+            if count == 1:
+                return updated
+            if count > 1:
+                return question
         return f"{prior[:300]} {question}"
     return question
 
@@ -203,7 +222,16 @@ async def retrieve(
     location = hindi.location_terms(text)
     if location:
         text = "Where is " + " ".join(location) + "?"
-    vector = (await timed("embedding_ms", asyncio.to_thread(embed, [text], True)))[0]
+    async def query_vector(value):
+        key = hashlib.sha256(value.encode()).hexdigest()
+        scope = f"embedding:{q.document_id}:{settings.embedding_backend}:{settings.embedding_model}"
+        vector = query_cache.get(uid, scope, key)
+        if vector is None:
+            vector = (await timed("embedding_ms", asyncio.to_thread(embed, [value], True)))[0]
+            query_cache.set(uid, scope, key, vector)
+        return vector
+
+    vector = await query_vector(text)
     dense, sparse = await timed(
         "retrieval_ms", search(uid, q.document_id, vector, lexical_query(text))
     )
@@ -215,9 +243,7 @@ async def retrieve(
         if not subject:
             return []
         text = "Where is " + subject + "?"
-        vector = (await timed("embedding_ms", asyncio.to_thread(embed, [text], True)))[
-            0
-        ]
+        vector = await query_vector(text)
     return await timed(
         "rerank_ms",
         asyncio.to_thread(
@@ -227,8 +253,24 @@ async def retrieve(
             candidates,
             settings.min_similarity,
             settings.min_relevance,
+            5,
+            uid,
         ),
     )
+
+
+def _verified_passage(row):
+    """The model and citation viewer must use the same unmodified source span."""
+    value = row.get("excerpt", row["content"])
+    offset = row.get("offset", 0)
+    if (
+        value.strip()
+        and offset >= 0
+        and row["content"].startswith(value, offset)
+        and screened(value) == value
+    ):
+        return value
+    return ""
 
 
 async def answer(
@@ -240,7 +282,7 @@ async def answer(
     evidence = []
     cite_first = getattr(llm, "cite_first", False)
     for i, row in enumerate(rows, 1):
-        passage = screened(row.get("excerpt", row["content"]))
+        passage = _verified_passage(row)
         if passage:
             evidence.append({"source": f"[{i}]", "text": passage})
             if cite_first and len(evidence) == 3:
@@ -446,12 +488,13 @@ def sources(rows: list[dict], response: str) -> list[dict]:
         {
             "number": i,
             "document": r["filename"],
+            **({"source_format": r["source_format"]} if r.get("source_format") else {}),
             "page": r["page"],
-            "snippet": r.get("excerpt", r["content"][:360]),
+            "snippet": passage,
             "document_id": str(r["document_id"]) if r.get("document_id") else None,
             "chunk_id": str(r["id"]) if r.get("id") else None,
             "offset": r.get("offset", 0),
         }
         for i, r in enumerate(rows, 1)
-        if i in ids and screened(r.get("excerpt", r["content"]))
+        if i in ids and (passage := _verified_passage(r))
     ]

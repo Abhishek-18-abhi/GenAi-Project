@@ -65,7 +65,7 @@ def test_recovery(monkeypatch):
     email = uuid4().hex + "@example.org"
     browser = {"X-Documind-Client": "browser"}
     with (
-        TestClient(app, base_url="https://testserver") as c,
+        TestClient(app, base_url="https://testserver", client=("192.0.2.5", 50000)) as c,
         owner_connection() as conn,
     ):
 

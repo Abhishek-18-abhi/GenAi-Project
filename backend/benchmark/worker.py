@@ -36,7 +36,8 @@ async def candidates(root, questions):
     found = []
     async with db() as session:
         await session.rows(
-            "CREATE TEMP TABLE documents(id uuid PRIMARY KEY,user_id uuid,filename text,status text) ON COMMIT DROP"
+            """CREATE TEMP TABLE documents(id uuid PRIMARY KEY,user_id uuid,filename text,status text,
+            deleted_at timestamptz,source_format text DEFAULT 'pdf') ON COMMIT DROP"""
         )
         await session.rows(
             "CREATE TEMP TABLE chunks(id uuid PRIMARY KEY,document_id uuid,user_id uuid,page_start int,content text,embedding vector(384)) ON COMMIT DROP"

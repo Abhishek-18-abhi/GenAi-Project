@@ -126,11 +126,11 @@ def test_member_role_and_approval_status_validation() -> None:
 
 
 def test_ticket_status_validation() -> None:
-    for status in ("open", "in_progress", "resolved"):
+    for status in ("open", "in_progress", "awaiting_user", "resolved", "closed"):
         body = collaboration.TicketAdminPatch(status=status, admin_note="noted")
         assert body.status == status
     with pytest.raises(ValidationError):
-        collaboration.TicketAdminPatch(status="closed")  # type: ignore[arg-type]
+        collaboration.TicketAdminPatch(status="unknown")  # type: ignore[arg-type]
 
 
 def test_platform_settings_upload_mb_bounds() -> None:

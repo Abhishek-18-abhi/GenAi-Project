@@ -3,7 +3,7 @@
 import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import psycopg
@@ -34,7 +34,10 @@ def accounts(monkeypatch):
     monkeypatch.setattr(billing.gateway, "checkout", AsyncMock())
     monkeypatch.setattr(billing.gateway, "cancel", AsyncMock())
     ids = []
-    with TestClient(app) as client, owner_connection() as owner:
+    with (
+        TestClient(app, client=("192.0.2.7", 50000)) as client,
+        owner_connection() as owner,
+    ):
 
         def create(role="user", name=None, verified=True):
             uid, sid, nonce = uuid4(), uuid4(), uuid4()
@@ -59,6 +62,156 @@ def accounts(monkeypatch):
         finally:
             client.portal.call(engine.dispose)
             owner.execute("DELETE FROM users WHERE id=ANY(%s)", (ids,))
+
+
+def test_admin_overview_and_business_filters(accounts):
+    client, owner, create, _, admin = accounts
+    url = "/api/v1/admin/overview"
+    marker = uuid4().hex
+    uid, user = create(name="Beta " + marker)
+    second, _ = create(name="Alpha " + marker, verified=False)
+    owner.execute(
+        "UPDATE users SET suspended=true, created_at='2020-02-01 12:00+00' WHERE id=%s",
+        (second,),
+    )
+    assert client.get(url, headers=user).status_code == 403
+    assert client.get(USERS + "?details=true", headers=user).status_code == 403
+    assert client.get(url + "?start=2020-02-01", headers=admin).status_code == 422
+    with app_connection() as runtime:
+        runtime.execute("SELECT set_config('documind.uid',%s,false)", (str(uid),))
+        assert not runtime.execute("SELECT * FROM dm_business_accounts()").fetchall()
+        assert not runtime.execute(
+            "SELECT * FROM dm_business_usage(%s)", (uid,)
+        ).fetchall()
+
+    results = client.get(url + "?days=7", headers=admin).json()
+    assert results["active"] >= 2
+    assert len(results["growth"]) == 7
+    assert sum(d["count"] for d in results["growth"]) == results["new_users"]
+    assert results["users"] == results["pro"] + results["free"] + results["business"]
+    history = client.get(url + "?start=2020-02-01&end=2020-02-01", headers=admin).json()
+    assert history["growth"][0]["count"] >= 1
+    assert set(history["recent"][0]) == {"name", "created_at"}
+
+    def directory(**params):
+        response = client.get(
+            USERS, headers=admin, params={"q": marker, "details": True, **params}
+        )
+        assert response.status_code == 200
+        return response.json()["items"]
+
+    assert [r["id"] for r in directory(sort="name")] == [str(second), str(uid)]
+    assert directory(status="active", verified=False) == []
+    assert directory(registered_from="2021-01-01")[0]["id"] == str(uid)
+    (row,) = directory(registered_to="2020-02-01", status="suspended", verified=False)
+    assert row["id"] == str(second) and row["suspended"]
+    assert row["storage_bytes"] == row["questions"] == row["documents"] == 0
+    assert row["last_active_at"] and not row["period_end"]
+    assert client.patch(
+        f"{USERS}/{uid}/pro", headers=admin, json={"enabled": True}
+    ).is_success
+    assert directory(plan="Pro", sort="last_active")[0]["id"] == str(uid)
+    assert directory(plan="Business") == []
+
+
+def test_admin_account_actions(accounts, monkeypatch):
+    from app.api.v1 import auth
+
+    client, owner, create, aid, admin = accounts
+    uid, user = create()
+    peer, _ = create("admin")
+    exchange = Mock(return_value={"ok": True, "code": "never expose"})
+    monkeypatch.setattr(auth, "exchange", exchange)
+    for target, role in ((uid, "user"), (peer, "admin")):
+        result = client.get(
+            USERS, params={"details": True, "q": str(target)}, headers=admin
+        )
+        assert result.json()["items"][0]["role"] == role
+    for action in ("password-reset", "revoke-sessions"):
+        assert client.post(f"{USERS}/{uid}/{action}", headers=user).status_code == 403
+        for target in (aid, peer):
+            assert (
+                client.post(f"{USERS}/{target}/{action}", headers=admin).status_code
+                == 403
+            )
+        assert (
+            client.post(f"{USERS}/{uuid4()}/{action}", headers=admin).status_code == 404
+        )
+    assert (
+        client.patch(
+            f"{USERS}/{peer}/status", headers=admin, json={"suspended": True}
+        ).status_code
+        == 403
+    )
+    exchange.assert_not_called()
+    reset = f"{USERS}/{uid}/password-reset"
+    with monkeypatch.context() as local:
+        local.setattr(
+            auth,
+            "settings",
+            settings.model_copy(
+                update={"neon_auth_base_url": "https://auth.example.org"}
+            ),
+        )
+        assert client.post(reset, headers=admin).json() == {"ok": True}
+        assert client.post(reset, headers=admin).status_code == 429
+    exchange.assert_called_once()
+    method, address = exchange.call_args.args
+    assert method == "forgot-password" and address.email == f"{uid}@example.org"
+    assert client.get("/api/v1/dashboard", headers=user).status_code == 200
+    assert client.post(f"{USERS}/{uid}/revoke-sessions", headers=admin).json() == {
+        "ok": True
+    }
+    assert client.get("/api/v1/dashboard", headers=user).status_code == 401
+    assert not owner.execute(
+        "SELECT id FROM sessions WHERE user_id=%s", (uid,)
+    ).fetchall()
+    records = owner.execute(
+        "SELECT action, details FROM audit_logs WHERE user_id=%s", (aid,)
+    ).fetchall()
+    assert {action for action, _ in records} >= {
+        "user.revoke_sessions",
+        "user.password_reset_requested",
+    }
+    assert all(details == {"target_user_id": str(uid)} for _, details in records)
+
+
+def test_suspend_revokes_sessions_and_blocks_sign_in(accounts, monkeypatch):
+    from app.api.v1 import auth
+
+    client, owner, create, _, admin = accounts
+    uid, user = create()
+    endpoint = f"{USERS}/{uid}/status"
+    assert client.get("/api/v1/dashboard", headers=user).status_code == 200
+    assert client.patch(endpoint, headers=admin, json={"suspended": True}).is_success
+    query = "SELECT count(*) FROM sessions WHERE user_id=%s"
+    assert owner.execute(query, (uid,)).fetchone() == (0,)
+    assert client.get("/api/v1/dashboard", headers=user).status_code == 401
+
+    # A session that survived an older suspension must also fail authorization.
+    sid, nonce = uuid4(), uuid4()
+    owner.execute(
+        """INSERT INTO sessions(id,user_id,nonce,expires_at)
+           VALUES(%s,%s,%s,now()+interval '1 hour')""",
+        (sid, uid, nonce),
+    )
+    stale = tokens(uid, sid, nonce)
+    credentials = {"Authorization": "Bearer " + stale["access_token"]}
+    assert client.get("/api/v1/dashboard", headers=credentials).status_code == 401
+    refresh = {"refresh_token": stale["refresh_token"]}
+    assert client.post("/api/v1/auth/refresh", json=refresh).status_code == 401
+    body = {"email": f"{uid}@example.org", "password": uuid4().hex}
+    with monkeypatch.context() as local:
+        local.setattr(settings, "neon_auth_base_url", "https://auth.example.org")
+        local.setattr(auth, "authenticate", AsyncMock(return_value=uid))
+        assert client.post("/api/v1/auth/login", json=body).status_code == 403
+    assert client.patch(endpoint, headers=admin, json={"suspended": False}).is_success
+    assert owner.execute(query, (uid,)).fetchone() == (0,)
+    assert client.get("/api/v1/dashboard", headers=user).status_code == 401
+    with monkeypatch.context() as local:
+        local.setattr(settings, "neon_auth_base_url", "https://auth.example.org")
+        local.setattr(auth, "authenticate", AsyncMock(return_value=uid))
+        assert client.post("/api/v1/auth/login", json=body).status_code == 200
 
 
 def test_directory_and_permissions(accounts):
@@ -119,6 +272,57 @@ def test_directory_and_permissions(accounts):
     assert row == last["items"][0] | dict(
         plan="Pro", complimentary=True, can_grant=False
     )
+
+
+def test_temporary_pro_entitlement(accounts):
+    client, owner, create, aid, admin = accounts
+    uid, user = create()
+    path = f"{USERS}/{uid}/pro"
+
+    def grant():
+        return client.patch(path + "-temp", headers=admin, json={"days": 7})
+
+    def plan():
+        return client.get("/api/v1/usage", headers=user).json()["usage"]["name"]
+
+    with app_connection() as runtime:
+        runtime.execute("SELECT set_config('documind.uid',%s,false)", (str(uid),))
+        assert runtime.execute("SELECT dm_temp_pro(%s,7)", (uid,)).fetchone() == (None,)
+    assert (
+        client.patch(path + "-temp", headers=user, json={"days": 7}).status_code == 403
+    )
+    assert (
+        client.patch(
+            f"{USERS}/{aid}/pro-temp", headers=admin, json={"days": 7}
+        ).status_code
+        == 403
+    )
+    assert plan() == "Free"
+    assert grant().is_success and plan() == "Pro"
+    assert grant().status_code == 409
+    assert owner.execute(
+        """SELECT period_end-period_start=interval '7 days' FROM subscriptions
+           WHERE user_id=%s AND status='active' AND provider='complimentary'""",
+        (uid,),
+    ).fetchone() == (True,)
+    owner.execute(
+        """UPDATE subscriptions SET period_start=now()-interval '8 days',
+           period_end=now()-interval '1 day' WHERE user_id=%s""",
+        (uid,),
+    )
+    assert plan() == "Free"
+    assert grant().is_success and plan() == "Pro"
+    assert client.patch(path, headers=admin, json={"enabled": False}).is_success
+    assert plan() == "Free"
+    assert client.patch(path, headers=admin, json={"enabled": True}).is_success
+    assert grant().status_code == 409
+    assert (
+        client.get("/api/v1/usage", headers=user)
+        .json()["subscription"]["period_end"]
+        .startswith("9999-")
+    )
+    billing.gateway.checkout.assert_not_called()
+    billing.gateway.cancel.assert_not_called()
 
 
 def test_grant_revoke_and_no_billing(accounts):
@@ -184,6 +388,10 @@ def test_protect_checkout_and_paid_subscriptions(accounts):
     path = f"{USERS}/{uid}/pro"
 
     def conflict():
+        assert (
+            client.patch(path + "-temp", headers=admin, json={"days": 7}).status_code
+            == 409
+        )
         for enabled in (True, False):
             assert (
                 client.patch(path, headers=admin, json={"enabled": enabled}).status_code
@@ -243,3 +451,40 @@ def test_existing_grants_and_account_erasure(accounts):
             assert runtime.execute(
                 "SELECT dm_erase(%s,%s,NULL)", (uid, sid)
             ).fetchone() == (expected,)
+
+
+def test_reporting_and_controls(accounts):
+    client, owner, create, aid, admin = accounts
+    uid, ordinary = create()
+    settings_path = "/api/v1/admin/platform/settings"
+    api = "/api/v1/admin/"
+    for route in ("analytics", "audit", "platform/settings"):
+        assert client.get(api+route,headers=ordinary).status_code == 403
+    report=client.get(api+"analytics", headers=admin)
+    assert report.status_code == 200, report.text
+    data=report.json()
+    assert data["active_users"]["dau"] >= 2
+    assert "average" in data["latency_ms"] and "retention" in data
+    assert "paid" in data["conversions"]
+    assert client.patch(settings_path,headers=ordinary,json={"maintenance_mode":True}).status_code==403
+    assert client.patch(settings_path,headers=admin,json={"feature_flags":{"unknown":False}}).status_code==422
+    assert client.patch(settings_path,headers=admin,json={"max_upload_mb_override":0}).status_code==422
+    try:
+        response=client.patch(settings_path,headers=admin,json={
+            "maintenance_mode":True,"feature_flags":{"study_center":False},
+            "max_upload_mb_override":1,
+        })
+        assert response.status_code==200, response.text
+        assert client.get("/api/v1/study/overview",headers=ordinary).status_code==503
+        assert client.get("/api/v1/study/overview",headers=admin).status_code==200
+        assert client.post("/api/v1/documents/uploads",json={},headers=ordinary).status_code==503
+        assert client.patch(settings_path,headers=admin,json={"maintenance_mode":False}).is_success
+        assert client.post("/api/v1/documents/uploads",headers=ordinary,
+            json={"name":"test.pdf","size":1200000,"checksum":"0"*64}).status_code==402
+        results=client.get(api+"audit?q=platform.settings.updated",headers=admin).json()["items"]
+        assert results and results[0]["result"]=="Completed"
+        assert all("values" not in r["details"] for r in results)
+        assert not client.get(api+"audit?end=2001-01-01",headers=admin).json()["items"]
+        assert client.get(api+"audit?start=2025-01-01&end=2024-01-01",headers=admin).status_code==422
+    finally:
+        owner.execute("DELETE FROM platform_settings WHERE updated_by=%s",(aid,))

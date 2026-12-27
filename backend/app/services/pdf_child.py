@@ -311,7 +311,8 @@ def render(doc, start, options):
         page.draw_rect(
             rect, color=None, fill=(1, 0.81, 0.10), fill_opacity=0.39, overlay=True
         )
-    scale = min(2.4, 2048 / max(page.rect.width, page.rect.height))
+    long_edge = 260 if options.get("thumbnail") else 2048
+    scale = min(2.4, long_edge / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False, annots=False)
     image = pix.tobytes("jpeg", jpg_quality=85)
     if options["pdf"]:

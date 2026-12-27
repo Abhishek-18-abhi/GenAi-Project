@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 from app.api.v1 import study
 from app.main import app
-from app.services import study_engine
+from app.services import study_engine, tools
 from fastapi import HTTPException
 
 MIGRATION_019 = (
@@ -129,6 +129,77 @@ def test_build_study_material_invalid_inputs() -> None:
         study_engine.build_study_material(SAMPLE_PAGES, "t.pdf", "unknown")
     with pytest.raises(ValueError):
         study_engine.build_study_material(SAMPLE_PAGES, "t.pdf", "marks", marks=7)
+
+
+def test_notes_and_mindmap_follow_chapters_across_page_breaks() -> None:
+    pages = [
+        {"page_number": 6, "content": "Chapter I: Motion\nSpeed = distance / time\nUNIT 2: HEAT\nHeat is energy."},
+        {"page_number": 7, "content": "Temperature can be measured in kelvin."},
+    ]
+    notes = study_engine.build_study_material(pages, "p.pdf", "notes")["sections"]
+    assert [s["heading"] for s in notes] == ["Chapter I: Motion", "UNIT 2: HEAT", "UNIT 2: HEAT"]
+    assert notes[0]["bullets"] == ["Speed = distance / time"]
+    tree = study_engine.build_study_material(pages, "p.pdf", "mindmap", topic="heat")
+    assert [node["page"] for node in tree["children"]] == [6, 7]
+    assert tree["children"][1]["children"][0]["label"] == pages[1]["content"]
+
+
+def test_revision_priorities_are_grounded_and_topic_misses_stay_empty() -> None:
+    guide = study_engine.build_study_material(SAMPLE_PAGES, "t.pdf", "revision")
+    questions = guide["important_questions"]
+    assert questions and questions[0]["frequency"] >= 2
+    for question in questions:
+        assert question["evidence"] in SAMPLE_PAGES[question["page_number"] - 1]["content"]
+    for kind, key in (("revision", "bullets"), ("advanced", "points"), ("marks", "sections")):
+        empty = study_engine.build_study_material(SAMPLE_PAGES, "t.pdf", kind, topic="Glaciers")
+        assert empty[key] == []
+
+
+def test_syllabus_partial_coverage_and_short_topics() -> None:
+    result = study_engine.map_syllabus(
+        [{"content": "Unit 1: AI\nTopic 2: Entropy radiation"}],
+        [{"pages": [{"page_number": 8, "content": "AI and entropy"}]}],
+    )
+    assert [row["status"] for row in result["topics"]] == ["covered", "partial"]
+    assert result["topics"][1]["matches"][0]["page_number"] == 8
+    assert result["summary"]["readiness_pct"] == 75
+
+
+def test_pyq_counts_short_numbered_questions_with_mark_suffixes() -> None:
+    result = study_engine.analyze_pyq([
+        {"document_id": "one", "pages": [{"content": "q1 Define entropy. (2 marks)"}]},
+        {"document_id": "two", "pages": [{"content": "2. What is entropy? [5]"}]},
+    ])
+    cluster = result["clusters"][0]
+    assert cluster["papers_count"] == cluster["frequency"] == 2
+    assert cluster["topic"] == "Entropy"
+
+
+@pytest.mark.parametrize("difficulty,choice_count", [("easy", 2), ("medium", 3), ("hard", 4)])
+def test_mcq_difficulty_and_insufficient_evidence(difficulty, choice_count) -> None:
+    rows = ["Alpha: red", "Beta: green", "Gamma: blue", "Delta: orange"]
+    pages = [{"page_number": 5, "content": "\n".join(rows)}]
+    exam = study_engine.generate_exam(pages, "colors.pdf", difficulty=difficulty)
+    assert len(exam["questions"]) == 4
+    for question in exam["questions"]:
+        assert question["type"] == "mcq"
+        assert question["answer"] in question["choices"]
+        assert len(set(question["choices"])) == choice_count
+    pages[0]["content"] = "Only one potential answer is available."
+    assert not study_engine.generate_exam(pages, "single.pdf")["questions"]
+
+
+def test_open_grading_explains_overlap_and_requires_exact_symbol_answers() -> None:
+    questions = [
+        {"id": "1", "type": "descriptive", "answer": "entropy pressure temperature heat", "page_number": 9},
+        {"id": "2", "type": "short", "answer": "2 + 3 = 5"},
+    ]
+    result = study_engine.score_exam(questions, {"1": "heat", "2": "unrelated"})
+    first, second = result["results"]
+    assert first["score"] == 0.45 and first["page_number"] == 9
+    assert "1 of 4" in first["explanation"] and "55%" in first["rubric"]
+    assert not second["correct"]
+    assert study_engine.score_exam(questions, {"2": "2 + 3 = 5"})["results"][1]["correct"]
 
 
 def test_map_syllabus_classifications() -> None:
@@ -252,6 +323,33 @@ def test_build_schedule_and_achievements() -> None:
         "Syllabus Mapped": True,
         "PYQ Analyst": False,
     }
+
+
+def test_study_count_limit_preserves_existing_tool_default() -> None:
+    content = "\n".join(f"Attribute {n}: value {n}" for n in range(35))
+    pages = [{"page_number": 1, "content": content}]
+    rows, _ = tools.extract(pages)
+    assert len(tools.study(rows)) == 20
+    assert len(tools.study(rows, limit=5)) == 5
+    assert len(tools.study(rows, limit=100)) == 30
+    assert len(study_engine.generate_exam(pages, "t.pdf", count=30)["questions"]) == 30
+
+
+def test_schedule_ignores_duplicate_topics_and_expired_plans() -> None:
+    day = date(2026, 12, 1)
+    topics = [" Motion ", "motion", "Heat", "Cells"]
+    assert not study_engine.build_schedule(topics, "2026-11-30", today=day)
+    assert study_engine.build_schedule(
+        topics, day, completed_topics=[" heat "], today=day
+    ) == [{"date": day.isoformat(), "minutes": 45, "topics": ["Motion", "Cells"]}]
+
+
+def test_repeated_early_reviews_stay_within_calendar_and_storage_bounds() -> None:
+    card = {"ease": 2.5, "repetitions": 0, "interval_days": 1}
+    for _ in range(30):
+        card = study_engine.sm2_next(card["ease"], card["interval_days"], card["repetitions"], 5)
+    assert card["interval_days"] == 3650
+    assert study_engine.sm2_next(99.99, 1, 3, 5)["ease"] == 99.99
 
 
 def test_migration_019_structure_and_rls() -> None:

@@ -33,7 +33,7 @@ def test_live(monkeypatch) -> None:
     email = f"{uuid4().hex}@example.org"
     other = f"{uuid4().hex}@example.org"
     active_email = f"{uuid4().hex}@example.org"
-    with TestClient(app, base_url="https://testserver") as client:
+    with TestClient(app, base_url="https://testserver", client=("192.0.2.4", 50000)) as client:
 
         def req(method, path, status=200, **kw):
             res = client.request(method, "/api/v1/" + path, **kw)
@@ -149,6 +149,15 @@ def test_live(monkeypatch) -> None:
             assert (
                 image.status_code == 200 and image.headers.get("x-highlighted") == "1"
             )
+            preview = {"format": "thumbnail"}
+            assert client.get(page_url, params=preview, headers=b).status_code == 404
+            thumbnail = client.get(page_url, params=preview, headers=h)
+            assert thumbnail.status_code == 200
+            assert thumbnail.headers["content-type"] == "image/jpeg"
+            assert thumbnail.headers["cache-control"] == "private, no-store"
+            assert thumbnail.content.startswith(b"\xff\xd8")
+            pixmap = pymupdf.Pixmap(thumbnail.content)
+            assert max(pixmap.width, pixmap.height) <= 260
             assert (
                 client.get(
                     page_url, params={"chunk_id": str(uuid4())}, headers=h

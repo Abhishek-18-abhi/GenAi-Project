@@ -7,25 +7,26 @@ import hashlib
 import re
 from pathlib import Path
 from typing import Annotated
-from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
 
 from ...core.database import db
 from ...core.security import CurrentUser
+from ...services import vector_store
+from ...services.chunker import split
+from ...services.embeddings import embed
 from ...services.format_parser import (
     ALLOWED_FORMATS,
     MAX_URL_BYTES,
     NON_PDF_FORMATS,
     URL_TIMEOUT_SECONDS,
-    dispatch_format,
-    parse_url_html,
-    validate_safe_url,
+    ocr_languages,
 )
+from ...services.format_parser import dispatch_isolated as dispatch_format
+from ...services.format_parser import fetch_safe_html as _fetch_safe_html
+from ...services.format_parser import parse_html_isolated as parse_url_html
 from ...services.intelligence import (
     compare_matrix,
     cross_summary,
@@ -36,7 +37,9 @@ from ...services.intelligence import (
 )
 from ...services.limits import limit
 from ...services.query_cache import cache_stats, invalidate_user
+from ...services.tools import extract
 from ...services.usage_service import check, meter, usage
+from .documents import capacity
 from .productivity import classify_document
 
 router = APIRouter(prefix="/intelligence", tags=["intelligence"])
@@ -49,56 +52,10 @@ def _clean_filename(raw: str, fallback: str = "imported.txt") -> str:
     base = _UNSAFE_FILENAME_RE.sub("_", base).strip(" ._")
     if not base:
         return fallback
+    suffix = Path(base).suffix
+    if len(base) > 160 and 1 < len(suffix) < 16:
+        return base[:160-len(suffix)] + suffix
     return base[:160]
-
-
-class _NoRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def _fetch_safe_html(url: str, max_redirects: int = 3) -> tuple[str, str]:
-    """Fetch HTTPS HTML safely with SSRF validation on every redirect hop."""
-    current_url = url
-    opener = build_opener(_NoRedirectHandler)
-    for _ in range(max_redirects + 1):
-        normalized, _ = validate_safe_url(current_url)
-        req = Request(
-            normalized,
-            headers={
-                "User-Agent": "DocuMindBot/1.0 (safe document import)",
-                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.8",
-            },
-        )
-        try:
-            with opener.open(req, timeout=URL_TIMEOUT_SECONDS) as resp:
-                status = getattr(resp, "status", 200)
-                if status in (301, 302, 303, 307, 308):
-                    location = resp.headers.get("Location")
-                    if not location:
-                        raise ValueError("Redirect missing Location header.")
-                    current_url = urljoin(normalized, location)
-                    continue
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if ctype and not any(
-                    tok in ctype for tok in ("text/html", "application/xhtml+xml", "text/plain")
-                ):
-                    raise ValueError("URL must return HTML or plain text.")
-                raw = resp.read(MAX_URL_BYTES + 1)
-                if len(raw) > MAX_URL_BYTES:
-                    raise ValueError("Remote page exceeds 2 MB limit.")
-                return normalized, raw.decode("utf-8", errors="replace")
-        except HTTPError as exc:
-            if exc.code in (301, 302, 303, 307, 308):
-                location = exc.headers.get("Location") if exc.headers else None
-                if not location:
-                    raise ValueError("Redirect missing Location header.") from exc
-                current_url = urljoin(normalized, location)
-                continue
-            raise ValueError(f"Remote server returned HTTP {exc.code}.") from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            raise ValueError("Unable to fetch remote URL.") from exc
-    raise ValueError("Too many redirects while fetching URL.")
 
 
 async def _load_doc_pages(
@@ -135,6 +92,40 @@ async def _load_doc_pages(
     return doc, pages
 
 
+async def _prepare_index(pages: list[dict]) -> tuple[list, list]:
+    # Reject excessive inputs before doing CPU work. No connection is held during inference.
+    if any("\x00" in p["content"] for p in pages):
+        raise HTTPException(422, "Document contains invalid text.")
+    if sum(len(p["content"]) for p in pages) > 1_200_000:
+        raise HTTPException(413, "Extracted text exceeds the indexing limit. Split the document.")
+    parts = [(p["page_number"], chunk) for p in pages for chunk in split(p["content"])]
+    if not parts:
+        raise HTTPException(422, "No readable text was found.")
+    # Repeated headers and copied slides need a single embedding, but keep
+    # every original page/position when saving so citations remain precise.
+    unique = list(dict.fromkeys(text for _, text in parts))
+    vectors = []
+    try:
+        for start in range(0, len(unique), 24):
+            batch = unique[start:start+24]
+            vectors.extend(await asyncio.to_thread(embed, batch))
+    except (RuntimeError, ValueError, OSError, ImportError) as exc:
+        raise HTTPException(503, "Indexing unavailable. Retry this import later.") from exc
+    by_text = dict(zip(unique, vectors, strict=True))
+    return parts, [by_text[text] for _, text in parts]
+
+
+async def _existing(s, uid, digest, source_format):
+    row = await s.one(
+        """SELECT id,filename,source_format,page_count,status,size_bytes
+           FROM documents WHERE user_id=:uid AND checksum=:digest AND source_format=:fmt
+           AND status='ready' AND deleted_at IS NULL
+           ORDER BY created_at DESC LIMIT 1""",
+        uid=uid, digest=digest, fmt=source_format,
+    )
+    return {**row, "duplicate": True} if row else None
+
+
 async def _store_ready_document(
     uid: UUID,
     filename: str,
@@ -145,10 +136,28 @@ async def _store_ready_document(
     digest = hashlib.sha256(raw_bytes).hexdigest()
     category = classify_document(filename)
     did = uuid4()
-    page_count = len(pages)
+    # Preserve original slide/sheet numbers when empty slides were skipped.
+    page_count = max((p["page_number"] for p in pages), default=0)
+    if not page_count:
+        raise HTTPException(422, "No readable text was found.")
+    size = len(raw_bytes)
     async with db(uid) as s:
         plan = await usage(s, uid)
-        check(plan, page_count, len(raw_bytes))
+        if existing := await _existing(s, uid, digest, source_format):
+            return existing
+        check(plan, page_count, size)
+        await capacity(s, uid, plan, size)
+    parts, vectors = await _prepare_index(pages)
+    content = [""] * page_count
+    for p in pages:
+        content[p["page_number"] - 1] = p["content"]
+    # Recheck under the account lock and publish pages, chunks, and usage atomically.
+    async with db(uid) as s:
+        plan = await usage(s, uid)
+        if existing := await _existing(s, uid, digest, source_format):
+            return existing
+        check(plan, page_count, size)
+        await capacity(s, uid, plan, size)
         await meter(s, uid, plan["id"], 1, page_count)
         await s.rows(
             """INSERT INTO documents(
@@ -169,15 +178,7 @@ async def _store_ready_document(
             category=category,
             fmt=source_format,
         )
-        for page in pages:
-            await s.rows(
-                """INSERT INTO document_pages(document_id, user_id, page_number, content)
-                VALUES(:did, :uid, :pno, :content)""",
-                did=did,
-                uid=uid,
-                pno=int(page["page_number"]),
-                content=str(page["content"]),
-            )
+        await vector_store.save(s, uid, did, content, parts, vectors)
     invalidate_user(uid)
     return {
         "id": did,
@@ -186,7 +187,50 @@ async def _store_ready_document(
         "page_count": page_count,
         "status": "ready",
         "size_bytes": len(raw_bytes),
+        "chunk_count": len(parts),
+        "duplicate": False,
     }
+
+
+@router.get("/pages/{did}/{page}")
+async def imported_page(did: UUID, page: int, u: CurrentUser) -> dict:
+    uid = u["id"]
+    async with db(uid) as s:
+        result = await s.one(
+            """SELECT p.page_number,p.content,d.source_format,d.page_count
+            FROM document_pages p JOIN documents d ON p.document_id=d.id AND p.user_id=d.user_id
+            WHERE d.id=:did AND d.user_id=:uid AND d.deleted_at IS NULL
+            AND d.status='ready' AND p.page_number=:page""",
+            did=did, uid=uid, page=page,
+        )
+    if not result:
+        raise HTTPException(404, "Page unavailable.")
+    return result
+
+
+@router.post("/reindex/{did}")
+async def reindex_import(did: UUID, u: CurrentUser) -> dict:
+    """Repair imports stored by the old page-only importer without double metering."""
+    uid = u["id"]
+    await limit("format-import", str(uid), 15)
+    eligible = """id=:did AND user_id=:uid AND status='ready' AND deleted_at IS NULL
+        AND source_format <> 'pdf' AND NOT EXISTS (
+          SELECT 1 FROM chunks WHERE document_id=:did AND user_id=:uid)"""
+    async with db(uid) as s:
+        if not await s.one("SELECT id FROM documents WHERE " + eligible, uid=uid, did=did):
+            raise HTTPException(404, "No unindexed import available.")
+        document, pages = await _load_doc_pages(s, uid, did, max_chars=1_200_001)
+    parts, vectors = await _prepare_index(pages)
+    async with db(uid) as s:
+        if not await s.one(
+            "UPDATE documents SET content_version=content_version+1 WHERE " + eligible
+            + " AND content_version=:version RETURNING id",
+            did=did, uid=uid, version=document["content_version"],
+        ):
+            raise HTTPException(409, "Document changed. Refresh the library.")
+        await vector_store.save(s, uid, did, [], parts, vectors)
+    invalidate_user(uid)
+    return {"id": did, "status": "ready"}
 
 
 class ImportUrlRequest(BaseModel):
@@ -214,6 +258,7 @@ async def supported_formats(u: CurrentUser) -> dict:
     return {
         "formats": list(ALLOWED_FORMATS),
         "import_formats": list(NON_PDF_FORMATS),
+        "ocr_languages": ocr_languages(),
         "url_import": {
             "enabled": True,
             "scheme": "https",
@@ -228,10 +273,12 @@ async def supported_formats(u: CurrentUser) -> dict:
 
 
 @router.post("/import-format", status_code=201)
-async def import_format(file: UploadFile, u: CurrentUser) -> dict:
+async def import_format(file: UploadFile, u: CurrentUser, ocr_language: str = Form("eng")) -> dict:
     uid = u["id"]
     await limit("format-import", str(uid), 15)
-    filename = _clean_filename(file.filename or "")
+    if not file.filename or not Path(file.filename).suffix:
+        raise HTTPException(415, "A supported file extension is required.")
+    filename = _clean_filename(file.filename)
     ext = Path(filename).suffix.lower().lstrip(".")
     if ext not in NON_PDF_FORMATS:
         raise HTTPException(
@@ -241,13 +288,19 @@ async def import_format(file: UploadFile, u: CurrentUser) -> dict:
     async with db(uid) as s:
         plan = await usage(s, uid)
         max_bytes = int(plan["max_mb"]) * 1024**2
+        if file.size and file.size > max_bytes:
+            raise HTTPException(402, "File exceeds the plan's size limit.")
     data = await file.read(max_bytes + 1)
     if not data:
         raise HTTPException(422, "Uploaded file is empty.")
     if len(data) > max_bytes:
         raise HTTPException(402, "File exceeds the plan's size limit.")
+    if ext not in {"jpg", "jpeg", "png"}:
+        async with db(uid) as s:
+            if existing := await _existing(s, uid, hashlib.sha256(data).hexdigest(), ext):
+                return existing
     try:
-        src_fmt, pages = await asyncio.to_thread(dispatch_format, filename, data)
+        src_fmt, pages = await asyncio.to_thread(dispatch_format, filename, data, ocr_language)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return await _store_ready_document(uid, filename, data, src_fmt, pages)
@@ -258,7 +311,6 @@ async def import_url(body: ImportUrlRequest, u: CurrentUser) -> dict:
     uid = u["id"]
     await limit("url-import", str(uid), 10)
     try:
-        validate_safe_url(body.url)
         normalized_url, html_text = await asyncio.to_thread(_fetch_safe_html, body.url)
         pages = await asyncio.to_thread(parse_url_html, html_text)
     except ValueError as exc:
@@ -270,15 +322,27 @@ async def import_url(body: ImportUrlRequest, u: CurrentUser) -> dict:
     return await _store_ready_document(uid, filename, raw_bytes, "url", pages)
 
 
+class ExtractedField(BaseModel):
+    field: str = Field(min_length=1, max_length=120000)
+    value: str = Field(min_length=1, max_length=120000)
+    page_number: int = Field(ge=1)
+
+
 @router.post("/entities")
 async def get_entities(body: DocumentIdRequest, u: CurrentUser) -> dict:
     uid = u["id"]
     async with db(uid) as s:
         doc, pages = await _load_doc_pages(s, uid, body.document_id)
     entities = await asyncio.to_thread(extract_entities, pages)
+    rows, partial = await asyncio.to_thread(extract, pages, fields_only=True)
+    fields = [ExtractedField(field=r["field"], value=r["value"], page_number=r["page"])
+              for r in rows if r["field"] and r["value"]]
     return {
         "document_id": str(doc["id"]),
         "filename": doc["filename"],
+        "source_format": doc["source_format"],
+        "fields": fields,
+        "truncated": partial or pages[-1]["page_number"] < doc["page_count"],
         **entities,
     }
 
@@ -297,6 +361,7 @@ async def get_compare_matrix(body: MultiDocRequest, u: CurrentUser) -> dict:
                 {
                     "document_id": str(doc["id"]),
                     "filename": doc["filename"],
+                    "source_format": doc["source_format"],
                     "pages": pages,
                 }
             )
@@ -311,10 +376,13 @@ async def get_version_diff(body: VersionDiffRequest, u: CurrentUser) -> dict:
     async with db(uid) as s:
         left_doc, left_pages = await _load_doc_pages(s, uid, body.left_id, max_chars=160000)
         right_doc, right_pages = await _load_doc_pages(s, uid, body.right_id, max_chars=160000)
+    if (left_pages[-1]["page_number"] < left_doc["page_count"] or
+            right_pages[-1]["page_number"] < right_doc["page_count"]):
+        raise HTTPException(422, "Split large documents into smaller files for a complete version comparison.")
     diff = await asyncio.to_thread(version_diff, left_pages, right_pages)
     return {
-        "left": {"document_id": str(left_doc["id"]), "filename": left_doc["filename"]},
-        "right": {"document_id": str(right_doc["id"]), "filename": right_doc["filename"]},
+        "left": {"document_id": str(left_doc["id"]), "filename": left_doc["filename"], "source_format": left_doc["source_format"]},
+        "right": {"document_id": str(right_doc["id"]), "filename": right_doc["filename"], "source_format": right_doc["source_format"]},
         **diff,
     }
 
@@ -333,6 +401,7 @@ async def get_conflicts(body: MultiDocRequest, u: CurrentUser) -> dict:
                 {
                     "document_id": str(doc["id"]),
                     "filename": doc["filename"],
+                    "source_format": doc["source_format"],
                     "pages": pages,
                 }
             )
@@ -353,6 +422,7 @@ async def get_cross_summary(body: MultiDocRequest, u: CurrentUser) -> dict:
                 {
                     "document_id": str(doc["id"]),
                     "filename": doc["filename"],
+                    "source_format": doc["source_format"],
                     "pages": pages,
                 }
             )
@@ -375,34 +445,53 @@ async def get_prompts(document_id: UUID, u: CurrentUser) -> dict:
 @router.get("/evaluation")
 async def get_evaluation(u: CurrentUser) -> dict:
     uid = u["id"]
-    is_admin = u.get("role") == "admin"
+    # Personal feedback is scoped identically for administrators in user mode.
     async with db(uid) as s:
-        if is_admin:
-            stats = await s.one(
-                """SELECT
-                    count(*) FILTER (WHERE feedback = 'up')::int AS up,
-                    count(*) FILTER (WHERE feedback = 'down')::int AS down,
-                    percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_ms)
-                        FILTER (WHERE latency_ms IS NOT NULL)::float AS p50_ms,
-                    percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)
-                        FILTER (WHERE latency_ms IS NOT NULL)::float AS p95_ms
-                FROM messages
-                WHERE role = 'assistant'"""
-            )
-        else:
-            stats = await s.one(
-                """SELECT
-                    count(*) FILTER (WHERE feedback = 'up')::int AS up,
-                    count(*) FILTER (WHERE feedback = 'down')::int AS down,
-                    percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_ms)
-                        FILTER (WHERE latency_ms IS NOT NULL)::float AS p50_ms,
-                    percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)
-                        FILTER (WHERE latency_ms IS NOT NULL)::float AS p95_ms
-                FROM messages
-                WHERE user_id = :uid AND role = 'assistant'""",
-                uid=uid,
-            )
-
+        stats = await s.one(
+            """SELECT count(*) FILTER (WHERE feedback='up')::int AS up,
+                      count(*) FILTER (WHERE feedback='down')::int AS down,
+                      percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms,
+                      percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
+               FROM messages WHERE user_id=:uid AND role='assistant'""", uid=uid,
+        )
+        trend = await s.rows(
+            """WITH days AS (
+                   SELECT (now() AT TIME ZONE 'UTC')::date - i AS day
+                   FROM generate_series(0,6) AS i
+               )
+               SELECT day AS date,
+                      count(*) FILTER (WHERE m.feedback='up') AS up,
+                      count(*) FILTER (WHERE m.feedback='down') AS down
+               FROM days LEFT JOIN messages m ON m.user_id=:uid AND m.role='assistant'
+                 AND m.created_at >= day::timestamp AT TIME ZONE 'UTC'
+                 AND m.created_at < (day+1)::timestamp AT TIME ZONE 'UTC'
+               GROUP BY day ORDER BY day""", uid=uid,
+        )
+        models = await s.rows(
+            """SELECT model,count(*) AS responses,
+                      count(*) FILTER (WHERE feedback='up') AS helpful,
+                      count(*) FILTER (WHERE feedback='down') AS unhelpful,
+                      percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_ms) AS median_ms
+               FROM messages WHERE user_id=:uid AND role='assistant' AND model IS NOT NULL
+               GROUP BY model ORDER BY responses DESC,model LIMIT 10""", uid=uid,
+        )
+        resources = await s.one(
+            """WITH library AS (
+                   SELECT id,page_count,size_bytes FROM documents
+                   WHERE user_id=:uid AND deleted_at IS NULL AND status='ready'
+               )
+               SELECT count(*) AS documents,coalesce(sum(page_count),0) AS pages,
+                      coalesce(sum(size_bytes),0)::bigint AS source_bytes,
+                      (SELECT count(*) FROM chunks c JOIN library d ON d.id=c.document_id
+                       WHERE c.user_id=:uid) AS chunks FROM library""", uid=uid,
+        )
+    model_notes = []
+    for row in models:
+        latency = f"{row['median_ms']:.0f} ms median" if row["median_ms"] is not None else "latency unavailable"
+        model_notes.append(
+            f"{row['model']} ({row['responses']} answers, {latency}, "
+            f"{row['helpful']} helpful, {row['unhelpful']} unhelpful)"
+        )
     return {
         "historical_benchmarks": {
             "source": "historical_baseline",
@@ -426,7 +515,7 @@ async def get_evaluation(u: CurrentUser) -> dict:
             },
         },
         "live_feedback": {
-            "scope": "global" if is_admin else "user",
+            "scope": "user",
             "up": int((stats or {}).get("up") or 0),
             "down": int((stats or {}).get("down") or 0),
         },
@@ -438,5 +527,16 @@ async def get_evaluation(u: CurrentUser) -> dict:
             if stats and stats.get("p95_ms") is not None
             else None,
         },
-        "cache": cache_stats(),
+        "feedback_trend": trend,
+        "resources": resources,
+        # Same six PDFs and model in both runs. See benchmark/results/report.md.
+        "comparison": [
+            {"pipeline": "Phase A (64ffb45)", "hit_at_1": "83.3%", "citation_accuracy": "32.3%", "not_found_accuracy": "16.7%"},
+            {"pipeline": "Phase B (30136f9)", "hit_at_1": "97.2%", "citation_accuracy": "89.5%", "not_found_accuracy": "75.0%"},
+        ],
+        "models": models,
+        "model_note": "Historical pipeline comparison on 48 questions with local extractive answers. "
+                      + ("Your answer history by model. " + " · ".join(model_notes)
+                         if model_notes else "No model history yet."),
+        **({"cache": cache_stats()} if u.get("role") == "admin" else {}),
     }

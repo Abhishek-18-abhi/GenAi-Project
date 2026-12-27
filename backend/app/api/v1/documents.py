@@ -119,7 +119,10 @@ async def library(
         files = await s.rows(
             f"""SELECT d.id,d.filename,d.page_count,d.status,d.created_at,
         d.folder_id,d.tags,d.category,d.is_favorite,d.last_opened_at,d.last_page,
-        d.size_bytes,d.checksum,d.deleted_at,
+        d.size_bytes,d.checksum,d.deleted_at,d.source_format,
+        (d.source_format <> 'pdf' AND d.status='ready' AND NOT EXISTS (
+          SELECT 1 FROM chunks c WHERE c.user_id=d.user_id AND c.document_id=d.id
+        )) AS needs_index,
         CASE WHEN d.status='failed' THEN d.error END AS error,
         coalesce(j.next_page-1,CASE WHEN d.status='ready' THEN d.page_count ELSE 0 END) AS processed,
         j.attempts,j.id IS NOT NULL AS managed,
@@ -333,7 +336,7 @@ async def retry(did: UUID, u: CurrentUser):
         plan = await usage(s, uid)
         row = await s.one(
             """SELECT d.page_count,d.size_bytes FROM documents d JOIN ingestion_jobs j
-        ON j.document_id=d.id AND j.user_id=d.user_id WHERE d.user_id=:uid AND d.id=:did AND j.state='failed'
+        ON j.document_id=d.id AND j.user_id=d.user_id WHERE d.user_id=:uid AND d.id=:did AND j.state='failed' AND d.deleted_at IS NULL
         FOR UPDATE OF j""",
             **keys,
         )
@@ -364,16 +367,21 @@ async def page_view(
     chunk_id: UUID | None = None,
     offset: int = Query(0, ge=0, le=80000),
     length: int = Query(360, ge=1, le=900),
-    format: Literal["image", "pdf"] = "image",
+    format: Literal["image", "pdf", "thumbnail"] = "image",
 ):
     """Only render stored owner data. The browser never supplies annotation text."""
     uid = u["id"]
-    await limit("page-view", str(uid), 30)
+    if format == "thumbnail":
+        if number != 1 or chunk_id:
+            raise HTTPException(422, "Only first-page previews are available.")
+        await limit("thumbnail", str(uid), 30)
+    else:
+        await limit("page-view", str(uid), 30)
     async with db(uid) as s:
         doc = await s.one(
             """SELECT d.page_count,b.content FROM documents d LEFT JOIN document_blobs b
           ON b.document_id=d.id AND b.user_id=d.user_id
-          WHERE d.id=:did AND d.user_id=:uid AND d.status='ready' AND :num BETWEEN 1 AND d.page_count""",
+          WHERE d.id=:did AND d.user_id=:uid AND d.status='ready' AND d.deleted_at IS NULL AND :num BETWEEN 1 AND d.page_count""",
             did=did,
             uid=uid,
             num=number,
@@ -398,7 +406,7 @@ async def page_view(
     try:
         data = doc["content"] or await asyncio.to_thread(storage.read, did)
         output, marked = await asyncio.to_thread(
-            parse_range, data, number, 0, {"excerpt": excerpt, "pdf": format == "pdf"}
+            parse_range, data, number, 0, {"excerpt": excerpt, "pdf": format == "pdf", "thumbnail": format == "thumbnail"}
         )
     except (OSError, ValueError):
         raise HTTPException(
@@ -408,6 +416,7 @@ async def page_view(
         output,
         media_type="application/pdf" if format == "pdf" else "image/jpeg",
         headers={
+            "Cache-Control": "private, no-store",
             "X-Page-Count": str(doc["page_count"]),
             "X-Highlighted": "1" if marked else "0",
             "Content-Disposition": f'inline; filename="page-{number}.{"pdf" if format == "pdf" else "jpg"}"',

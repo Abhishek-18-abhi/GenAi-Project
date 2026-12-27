@@ -44,17 +44,49 @@ _STOP_ENTITIES = frozenset(
 )
 
 
+def _evidence_tokens(text: str) -> list[str]:
+    text = re.sub(r"(?<=\d),(?=\d)", "", text.casefold())
+    return re.findall(r"\d+(?:\.\d+)?%?|[^\W\d_]+", text)
+
+
 def evidence_status(citations: list | None, answer_text: str | None) -> str:
-    """Return honest grounding status without invented confidence percentages."""
-    cites = [c for c in (citations or []) if c]
+    """Conservative excerpt matching, not an estimate of factual correctness."""
+    cites = [c for c in (citations or []) if isinstance(c, dict)]
     text = (answer_text or "").strip()
     if not cites:
         return "unsupported"
     if not text or _NOT_FOUND_RE.search(text):
         return "partial"
-    if len(cites) >= 1 and len(text) >= 15:
+    excerpts = {
+        str(c.get("number", i)): _evidence_tokens(str(c.get("snippet") or ""))
+        for i, c in enumerate(cites, 1)
+    }
+    decisions = []
+    # Citation scope is one answer line. A line without a source cannot
+    # borrow a matching passage from an unrelated claim in the response.
+    for line in text.splitlines():
+        numbers = re.findall(r"\[(\d+)\]", line)
+        words = _evidence_tokens(re.sub(r"\[\d+\]", "", line))
+        if not words:
+            continue
+        if not numbers or any(n not in excerpts for n in numbers):
+            decisions.append("unsupported")
+            continue
+        candidates = [excerpts[n] for n in numbers]
+        facts = {w for w in words if w[0].isdigit()}
+        # Do not combine unrelated snippets to corroborate one numeric claim.
+        valid = [tokens for tokens in candidates if tokens and facts.issubset(tokens)]
+        if not valid:
+            decisions.append("unsupported")
+        elif any(" " + " ".join(words) + " " in " " + " ".join(tokens) + " " for tokens in valid):
+            decisions.append("supported")
+        elif any(set(words).intersection(tokens) - {"is", "of", "in", "the", "a", "an"} for tokens in valid):
+            decisions.append("partial")
+        else:
+            decisions.append("unsupported")
+    if decisions and all(d == "supported" for d in decisions):
         return "supported"
-    return "partial"
+    return "partial" if any(d != "unsupported" for d in decisions) else "unsupported"
 
 
 def extract_entities(pages: list[dict]) -> dict:
@@ -134,19 +166,45 @@ def extract_entities(pages: list[dict]) -> dict:
     }
 
 
+# Only compare simple assertions with the same subject, verb and time qualifier.
+_CLAIM = re.compile(
+    r"^(?:the\s+)?(?P<subject>[\w &'/-]{2,80}?)\s+"
+    r"(?P<verb>moved to|relocated to|is located in|is based in|was|is|were|are|"
+    r"totalled|totaled|reached|amounted to|equals)\s+"
+    r"(?P<value>[^:|]{1,100}?)(?P<time>\s+(?:in|for|during)\s+\d{4})?$",
+    re.IGNORECASE,
+)
+
+
 def _doc_field_map(pages: list[dict]) -> dict[str, dict]:
     rows, _ = extract(pages, fields_only=True)
     field_map: dict[str, dict] = {}
+    ambiguous = set()
     for row in rows:
         key = row["field"].strip().casefold()
         if not key:
             continue
+        if key in field_map and field_map[key]["value"].casefold() != row["value"].strip().casefold():
+            ambiguous.add(key)
         if key not in field_map:
             field_map[key] = {
                 "field": row["field"].strip(),
                 "value": row["value"].strip(),
                 "page_number": int(row["page"]),
             }
+    for page in pages:
+        for sentence in re.split(r"\n+|(?<=[.!?])\s+", page["content"]):
+            match = _CLAIM.fullmatch(sentence.strip().rstrip(".!?"))
+            if not match:
+                continue
+            label = " ".join((match["subject"] + " " + match["verb"] + (match["time"] or "")).split())
+            key = "statement:" + label.casefold()
+            value = match["value"].strip()
+            if key in field_map and field_map[key]["value"].casefold() != value.casefold():
+                ambiguous.add(key)
+            field_map[key] = dict(field=label, value=value, page_number=int(page["page_number"]))
+    for key in ambiguous:
+        field_map.pop(key)
     return field_map
 
 
@@ -156,7 +214,7 @@ def compare_matrix(docs: list[dict]) -> dict:
         raise ValueError("Compare matrix requires between 2 and 5 documents.")
 
     doc_meta = [
-        {"document_id": str(d["document_id"]), "filename": str(d["filename"])}
+        {"document_id": str(d["document_id"]), "filename": str(d["filename"]), "source_format": d.get("source_format", "pdf")}
         for d in docs
     ]
     maps = [_doc_field_map(d.get("pages") or []) for d in docs]
@@ -174,6 +232,8 @@ def compare_matrix(docs: list[dict]) -> dict:
     fields_out: list[dict] = []
     shared_count = 0
     differing_count = 0
+    # Prefer comparable evidence before applying the response size bound.
+    all_keys.sort(key=lambda key: -sum(key in mapping for mapping in maps))
     for key in all_keys[:100]:
         values_out: list[dict] = []
         present_values: set[str] = set()
@@ -184,6 +244,7 @@ def compare_matrix(docs: list[dict]) -> dict:
                     {
                         "document_id": meta["document_id"],
                         "filename": meta["filename"],
+                        "source_format": meta["source_format"],
                         "value": None,
                         "page_number": None,
                         "present": False,
@@ -195,6 +256,7 @@ def compare_matrix(docs: list[dict]) -> dict:
                     {
                         "document_id": meta["document_id"],
                         "filename": meta["filename"],
+                        "source_format": meta["source_format"],
                         "value": entry["value"],
                         "page_number": entry["page_number"],
                         "present": True,
@@ -247,7 +309,7 @@ def version_diff(left_pages: list[dict], right_pages: list[dict]) -> dict:
     left_lines = [line for line, _ in left_indexed]
     right_lines = [line for line, _ in right_indexed]
 
-    matcher = difflib.SequenceMatcher(a=left_lines, b=right_lines, autojunk=False)
+    matcher = difflib.SequenceMatcher(a=left_lines, b=right_lines, autojunk=max(len(left_lines), len(right_lines)) > 1000)
     added: list[dict] = []
     removed: list[dict] = []
     unchanged_count = 0
@@ -352,6 +414,7 @@ def cross_summary(docs: list[dict]) -> dict:
             {
                 "document_id": v["document_id"],
                 "filename": v["filename"],
+                "source_format": v["source_format"],
                 "page_number": v["page_number"],
                 "tag": f"[{v['filename']}:p{v['page_number']}]",
             }
@@ -383,6 +446,7 @@ def cross_summary(docs: list[dict]) -> dict:
                             {
                                 "document_id": doc_id,
                                 "filename": filename,
+                                "source_format": doc.get("source_format", "pdf"),
                                 "page_number": pno,
                                 "tag": f"[{filename}:p{pno}]",
                             }

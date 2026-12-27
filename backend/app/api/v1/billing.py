@@ -23,6 +23,7 @@ router = APIRouter()
 
 
 async def current(s: Repository, uid: UUID) -> dict:
+    await s.rows("SELECT public.dm_expire_pro(:uid)", uid=uid)
     await release_unlinked(s, uid)
     sub = await s.one(
         """SELECT provider,status,external_id,checkout_url,period_end FROM subscriptions

@@ -114,7 +114,7 @@ def spreadsheet(rows):
     return buf.getvalue()
 
 
-def study(rows):
+def study(rows, *, limit=20):
     pool = {}
     evidence = {}
 
@@ -151,7 +151,7 @@ def study(rows):
     pairs = [(k, v) for k, v in pool.items() if v]
     rng.shuffle(pairs)
     cards = []
-    for (page, prompt), answer in pairs[:20]:
+    for (page, prompt), answer in pairs[:max(0, min(30, limit))]:
         others = {
             v.casefold(): v
             for _, v in pairs

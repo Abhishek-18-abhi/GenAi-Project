@@ -265,19 +265,29 @@ class MessageUpdate(BaseModel):
     feedback: Literal["up", "down"] | None = None
 
 
+# The explicit audience filter also applies to admins viewing their own inbox.
+_ACTIVE_NOTICES = """SELECT a.id,a.title,a.body,a.publish_at AS created_at,r.read_at
+    FROM public.announcements a LEFT JOIN public.announcement_reads r
+    ON r.announcement_id=a.id AND r.user_id=:uid
+    WHERE NOT a.archived AND a.publish_at<=now()
+    AND (a.expires_at IS NULL OR a.expires_at>now())
+    AND a.audience IN ('All',(SELECT public.dm_notice_audience()))"""
+
+
 @router.get("/dashboard")
 async def dashboard(u: CurrentUser) -> dict:
     uid = u["id"]
     async with db(uid) as s:
         stats = await s.one(
-            """SELECT
+            f"""SELECT
                 (SELECT count(*) FROM documents WHERE user_id=:uid AND deleted_at IS NULL)::int AS documents,
                 (SELECT coalesce(sum(page_count), 0) FROM documents WHERE user_id=:uid AND deleted_at IS NULL)::int AS pages,
                 (SELECT count(*) FROM messages WHERE user_id=:uid AND role='user')::int AS questions,
                 (SELECT coalesce(sum(size_bytes), 0) FROM documents WHERE user_id=:uid)::bigint AS storage_bytes,
                 (SELECT count(*) FROM documents WHERE user_id=:uid AND deleted_at IS NULL AND is_favorite=true)::int AS favorites,
                 (SELECT count(*) FROM documents WHERE user_id=:uid AND deleted_at IS NOT NULL)::int AS trashed,
-                (SELECT count(*) FROM notifications WHERE user_id=:uid AND read_at IS NULL)::int AS unread_notifications""",
+                (SELECT count(*) FROM notifications WHERE user_id=:uid AND read_at IS NULL)::int +
+                (SELECT count(*) FROM ({_ACTIVE_NOTICES}) a WHERE read_at IS NULL)::int AS unread_notifications""",
             uid=uid,
         )
         plan = await usage(s, uid)
@@ -550,9 +560,11 @@ async def delete_annotation(aid: UUID, u: CurrentUser) -> dict:
 async def list_notifications(u: CurrentUser) -> list[dict]:
     async with db(u["id"]) as s:
         return await s.rows(
-            """SELECT id, kind, title, body, read_at, created_at
-            FROM notifications WHERE user_id=:uid
-            ORDER BY created_at DESC LIMIT 50""",
+            f"""SELECT * FROM (
+                SELECT id, kind, title, body, read_at, created_at FROM notifications WHERE user_id=:uid
+                UNION ALL
+                SELECT id, 'announcement', title, body, read_at, created_at FROM ({_ACTIVE_NOTICES}) a
+            ) n ORDER BY (read_at IS NULL) DESC, created_at DESC, id DESC LIMIT 50""",
             uid=u["id"],
         )
 
@@ -568,6 +580,16 @@ async def mark_notification_read(nid: UUID, u: CurrentUser) -> dict:
             uid=u["id"],
         )
         if not row:
+            await s.rows(
+                f"""INSERT INTO public.announcement_reads(user_id,announcement_id)
+                SELECT :uid,id FROM ({_ACTIVE_NOTICES}) a WHERE id=:nid AND read_at IS NULL
+                ON CONFLICT DO NOTHING""", uid=u["id"], nid=nid,
+            )
+            row = await s.one(
+                f"""SELECT *, 'announcement' AS kind FROM ({_ACTIVE_NOTICES}) a WHERE id=:nid""",
+                uid=u["id"], nid=nid,
+            )
+        if not row:
             raise HTTPException(404, "Notification unavailable.")
         return row
 
@@ -580,7 +602,12 @@ async def mark_all_notifications_read(u: CurrentUser) -> dict:
             WHERE user_id=:uid AND read_at IS NULL RETURNING id""",
             uid=u["id"],
         )
-    return {"ok": True, "updated": len(rows)}
+        receipts = await s.rows(
+            f"""INSERT INTO public.announcement_reads(user_id,announcement_id)
+            SELECT :uid,id FROM ({_ACTIVE_NOTICES}) a WHERE read_at IS NULL
+            ON CONFLICT DO NOTHING RETURNING announcement_id""", uid=u["id"],
+        )
+    return {"ok": True, "updated": len(rows) + len(receipts)}
 
 
 @router.patch("/profile")

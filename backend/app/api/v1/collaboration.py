@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from ...core.database import db
 from ...core.security import CurrentUser
+from ...schemas.requests import Address
+from . import auth
 
 router = APIRouter()
 
@@ -36,10 +38,10 @@ SUBSCRIPTION_MATRIX_PROPOSAL: dict[str, Any] = {
         {
             "tier": "free",
             "label": "Free",
-            "price_usd_monthly": 0,
+            "price_inr_monthly": 0,
             "proposed_limits": {
-                "documents": 5,
-                "pages_per_pdf": 50,
+                "documents": 10,
+                "pages_per_pdf": 100,
                 "workspaces": 1,
                 "workspace_members": 3,
                 "multi_format_import": False,
@@ -51,7 +53,7 @@ SUBSCRIPTION_MATRIX_PROPOSAL: dict[str, Any] = {
         {
             "tier": "pro",
             "label": "Pro",
-            "price_usd_monthly": 12,
+            "price_inr_monthly": 2499,
             "proposed_limits": {
                 "documents": 100,
                 "pages_per_pdf": 300,
@@ -66,10 +68,10 @@ SUBSCRIPTION_MATRIX_PROPOSAL: dict[str, Any] = {
         {
             "tier": "business",
             "label": "Business",
-            "price_usd_monthly": 39,
+            "price_inr_monthly": 20000,
             "proposed_limits": {
                 "documents": 1000,
-                "pages_per_pdf": 500,
+                "pages_per_pdf": None,
                 "workspaces": 50,
                 "workspace_members": 100,
                 "multi_format_import": True,
@@ -119,6 +121,7 @@ async def _workspace_access(s, wid: UUID, uid: UUID) -> dict:
            FROM public.workspaces w
            LEFT JOIN public.workspace_members m
                   ON m.workspace_id = w.id AND m.user_id = :u
+                  AND (m.expires_at IS NULL OR m.expires_at>now())
            WHERE w.id = :w
              AND (w.owner_id = :u OR m.user_id = :u)""",
         w=wid,
@@ -210,7 +213,7 @@ class DocumentApprovalPatch(BaseModel):
 class WorkspaceTransferBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    new_owner_id: UUID
+    new_owner_id: UUID = Field(strict=False)
     confirm: Literal["TRANSFER"]
 
 
@@ -218,7 +221,10 @@ class CommentCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     body: str = Field(min_length=1, max_length=4000, pattern=r"^[^\x00]*$")
-    document_id: UUID | None = None
+    document_id: UUID | None = Field(default=None, strict=False)
+    kind: Literal["comment", "note", "annotation"] = "comment"
+    page_number: int | None = Field(default=None, ge=1, le=300)
+    parent_id: UUID | None = Field(default=None, strict=False)
     mentions: list[str] = Field(default_factory=list, max_length=25)
 
 
@@ -236,27 +242,51 @@ class TempProPatch(BaseModel):
     reason: str | None = Field(default=None, max_length=240, pattern=r"^[^\x00]*$")
 
 
-class TicketCreateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+TicketStatus = Literal["open", "in_progress", "awaiting_user", "resolved", "closed"]
+Priority = Literal["low", "normal", "high", "urgent"]
 
-    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")
+
+class SupportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class TicketReply(SupportBody):
     message: str = Field(min_length=1, max_length=4000, pattern=r"^[^\x00]*$")
-    category: str = Field(default="general", min_length=1, max_length=60, pattern=r"^[^\x00]*$")
 
 
-class TicketAdminPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class TicketCreateBody(TicketReply):
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")
+    category: Literal[
+        "Account and login", "PDF upload", "AI answers", "Subscription",
+        "Technical issue", "Feature request", "Other",
+    ] = "Other"
 
-    status: Literal["open", "in_progress", "resolved"]
-    admin_note: str | None = Field(default=None, max_length=1000, pattern=r"^[^\x00]*$")
+
+class TicketAdminPatch(SupportBody):
+    status: TicketStatus
+    priority: Priority | None = None
+    admin_note: str | None = Field(default=None, min_length=1, max_length=4000, pattern=r"^[^\x00]*$")
+
+
+class AnnouncementBody(SupportBody):
+    title: str = Field(min_length=1, max_length=140, pattern=r"^[^\x00]*$")
+    body: str = Field(min_length=1, max_length=4000, pattern=r"^[^\x00]*$")
+    audience: Literal["All", "Free", "Pro", "Business"]
+    kind: Literal["general", "feature", "maintenance", "important", "subscription"]
+    action: Literal["draft", "publish", "schedule"]
+    publish_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
+
 
 
 class PlatformSettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     maintenance_mode: bool | None = None
-    announcement: str | None = Field(default=None, max_length=500, pattern=r"^[^\x00]*$")
-    feature_flags: dict[str, bool] | None = None
+    announcement: str | None = Field(
+        default=None, max_length=500, pattern=r"^[^\x00]*$"
+    )
+    feature_flags: dict[Literal["study_center", "intelligence_hub", "workspaces"], bool] | None = None
     max_upload_mb_override: int | None = Field(default=None, ge=1, le=100)
 
 
@@ -291,7 +321,11 @@ async def update_workspace_settings(
         if not row:
             raise HTTPException(404, "Workspace unavailable.")
         await _log_ws_activity(
-            s, wid, u["id"], "workspace.settings.updated", {"fields": sorted(payload.keys())}
+            s,
+            wid,
+            u["id"],
+            "workspace.settings.updated",
+            {"fields": sorted(payload.keys())},
         )
     return {"ok": True, "settings": row}
 
@@ -303,7 +337,9 @@ async def update_member_role(
     async with db(u["id"]) as s:
         access = await _workspace_access(s, wid, u["id"])
         if not access["is_owner"]:
-            raise HTTPException(403, "Only the workspace owner can change member roles.")
+            raise HTTPException(
+                403, "Only the workspace owner can change member roles."
+            )
         row = await s.one(
             """UPDATE public.workspace_members
                SET role = :role
@@ -376,40 +412,14 @@ async def transfer_workspace_ownership(
             raise HTTPException(
                 404, "New owner must be an accepted member of this workspace."
             )
-        await s.execute(
-            text(
-                "UPDATE public.workspaces SET owner_id = :new_owner WHERE id = :wid AND owner_id = :old_owner"
-            ),
-            {"new_owner": body.new_owner_id, "wid": wid, "old_owner": u["id"]},
+        result = await s.one(
+            "SELECT public.dm_handover(:w,:target) AS ok",
+            w=wid, target=body.new_owner_id,
         )
-        await s.execute(
-            text(
-                "UPDATE public.workspace_members SET owner_id = :new_owner WHERE workspace_id = :wid"
-            ),
-            {"new_owner": body.new_owner_id, "wid": wid},
-        )
-        await s.execute(
-            text(
-                "UPDATE public.workspace_docs SET owner_id = :new_owner WHERE workspace_id = :wid"
-            ),
-            {"new_owner": body.new_owner_id, "wid": wid},
-        )
-        await s.execute(
-            text(
-                """DELETE FROM public.workspace_members
-                   WHERE workspace_id = :wid AND user_id = :new_owner"""
-            ),
-            {"wid": wid, "new_owner": body.new_owner_id},
-        )
-        await s.execute(
-            text(
-                """INSERT INTO public.workspace_members (workspace_id, owner_id, user_id, accepted, role)
-                   VALUES (:wid, :new_owner, :old_owner, true, 'admin')
-                   ON CONFLICT (workspace_id, user_id)
-                   DO UPDATE SET owner_id = :new_owner, accepted = true, role = 'admin'"""
-            ),
-            {"wid": wid, "new_owner": body.new_owner_id, "old_owner": u["id"]},
-        )
+        if not result["ok"]:
+            raise HTTPException(
+                409, "Stop sharing all documents first and choose an active member below the ownership limit."
+            )
         await _log_ws_activity(
             s,
             wid,
@@ -417,14 +427,18 @@ async def transfer_workspace_ownership(
             "workspace.ownership.transferred",
             {"from_owner_id": str(u["id"]), "to_owner_id": str(body.new_owner_id)},
         )
-    return {"ok": True, "workspace_id": str(wid), "new_owner_id": str(body.new_owner_id)}
+    return {
+        "ok": True,
+        "workspace_id": str(wid),
+        "new_owner_id": str(body.new_owner_id),
+    }
 
 
 @router.get("/workspaces/{wid}/comments")
 async def list_workspace_comments(
     wid: UUID,
     u: CurrentUser,
-    document_id: UUID | None = Query(default=None),
+    document_id: UUID | None = None,
 ) -> dict:
     async with db(u["id"]) as s:
         await _workspace_access(s, wid, u["id"])
@@ -432,7 +446,7 @@ async def list_workspace_comments(
             rows = await s.rows(
                 """SELECT c.id, c.workspace_id, c.document_id, c.user_id,
                           a.name AS author_name, a.email AS author_email,
-                          c.body, c.mentions, c.created_at
+                          c.body, c.kind, c.page_number, c.parent_id, c.mentions, c.created_at
                    FROM public.workspace_comments c
                    JOIN public.users a ON a.id = c.user_id
                    WHERE c.workspace_id = :wid AND c.document_id = :did
@@ -445,7 +459,7 @@ async def list_workspace_comments(
             rows = await s.rows(
                 """SELECT c.id, c.workspace_id, c.document_id, c.user_id,
                           a.name AS author_name, a.email AS author_email,
-                          c.body, c.mentions, c.created_at
+                          c.body, c.kind, c.page_number, c.parent_id, c.mentions, c.created_at
                    FROM public.workspace_comments c
                    JOIN public.users a ON a.id = c.user_id
                    WHERE c.workspace_id = :wid
@@ -463,26 +477,54 @@ async def create_workspace_comment(
     cleaned_body = body.body.strip()
     if not cleaned_body:
         raise HTTPException(422, "Comment body cannot be blank.")
-    cleaned_mentions = [m.strip()[:100] for m in body.mentions if m and m.strip()]
+    from sqlalchemy.exc import IntegrityError
+
+    emails = re.findall(r"(?<!\S)@([\w.+-]+@[\w.-]+\.[a-zA-Z]{2,})", cleaned_body)
+    cleaned_mentions = sorted({m.strip().lower() for m in emails + body.mentions})
+    if len(cleaned_mentions) > 25 or any(not m or len(m) > 254 or "\x00" in m for m in cleaned_mentions):
+        raise HTTPException(422, "Mention up to 25 teammates by email.")
+    if (body.kind == "annotation") != (body.page_number is not None) or (
+        body.kind == "annotation" and body.document_id is None
+    ):
+        raise HTTPException(422, "Annotations need a shared document and page.")
     async with db(u["id"]) as s:
-        await _workspace_access(s, wid, u["id"])
-        row = await s.one(
-            """INSERT INTO public.workspace_comments
-               (workspace_id, document_id, user_id, body, mentions)
-               VALUES (:wid, :did, :uid, :body, :mentions)
-               RETURNING id, workspace_id, document_id, user_id, body, mentions, created_at""",
-            wid=wid,
-            did=body.document_id,
-            uid=u["id"],
-            body=cleaned_body,
-            mentions=cleaned_mentions,
-        )
+        access = await _workspace_access(s, wid, u["id"])
+        if access["role"] == "viewer" and body.kind != "comment":
+            raise HTTPException(403, "Only editors and managers can add notes and annotations.")
+        if body.document_id and not await s.one(
+            """SELECT id FROM dm_shared(:w,NULL,NULL)
+               WHERE id=:d AND page_count>=:page""",
+            w=wid, d=body.document_id, page=body.page_number or 1,
+        ):
+            raise HTTPException(404, "Shared page unavailable.")
+        if body.parent_id and not await s.one(
+            """SELECT id FROM workspace_comments WHERE workspace_id=:w AND id=:parent
+               AND parent_id IS NULL AND document_id IS NOT DISTINCT FROM :d""",
+            w=wid, parent=body.parent_id, d=body.document_id,
+        ):
+            raise HTTPException(404, "Conversation unavailable.")
+        try:
+            row = await s.one(
+                """INSERT INTO public.workspace_comments
+                   (workspace_id,document_id,user_id,body,mentions,kind,page_number,parent_id)
+                   VALUES (:wid,:did,:uid,:body,:mentions,:kind,:page,:parent)
+                   RETURNING id,workspace_id,document_id,user_id,body,mentions,kind,
+                             page_number,parent_id,created_at""",
+                wid=wid, did=body.document_id, uid=u["id"], body=cleaned_body,
+                mentions=cleaned_mentions, kind=body.kind, page=body.page_number,
+                parent=body.parent_id,
+            )
+        except IntegrityError as exc:
+            raise HTTPException(422, "Check the document and mention only other teammates with access.") from exc
         await _log_ws_activity(
             s,
             wid,
             u["id"],
             "comment.created",
-            {"comment_id": str(row["id"]), "document_id": str(body.document_id) if body.document_id else None},
+            {
+                "comment_id": str(row["id"]),
+                "document_id": str(body.document_id) if body.document_id else None,
+            },
         )
     return {"ok": True, "comment": row}
 
@@ -499,12 +541,18 @@ async def delete_workspace_comment(wid: UUID, cid: UUID, u: CurrentUser) -> dict
         if not comment:
             raise HTTPException(404, "Comment not found.")
         if comment["user_id"] != u["id"] and not access["is_owner"]:
-            raise HTTPException(403, "Only the comment author or workspace owner can delete.")
+            raise HTTPException(
+                403, "Only the comment author or workspace owner can delete."
+            )
         await s.execute(
-            text("DELETE FROM public.workspace_comments WHERE id = :cid AND workspace_id = :wid"),
+            text(
+                "DELETE FROM public.workspace_comments WHERE id = :cid AND workspace_id = :wid"
+            ),
             {"cid": cid, "wid": wid},
         )
-        await _log_ws_activity(s, wid, u["id"], "comment.deleted", {"comment_id": str(cid)})
+        await _log_ws_activity(
+            s, wid, u["id"], "comment.deleted", {"comment_id": str(cid)}
+        )
     return {"ok": True, "id": str(cid)}
 
 
@@ -540,94 +588,48 @@ async def list_workspace_activity(
 async def admin_analytics(u: CurrentUser) -> dict:
     _require_platform_admin(u)
     async with db(u["id"]) as s:
-        activity = await s.one(
-            """SELECT
-                 count(*) FILTER (
-                   WHERE coalesce(last_active_at, created_at) >= now() - interval '1 day'
-                 )::int AS dau,
-                 count(*) FILTER (
-                   WHERE coalesce(last_active_at, created_at) >= now() - interval '30 days'
-                 )::int AS mau,
-                 count(*)::int AS total_users,
-                 count(*) FILTER (WHERE created_at >= now() - interval '7 days')::int AS signups_7d,
-                 count(*) FILTER (WHERE created_at >= now() - interval '30 days')::int AS signups_30d,
-                 count(*) FILTER (WHERE suspended)::int AS suspended_users
-               FROM public.users"""
+        row = await s.one("SELECT public.dm_management_report() AS report")
+    if not row.get("report"):
+        raise HTTPException(403, "Administrator access required.")
+    return row["report"]
+
+
+async def _account_target(s, uid: UUID, actor_id: UUID) -> dict:
+    row = await s.one(
+        "SELECT role, email FROM public.users WHERE id=:uid FOR UPDATE", uid=uid
+    )
+    if not row:
+        raise HTTPException(404, "User not found.")
+    if uid == actor_id or row["role"] == "admin":
+        raise HTTPException(403, "Administrator accounts are protected.")
+    return row
+
+
+@router.post("/admin/users/{uid}/revoke-sessions")
+async def admin_revoke_sessions(uid: UUID, request: Request, u: CurrentUser) -> dict:
+    _require_platform_admin(u)
+    async with db(u["id"]) as s:
+        await _account_target(s, uid, u["id"])
+        await s.rows("DELETE FROM public.sessions WHERE user_id=:uid", uid=uid)
+        await _log_platform_audit(
+            s, request, u["id"], "user.revoke_sessions", {"target_user_id": str(uid)}
         )
-        conversions = await s.one(
-            """SELECT
-                 count(*) FILTER (
-                   WHERE status = 'active' AND coalesce(provider, '') = 'simulated'
-                 )::int AS simulated,
-                 count(*) FILTER (
-                   WHERE status = 'active' AND coalesce(provider, '') IN ('complimentary', 'admin', 'manual')
-                 )::int AS complimentary,
-                 count(*) FILTER (
-                   WHERE status = 'active' AND coalesce(provider, '') NOT IN ('', 'simulated', 'complimentary', 'admin', 'manual')
-                 )::int AS paid
-               FROM public.subscriptions"""
+    return {"ok": True}
+
+
+@router.post("/admin/users/{uid}/password-reset")
+async def admin_password_reset(uid: UUID, request: Request, u: CurrentUser) -> dict:
+    _require_platform_admin(u)
+    async with db(u["id"]) as s:
+        row = await _account_target(s, uid, u["id"])
+        await _log_platform_audit(
+            s,
+            request,
+            u["id"],
+            "user.password_reset_requested",
+            {"target_user_id": str(uid)},
         )
-        indexing = await s.one(
-            """SELECT
-                 count(*) FILTER (WHERE status = 'ready')::int AS ready_count,
-                 count(*) FILTER (WHERE status = 'failed')::int AS failed_count,
-                 count(*) FILTER (WHERE status IN ('queued', 'processing'))::int AS in_progress_count,
-                 coalesce(sum(size_bytes), 0)::bigint AS storage_bytes
-               FROM public.documents"""
-        )
-        latency = await s.one(
-            """SELECT
-                 coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms), 0)::float AS p50_ms,
-                 coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), 0)::float AS p95_ms
-               FROM public.usage_records
-               WHERE created_at >= now() - interval '30 days' AND latency_ms IS NOT NULL"""
-        )
-        spend = await s.one(
-            """SELECT
-                 coalesce(sum(cost_micros), 0)::bigint AS total_micros,
-                 coalesce(sum(cost_micros) FILTER (WHERE created_at >= now() - interval '30 days'), 0)::bigint AS monthly_micros
-               FROM public.ai_charges"""
-        )
-        features = await s.one(
-            """SELECT
-                 (SELECT count(*)::int FROM public.workspaces) AS workspaces,
-                 (SELECT count(*)::int FROM public.workspace_comments) AS workspace_comments,
-                 (SELECT count(*)::int FROM public.support_tickets) AS support_tickets,
-                 (SELECT count(*)::int FROM public.conversations) AS conversations,
-                 (SELECT count(*)::int FROM public.messages) AS messages"""
-        )
-    return {
-        "active_users": {
-            "dau": activity["dau"] if activity else 0,
-            "mau": activity["mau"] if activity else 0,
-        },
-        "registrations": {
-            "total": activity["total_users"] if activity else 0,
-            "last_7d": activity["signups_7d"] if activity else 0,
-            "last_30d": activity["signups_30d"] if activity else 0,
-            "suspended": activity["suspended_users"] if activity else 0,
-        },
-        "conversions": {
-            "simulated": conversions["simulated"] if conversions else 0,
-            "complimentary": conversions["complimentary"] if conversions else 0,
-            "paid": conversions["paid"] if conversions else 0,
-        },
-        "indexing": {
-            "success": indexing["ready_count"] if indexing else 0,
-            "failed": indexing["failed_count"] if indexing else 0,
-            "in_progress": indexing["in_progress_count"] if indexing else 0,
-        },
-        "latency_ms": {
-            "p50": round(latency["p50_ms"], 2) if latency else 0.0,
-            "p95": round(latency["p95_ms"], 2) if latency else 0.0,
-        },
-        "ai_spend": {
-            "total_usd": float(spend["total_micros"]) / 1_000_000 if spend else 0.0,
-            "monthly_usd": float(spend["monthly_micros"]) / 1_000_000 if spend else 0.0,
-        },
-        "storage_bytes": int(indexing["storage_bytes"]) if indexing else 0,
-        "features": features or {},
-    }
+    return await auth.forgot_password(Address(email=row["email"]))
 
 
 @router.patch("/admin/users/{uid}/status")
@@ -639,6 +641,7 @@ async def admin_set_user_status(
         raise HTTPException(400, "Administrators cannot suspend their own account.")
     reason = (body.reason or "").strip() or None
     async with db(u["id"]) as s:
+        await _account_target(s, uid, u["id"])
         row = await s.one(
             """UPDATE public.users
                SET suspended = :suspended
@@ -649,6 +652,8 @@ async def admin_set_user_status(
         )
         if not row:
             raise HTTPException(404, "User not found.")
+        # Also clear sessions created by earlier releases while suspended.
+        await s.rows("DELETE FROM public.sessions WHERE user_id=:uid", uid=uid)
         await _log_platform_audit(
             s,
             request,
@@ -670,19 +675,18 @@ async def admin_grant_temp_pro(
 ) -> dict:
     _require_platform_admin(u)
     days = _clamp_days(body.days)
-    expires_at = datetime.now(UTC) + timedelta(days=days)
     reason = (body.reason or "").strip() or None
     async with db(u["id"]) as s:
-        row = await s.one(
-            """UPDATE public.users
-               SET pro_expires_at = :expires_at
-               WHERE id = :uid
-               RETURNING id, email, pro_expires_at""",
+        target = await _account_target(s, uid, u["id"])
+        grant = await s.one(
+            "SELECT public.dm_temp_pro(:uid, :days) AS expiry",
             uid=uid,
-            expires_at=expires_at,
+            days=days,
         )
-        if not row:
-            raise HTTPException(404, "User not found.")
+        expires_at = grant["expiry"]
+        if not expires_at:
+            raise HTTPException(409, "Subscription or checkout already in progress.")
+        row = {"id": uid, "email": target["email"], "pro_expires_at": expires_at}
         await _log_platform_audit(
             s,
             request,
@@ -700,60 +704,93 @@ async def admin_grant_temp_pro(
 
 
 @router.get("/tickets")
-async def list_my_tickets(u: CurrentUser) -> dict:
+async def list_my_tickets(u: CurrentUser, offset: int = Query(0, ge=0, le=2147483647)) -> dict:
     async with db(u["id"]) as s:
         rows = await s.rows(
-            """SELECT id, subject, message, category, status, admin_note, created_at, updated_at
-               FROM public.support_tickets
-               WHERE user_id = :uid
-               ORDER BY created_at DESC, id DESC
-               LIMIT 100""",
-            uid=u["id"],
+            """SELECT id, subject, message, category, status, priority, admin_note, created_at, updated_at
+               FROM public.support_tickets WHERE user_id=:uid
+               ORDER BY updated_at DESC, id DESC LIMIT 51 OFFSET :offset""",
+            uid=u["id"], offset=offset,
         )
-    return {"items": rows}
+    return {"items": rows[:50], "more": len(rows) > 50}
 
 
 @router.post("/tickets", status_code=201)
 async def create_ticket(body: TicketCreateBody, u: CurrentUser) -> dict:
-    subject = body.subject.strip()
-    message = body.message.strip()
-    category = body.category.strip() or "general"
-    if not subject or not message:
-        raise HTTPException(422, "Subject and message are required.")
     async with db(u["id"]) as s:
         row = await s.one(
             """INSERT INTO public.support_tickets (user_id, subject, message, category)
                VALUES (:uid, :subject, :message, :category)
-               RETURNING id, subject, message, category, status, created_at, updated_at""",
-            uid=u["id"],
-            subject=subject,
-            message=message,
-            category=category,
+               RETURNING id, subject, message, category, status, priority, created_at, updated_at""",
+            uid=u["id"], **body.model_dump(),
         )
     return {"ok": True, "ticket": row}
+
+
+@router.get("/tickets/{tid}/replies")
+async def ticket_thread(tid: UUID, u: CurrentUser, before: int = Query(9223372036854775807, gt=0, le=9223372036854775807)) -> dict:
+    async with db(u["id"]) as s:
+        if not await s.one(
+            """SELECT id FROM public.support_tickets WHERE id=:tid AND (user_id=:uid OR :admin)""",
+            tid=tid, uid=u["id"], admin=u["role"] == "admin",
+        ):
+            raise HTTPException(404, "Ticket not found.")
+        rows = await s.rows(
+            """SELECT id,from_admin,message,created_at FROM public.ticket_replies
+               WHERE ticket_id=:tid AND id<:before ORDER BY id DESC LIMIT 51""",
+            tid=tid, before=before,
+        )
+    return {"items": rows[:50][::-1], "more": len(rows) > 50}
+
+
+@router.post("/tickets/{tid}/replies", status_code=201)
+async def reply_ticket(tid: UUID, body: TicketReply, u: CurrentUser) -> dict:
+    async with db(u["id"]) as s:
+        row = await s.one(
+            """UPDATE public.support_tickets SET status='open',updated_at=now()
+               WHERE id=:tid AND user_id=:uid AND status<>'closed' RETURNING id""",
+            tid=tid, uid=u["id"],
+        )
+        if not row:
+            raise HTTPException(404, "Ticket unavailable or closed.")
+        await s.rows(
+            """INSERT INTO public.ticket_replies(ticket_id,from_admin,message)
+               VALUES (:tid,false,:message)""", tid=tid, message=body.message,
+        )
+    return {"ok": True}
+
+
+@router.post("/tickets/{tid}/close")
+async def close_ticket(tid: UUID, u: CurrentUser) -> dict:
+    async with db(u["id"]) as s:
+        row = await s.one(
+            """UPDATE public.support_tickets SET status='closed',updated_at=now()
+               WHERE id=:tid AND user_id=:uid AND status<>'closed' RETURNING id""",
+            tid=tid, uid=u["id"],
+        )
+        if not row:
+            raise HTTPException(404, "Ticket unavailable or closed.")
+    return {"ok": True}
 
 
 @router.get("/admin/tickets")
 async def admin_list_tickets(
     u: CurrentUser,
-    status: Literal["open", "in_progress", "resolved", "all"] = Query(default="all"),
-    offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    status: TicketStatus | Literal["all"] = "all",
+    priority: Priority | Literal["all"] = "all",
+    q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"),
+    offset: int = Query(0, ge=0, le=2147483647),
 ) -> dict:
     _require_platform_admin(u)
-    where = "" if status == "all" else "WHERE t.status = :status"
-    params: dict[str, Any] = {"offset": offset}
-    if status != "all":
-        params["status"] = status
     async with db(u["id"]) as s:
         rows = await s.rows(
-            f"""SELECT t.id, t.user_id, a.email AS user_email, t.subject, t.message,
-                       t.category, t.status, t.admin_note, t.created_at, t.updated_at
-                FROM public.support_tickets t
-                JOIN public.users a ON a.id = t.user_id
-                {where}
-                ORDER BY t.created_at DESC, t.id DESC
-                LIMIT 51 OFFSET :offset""",
-            **params,
+            """SELECT t.*, a.email AS user_email FROM public.support_tickets t
+               JOIN public.dm_business_accounts() a ON a.id=t.user_id
+               WHERE (:status='all' OR t.status=:status)
+                 AND (:priority='all' OR t.priority=:priority)
+                 AND strpos(lower(concat_ws(' ',t.id,t.subject,t.message,t.category,a.email)),lower(:q))>0
+               ORDER BY t.updated_at DESC,t.id DESC LIMIT 51 OFFSET :offset""",
+            status=status, priority=priority, q=q.strip(), offset=offset,
         )
     return {"items": rows[:50], "more": len(rows) > 50}
 
@@ -763,29 +800,108 @@ async def admin_update_ticket(
     tid: UUID, body: TicketAdminPatch, request: Request, u: CurrentUser
 ) -> dict:
     _require_platform_admin(u)
-    note = (body.admin_note or "").strip() or None
     async with db(u["id"]) as s:
-        row = await s.one(
-            """UPDATE public.support_tickets
-               SET status = :status,
-                   admin_note = coalesce(:admin_note, admin_note),
-                   updated_at = now()
-               WHERE id = :tid
-               RETURNING id, user_id, status, admin_note, updated_at""",
+        previous = await s.one(
+            "SELECT status,priority,admin_note,created_at,updated_at FROM public.support_tickets WHERE id=:tid FOR UPDATE",
             tid=tid,
-            status=body.status,
-            admin_note=note,
         )
-        if not row:
+        if not previous:
             raise HTTPException(404, "Ticket not found.")
+        row = await s.one(
+            """UPDATE public.support_tickets SET status=:status, priority=coalesce(:priority,priority),
+               admin_note=coalesce(:admin_note,admin_note),updated_at=now()
+               WHERE id=:tid RETURNING id,user_id,status,priority,admin_note,updated_at""",
+            tid=tid, **body.model_dump(),
+        )
+        if body.admin_note:
+            await s.rows(
+                """INSERT INTO public.ticket_replies(ticket_id,from_admin,message)
+                   VALUES (:tid,true,:message)""", tid=tid, message=body.admin_note,
+            )
+        if body.admin_note or previous["status"] != row["status"]:
+            await s.rows(
+                """INSERT INTO public.notifications(user_id,kind,title,body)
+                   VALUES (:uid,'system','Support ticket updated','Open Help & Support to view your ticket.')""",
+                uid=row["user_id"],
+            )
         await _log_platform_audit(
-            s,
-            request,
-            u["id"],
-            "ticket.updated",
-            {"ticket_id": str(tid), "status": body.status},
+            s, request, u["id"], "ticket.updated",
+            {"ticket_id": str(tid), "target_id": str(row["user_id"]), "status": body.status,
+             "priority": row["priority"], "replied": bool(body.admin_note)},
         )
     return {"ok": True, "ticket": row}
+
+
+@router.get("/admin/announcements")
+async def announcements(u: CurrentUser, offset: int = Query(0, ge=0, le=2147483647)) -> dict:
+    _require_platform_admin(u)
+    async with db(u["id"]) as s:
+        rows = await s.rows(
+            """SELECT *, CASE WHEN archived THEN 'Archived' WHEN publish_at IS NULL THEN 'Draft'
+               WHEN publish_at>now() THEN 'Scheduled' WHEN expires_at<=now() THEN 'Expired'
+               ELSE 'Published' END AS status FROM public.announcements
+               ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET :offset""", offset=offset,
+        )
+    return {"items": rows[:20], "more": len(rows)>20}
+
+
+async def _save_announcement(body: AnnouncementBody, request: Request, u: dict, aid: UUID | None = None):
+    _require_platform_admin(u)
+    now = datetime.now(UTC)
+    if body.action == "schedule":
+        if not body.publish_at or body.publish_at <= now:
+            raise HTTPException(422, "Choose a future publication time.")
+    elif body.publish_at is not None:
+        raise HTTPException(422, "Publication time is only for scheduled announcements.")
+    if body.expires_at and body.expires_at <= (body.publish_at or now):
+        raise HTTPException(422, "Expiry must follow publication and be in the future.")
+    params = body.model_dump(exclude={"action"})
+    if body.action == "publish":
+        params["publish_at"] = now
+    async with db(u["id"]) as s:
+        if aid:
+            row = await s.one(
+                """UPDATE public.announcements SET title=:title,body=:body,audience=:audience,
+                   kind=:kind,publish_at=:publish_at,expires_at=:expires_at,updated_at=now()
+                   WHERE id=:aid AND NOT archived RETURNING *""", aid=aid, **params,
+            )
+            if not row:
+                raise HTTPException(404, "Announcement unavailable or archived.")
+        else:
+            row = await s.one(
+                """INSERT INTO public.announcements(title,body,audience,kind,publish_at,expires_at)
+                   VALUES (:title,:body,:audience,:kind,:publish_at,:expires_at) RETURNING *""", **params,
+            )
+        event = {"draft": "edited" if aid else "created", "schedule":"scheduled", "publish":"published"}[body.action]
+        await _log_platform_audit(s, request, u["id"], "announcement."+event,
+            {"announcement_id":str(row["id"]), "audience":body.audience,
+             "publish_at":row["publish_at"].isoformat() if row["publish_at"] else None})
+    return row
+
+
+@router.post("/admin/announcements", status_code=201)
+async def create_announcement(body: AnnouncementBody, request: Request, u: CurrentUser):
+    return await _save_announcement(body, request, u)
+
+
+@router.patch("/admin/announcements/{aid}")
+async def edit_announcement(aid: UUID, body: AnnouncementBody, request: Request, u: CurrentUser):
+    return await _save_announcement(body, request, u, aid)
+
+
+@router.post("/admin/announcements/{aid}/archive")
+async def archive_announcement(aid: UUID, request: Request, u: CurrentUser):
+    _require_platform_admin(u)
+    async with db(u["id"]) as s:
+        if not await s.one(
+            """UPDATE public.announcements SET archived=true,updated_at=now()
+               WHERE id=:aid AND NOT archived RETURNING id""", aid=aid,
+        ):
+            raise HTTPException(404, "Announcement unavailable or archived.")
+        await _log_platform_audit(s, request, u["id"], "announcement.archived",
+                                  {"announcement_id":str(aid)})
+    return {"ok": True}
+
 
 
 @router.get("/platform/banner")
@@ -799,7 +915,11 @@ async def platform_banner(u: CurrentUser) -> dict:
     data = {r["key"]: r["value"] for r in rows}
     maint_raw = data.get("maintenance_mode")
     ann_raw = data.get("announcement")
-    maintenance = bool(maint_raw.get("enabled", False)) if isinstance(maint_raw, dict) else bool(maint_raw)
+    maintenance = (
+        bool(maint_raw.get("enabled", False))
+        if isinstance(maint_raw, dict)
+        else bool(maint_raw)
+    )
     announcement = (
         str(ann_raw.get("text", ""))
         if isinstance(ann_raw, dict)
@@ -843,22 +963,35 @@ async def admin_patch_platform_settings(
     payload = body.model_dump(exclude_unset=True)
     if not payload:
         return {"ok": True, "updated": []}
-    if "max_upload_mb_override" in payload and payload["max_upload_mb_override"] is not None:
+    if (
+        "max_upload_mb_override" in payload
+        and payload["max_upload_mb_override"] is not None
+    ):
         mb = payload["max_upload_mb_override"]
         if not (1 <= mb <= 100):
-            raise HTTPException(422, "max_upload_mb_override must be between 1 and 100.")
+            raise HTTPException(
+                422, "max_upload_mb_override must be between 1 and 100."
+            )
     storage_values: dict[str, Any] = {}
     if "maintenance_mode" in payload and payload["maintenance_mode"] is not None:
-        storage_values["maintenance_mode"] = {"enabled": bool(payload["maintenance_mode"])}
+        storage_values["maintenance_mode"] = {
+            "enabled": bool(payload["maintenance_mode"])
+        }
     if "announcement" in payload:
-        storage_values["announcement"] = {"text": (payload["announcement"] or "").strip()}
+        storage_values["announcement"] = {
+            "text": (payload["announcement"] or "").strip()
+        }
     if "feature_flags" in payload and payload["feature_flags"] is not None:
         storage_values["feature_flags"] = {
             str(k)[:80]: bool(v) for k, v in payload["feature_flags"].items()
         }
     if "max_upload_mb_override" in payload:
-        storage_values["max_upload_mb_override"] = {"value": payload["max_upload_mb_override"]}
+        storage_values["max_upload_mb_override"] = {
+            "value": payload["max_upload_mb_override"]
+        }
 
+    if not storage_values:
+        raise HTTPException(422, "No settings supplied.")
     async with db(u["id"]) as s:
         for key, value in storage_values.items():
             await s.execute(
@@ -866,7 +999,9 @@ async def admin_patch_platform_settings(
                     """INSERT INTO public.platform_settings (key, value, updated_by, updated_at)
                        VALUES (:k, CAST(:v AS jsonb), :uid, now())
                        ON CONFLICT (key) DO UPDATE
-                       SET value = CAST(:v AS jsonb), updated_by = :uid, updated_at = now()"""
+                       SET value = CASE WHEN EXCLUDED.key='feature_flags'
+                           THEN platform_settings.value || EXCLUDED.value ELSE EXCLUDED.value END,
+                           updated_by = :uid, updated_at = now()"""
                 ),
                 {"k": key, "v": json.dumps(value), "uid": u["id"]},
             )

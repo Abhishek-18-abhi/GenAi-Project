@@ -18,7 +18,10 @@ async def usage(s: Repository, uid: UUID) -> dict:
         uid=uid,
     )
     return await s.one(
-        """SELECT r.*,p.name,p.max_mb,p.max_pages,p.monthly_documents,p.monthly_questions,p.fair_use,
+        """SELECT r.*,CASE WHEN p.name='Team' THEN 'Business' ELSE p.name END AS name,
+        least(p.max_mb,(SELECT CAST(value->>'value' AS integer) FROM platform_settings
+                WHERE key='max_upload_mb_override')) AS max_mb,p.max_pages,CASE WHEN p.name='Team' THEN coalesce(p.monthly_documents,1000)
+        ELSE p.monthly_documents END AS monthly_documents,p.monthly_questions,p.fair_use,
         p.monthly_tokens,p.monthly_cents,p.upload_slots,p.stored_mb,p.generation_slots,p.summaries_daily
         FROM usage_records r JOIN plans p ON p.id=coalesce(
         (SELECT plan_id FROM subscriptions WHERE user_id=:uid AND status IN ('active','canceling')
@@ -31,7 +34,9 @@ async def usage(s: Repository, uid: UUID) -> dict:
 def check(plan: dict, pages: int = 0, size: int = 0) -> None:
     """Reject excessive uploads or questions."""
     if pages:
-        if size > plan["max_mb"] * 1024**2 or pages > plan["max_pages"]:
+        if size > plan["max_mb"] * 1024**2 or (
+            plan["max_pages"] is not None and pages > plan["max_pages"]
+        ):
             raise HTTPException(402, "PDF exceeds the plan's size or page limit.")
         if plan["documents_processed"] >= plan["monthly_documents"]:
             raise HTTPException(402, "Monthly document allowance reached.")

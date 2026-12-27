@@ -1,8 +1,8 @@
 # Backend database tests
 
-The database tests use only the disposable Docker container named `documind-test`, published on `127.0.0.1:55432` with database `documind`. They refuse other hosts, ports, or database names. The runtime connection is the restricted `documind_app` role; `TEST_OWNER_URL` is used only for disposable fixture inserts and cleanup. No Neon URL or live service is used.
+The database tests use only the disposable Docker container named `documind-test`, published on `127.0.0.1:55432` with database `documind`. If Windows reserves port 55432, publish the disposable container on 127.0.0.1:45432, set DOCUMIND_TEST_ALT_PORT=1 and use that port in both test URLs. Other hosts, ports and database names are refused. Independent integration suites use separate synthetic client addresses to avoid sharing a rate-limit window. The runtime connection is the restricted `documind_app` role; `TEST_OWNER_URL` is used only for disposable fixture inserts and cleanup. No Neon URL or live service is used.
 
-Run these commands from the repository root in PowerShell after `documind-test` is running and migrated to Alembic revision `017`:
+Run these commands from the repository root in PowerShell after `documind-test` is running and migrated to Alembic revision `024`:
 
 ```powershell
 $env:DATABASE_URL = 'postgresql://documind_app:apptest@127.0.0.1:55432/documind'

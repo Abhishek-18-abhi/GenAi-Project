@@ -73,7 +73,7 @@ def test_scheduled_and_checkout(monkeypatch):
     address = uuid4().hex + "@example.org"
     did = uuid4()
     with (
-        TestClient(app, base_url="https://testserver") as client,
+        TestClient(app, base_url="https://testserver", client=("192.0.2.6", 50000)) as client,
         isolated_connection() as conn,
     ):
         try:

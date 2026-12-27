@@ -280,8 +280,37 @@ def test_evidence_status_honest_states() -> None:
         intelligence.evidence_status(
             [{"page": 1}], "The budget listed on page 1 is $50,000."
         )
-        == "supported"
+        == "unsupported"
     )
+    ref = [{"number": 1, "snippet": "The budget for 2025 was $50,000."}]
+    assert intelligence.evidence_status(ref, "The budget for 2025 was $50,000. [1]") == "supported"
+    assert intelligence.evidence_status(ref, "The budget for 2024 was $50,000. [1]") == "unsupported"
+    assert intelligence.evidence_status(ref, "The budget for 2025 was $50,000. [2]") == "unsupported"
+    assert intelligence.evidence_status(ref, "Budget was $50,000 for 2025. [1]") == "partial"
+
+
+def test_compare_prose_with_shared_subjects() -> None:
+    docs = [
+        dict(document_id=city, filename=city, pages=[dict(
+            page_number=2,
+            content=f"The Orchid office moved to {city} in 2025. The revenue target was {amount} million dollars.",
+        )])
+        for city, amount in [("Jaipur", 5), ("Surat", 6)]
+    ]
+    conflicts = intelligence.detect_conflicts(docs)["conflicts"]
+    assert len(conflicts) == 2
+    assert {item["value"] for item in conflicts[0]["values"]} == {"Jaipur", "Surat"}
+    assert all(item["page_number"] == 2 for item in conflicts[0]["values"])
+    docs[1]["pages"][0]["content"] = "The Orchid office moved to Surat in 2026."
+    assert not intelligence.detect_conflicts(docs)["conflicts"]
+
+
+def test_language_dispatch(monkeypatch):
+    monkeypatch.setattr(format_parser, "ocr_languages", lambda: ["eng"])
+    with pytest.raises(ValueError, match="installed"):
+        format_parser.dispatch_format("a.png", b"\x89PNG\r\n\x1a\n", "eng+hin")
+    monkeypatch.setattr(format_parser, "parse_image_ocr", lambda data, ext, language: [language])
+    assert format_parser.dispatch_format("b.jpg", b"", "eng+hin") == ("jpg", ["eng+hin"])
 
 
 def test_extract_entities_includes_equations_and_definitions() -> None:
@@ -405,3 +434,15 @@ def test_phase8_routes_registered() -> None:
     }
     missing = expected - routes
     assert not missing, f"Missing Phase 8 routes: {sorted(missing)}"
+
+
+def test_ambiguous_label_does_not_imply_a_contradiction():
+    docs = [
+        {"document_id": "a", "filename": "a.txt", "source_format": "txt",
+         "pages": [{"page_number": 1, "content": "Price: 100\nPrice: 200\nOwner: Kim"}]},
+        {"document_id": "b", "filename": "b.txt", "source_format": "txt",
+         "pages": [{"page_number": 1, "content": "Price: 300\nOwner: Kim"}]},
+    ]
+    result = intelligence.detect_conflicts(docs)
+    assert result["conflicts"] == []
+    assert result["agreements"][0]["citations"][0]["source_format"] == "txt"
