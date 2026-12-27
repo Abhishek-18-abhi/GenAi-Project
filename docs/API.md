@@ -65,6 +65,55 @@ Navigation and theme controls are client-side. The web menu drawer and separate 
 
 The admin interface labels the inquiry inbox **Team Plan Inquiries** with a live open-inquiry badge count and **Open / Handled / All** status filters. Customer-facing checkout uses **Business** (`₹20,000 / month`, internal DB key `Team`), **Contact our team**, and **Request Business plan access**. Both clients offer a **Mask emails** toggle for display and spreadsheet-safe CSV exports only (not full anonymization; original database records are preserved). Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
 
+## Admin Roles Matrix & Phase 1–4 Endpoints
+
+Platform administrators carry an `admin_role` in `public.users` (`role='admin'`). Roles are strictly ranked: `viewer` (1) < `support` (2) < `admin` (3) < `owner` (4). Every admin request enforces a 30-minute idle timeout (`last_active_at`). Actions marked **step-up** require recent re-authentication via `POST /admin/step-up` within the last 10 minutes.
+
+| Capability | `viewer` | `support` | `admin` | `owner` |
+| --- | :---: | :---: | :---: | :---: |
+| Dashboard KPIs, metadata search, user detail, bulk CSV export, published plans, plan history, subscriptions overview | ✓ | ✓ | ✓ | ✓ |
+| MFA status / enroll / verify, own step-up re-auth, MFA disable (step-up) | ✓ | ✓ | ✓ | ✓ |
+| Admin notification counts, user internal notes, inquiry templates, inquiry/ticket workflows, list canned responses | — | ✓ | ✓ | ✓ |
+| Audited reveal-email (step-up), bulk temp-Pro (step-up), inquiry approve-grant Business (step-up) | — | — | ✓ | ✓ |
+| Plan draft & impact preview, subscription extend/revoke (step-up), canned responses CRUD, announcements v2 CRUD/archive | — | — | ✓ | ✓ |
+| Plan publish (step-up + typed `PUBLISH <PLAN>`), plan rollback (step-up), list admin team, update admin role (step-up) | — | — | — | ✓ |
+
+### Phase 1–4 Admin Routes
+
+| Router | Method | Path | Min Role / Auth | Purpose |
+| --- | --- | --- | --- | --- |
+| `admin_rbac` | GET | `/admin/team` | `owner` | List platform admins (masked emails) |
+| `admin_rbac` | PATCH | `/admin/team/{uid}/role` | `owner` + step-up | Update admin role; revokes target sessions on change; blocks self/last-owner demotion |
+| `admin_rbac` | POST | `/admin/step-up` | `viewer` | Re-authenticate session (10-min TTL) with password, TOTP, or recovery code |
+| `admin_rbac` | GET | `/admin/mfa/status` | `viewer` | Current admin MFA state and remaining recovery codes |
+| `admin_rbac` | POST | `/admin/mfa/enroll`, `/admin/mfa/verify` | `viewer` | Generate TOTP secret + 8 one-time recovery codes, then verify and enable |
+| `admin_rbac` | POST | `/admin/mfa/disable` | `viewer` + step-up | Disable admin MFA and clear secret/recovery hashes |
+| `admin_rbac` | GET | `/admin/search?q=` | `viewer` | Metadata-only search across users, tickets, and inquiries (zero doc/chat text) |
+| `admin_rbac` | GET | `/admin/notifications` | `support` | Open/new ticket and open inquiry counts for the admin bell |
+| `admin_phase2` | GET | `/admin/dashboard/kpis` | `viewer` | Aggregate KPIs, period deltas, time-series, and honest `billing_enabled` status |
+| `admin_phase2` | GET | `/admin/users/{uid}/detail` | `viewer` | Metadata-only user detail (masked email, usage, grants, tickets, inquiries, audit, notes) |
+| `admin_phase2` | POST | `/admin/users/{uid}/notes` | `support` | Add internal admin-only note (`public.admin_user_notes`) |
+| `admin_phase2` | POST | `/admin/users/{uid}/reveal-email` | `admin` + step-up | Audited reveal of unmasked user email |
+| `admin_phase2` | POST | `/admin/users/bulk/export` | `viewer` | Formula-safe CSV export of up to 200 selected users |
+| `admin_phase2` | POST | `/admin/users/bulk/temp-pro` | `admin` + step-up | Grant temporary Pro (`days` 1–365) to up to 50 non-admin users |
+| `admin_plans_v2` | GET | `/admin/plans/published` | `viewer` | Published plan configs (`enforced: true`), drafts, and versions |
+| `admin_plans_v2` | PUT | `/admin/plans/{plan}/draft` | `admin` | Validate and save a plan draft (`public.plan_drafts`) |
+| `admin_plans_v2` | POST | `/admin/plans/{plan}/preview` | `admin` | Compute user-impact preview for a draft or proposed config |
+| `admin_plans_v2` | POST | `/admin/plans/{plan}/publish` | `owner` + step-up | Publish draft as a new immutable version (`confirm: "PUBLISH <PLAN>"`) |
+| `admin_plans_v2` | GET | `/admin/plans/{plan}/history` | `viewer` | List versioned publication history for a plan |
+| `admin_plans_v2` | POST | `/admin/plans/{plan}/rollback/{version}` | `owner` + step-up | Restore an earlier version as a new published version |
+| `admin_plans_v2` | GET | `/admin/subscriptions/overview` | `viewer` | Plan counts, active complimentary grants, 14-day expirations, history, and `"Billing not enabled"` / `"Billing enabled"` status |
+| `admin_plans_v2` | POST | `/admin/subscriptions/{uid}/extend`, `/admin/subscriptions/{uid}/revoke` | `admin` + step-up | Extend or revoke a non-admin complimentary grant |
+| `admin_phase4` | GET | `/admin/inquiries/templates` | `support` | Built-in inquiry reply templates |
+| `admin_phase4` | PATCH | `/admin/inquiries/{iid}/workflow` | `support` | Transition workflow status, assign, add internal note, apply template, or set SLA |
+| `admin_phase4` | POST | `/admin/inquiries/{iid}/approve-grant` | `admin` + step-up | Convert inquiry and grant Business access (`seats`, `days`) |
+| `admin_phase4` | PATCH | `/admin/tickets/{tid}/workflow` | `support` | Transition ticket status (incl. reopen), assign, priority, internal note, public reply, SLA |
+| `admin_phase4` | GET | `/admin/canned-responses` | `support` | List canned responses (optional `category` filter) |
+| `admin_phase4` | POST, PATCH, DELETE | `/admin/canned-responses`, `/{cid}` | `admin` | Create, update, or delete canned responses |
+| `admin_phase4` | GET, POST, PATCH | `/admin/announcements/v2`, `/{aid}` | `admin` | List, create, or update scheduled/targeted announcements |
+| `admin_phase4` | POST | `/admin/announcements/v2/{aid}/archive` | `admin` | Archive an announcement |
+| `admin_phase4` | GET, POST | `/announcements/active`, `/announcements/{aid}/dismiss` | Any authenticated user | List matching active announcements or dismiss one for the signed-in user |
+
 ## Study Center
 
 Use ready documents owned by the signed-in learner. For `POST /study/generate`, `kind: "revision"` includes page-linked `important_questions` and a `priority_basis`. The syllabus mapper accepts 1–10 reference IDs and rejects the syllabus itself. Best-page keyword overlap of at least 75% counts as covered, 20% to under 75% as partial and less than 20% as missing. Past-paper analysis accepts 1–10 IDs, ignores duplicates and checks up to 150 detected questions per paper. Check `truncated` before interpreting frequency. Past results cannot predict future questions.
