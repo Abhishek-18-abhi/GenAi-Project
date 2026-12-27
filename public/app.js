@@ -168,7 +168,6 @@ const adminSections = [
   "Announcements",
   "Activity History",
   "Team & roles",
-  "Admin security",
 ];
 function visibleAdminSections() {
   return adminSections.filter(

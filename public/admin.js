@@ -83,7 +83,7 @@
   const ADMIN_NOTIF_POLL_MS = 60000;
 
   let notifPollTimer = null;
-  let mfaEnabledCache = null;
+  // MFA removed across project; password-only step-up confirmation is used.
   let inquiryTemplatesCache = null;
   let cannedResponsesCache = null;
   let teamAssigneesCache = null;
@@ -316,9 +316,7 @@
 
       const desc = document.createElement("p");
       desc.className = "sub";
-      desc.textContent = mfaEnabledCache
-        ? "Enter your password and 6-digit authenticator code to continue."
-        : "Enter your password to confirm this sensitive action.";
+      desc.textContent = "Enter your password to confirm this sensitive action.";
 
       const passLabel = document.createElement("label");
       passLabel.textContent = "Password";
@@ -328,20 +326,6 @@
       passInput.autocomplete = "current-password";
       passInput.required = true;
       passLabel.append(passInput);
-
-      const codeLabel = document.createElement("label");
-      codeLabel.textContent = mfaEnabledCache
-        ? "Authenticator code"
-        : "Authenticator code (if MFA is enabled)";
-      const codeInput = document.createElement("input");
-      codeInput.type = "text";
-      codeInput.name = "code";
-      codeInput.inputMode = "numeric";
-      codeInput.autocomplete = "one-time-code";
-      codeInput.maxLength = 12;
-      codeInput.placeholder = "6-digit code";
-      if (mfaEnabledCache) codeInput.required = true;
-      codeLabel.append(codeInput);
 
       const errBox = document.createElement("p");
       errBox.className = "admin-stepup-error";
@@ -359,7 +343,7 @@
       submitBtn.textContent = "Verify and continue";
       actions.append(cancelBtn, submitBtn);
 
-      formEl.append(heading, desc, passLabel, codeLabel, errBox, actions);
+      formEl.append(heading, desc, passLabel, errBox, actions);
       dialog.append(formEl);
       document.body.append(dialog);
 
@@ -378,37 +362,17 @@
         finish(false);
       });
 
-      if (mfaEnabledCache === null) {
-        api("admin/mfa/status")
-          .then((st) => {
-            if (!dialog.isConnected) return;
-            const enabled = Boolean(st?.enabled || st?.mfa_enabled);
-            mfaEnabledCache = enabled;
-            if (enabled) {
-              desc.textContent =
-                "Enter your password and 6-digit authenticator code to continue.";
-              codeLabel.firstChild.textContent = "Authenticator code";
-              codeInput.required = true;
-            }
-          })
-          .catch(() => {});
-      }
-
       formEl.onsubmit = async (e) => {
         e.preventDefault();
         errBox.hidden = true;
         const password = passInput.value;
-        const code = codeInput.value.trim();
-        const payload = {};
-        if (password) payload.password = password;
-        if (code) payload.code = code;
         submitBtn.disabled = true;
         try {
-          await api("admin/step-up", "POST", payload);
+          await api("admin/step-up", "POST", { password });
           finish(true);
         } catch (err) {
           errBox.textContent =
-            err?.message || "Verification failed. Please check your credentials.";
+            err?.message || "Verification failed. Please check your password.";
           errBox.hidden = false;
           submitBtn.disabled = false;
         }
@@ -1518,7 +1482,6 @@
       "Dashboard",
       "Announcements",
       "Plans & Subscriptions",
-      "Admin security",
     ].includes(section);
 
     show(

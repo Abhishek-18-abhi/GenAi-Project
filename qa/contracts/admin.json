@@ -23,22 +23,6 @@
       }
     },
     {
-      "name": "admin_mfa_verify",
-      "method": "POST",
-      "path": "/api/v1/admin/mfa/verify",
-      "sample_path_params": {},
-      "body": {
-        "code": "123456"
-      }
-    },
-    {
-      "name": "admin_mfa_disable",
-      "method": "POST",
-      "path": "/api/v1/admin/mfa/disable",
-      "sample_path_params": {},
-      "body": null
-    },
-    {
       "name": "create_user_note",
       "method": "POST",
       "path": "/api/v1/admin/users/{uid}/notes",
@@ -222,13 +206,6 @@
       "sample_path_params": {
         "sid": "55555555-5555-4555-8555-555555555555"
       },
-      "body": null
-    },
-    {
-      "name": "admin_mfa_enroll",
-      "method": "POST",
-      "path": "/api/v1/admin/mfa/enroll",
-      "sample_path_params": {},
       "body": null
     },
     {

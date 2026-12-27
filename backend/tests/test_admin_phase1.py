@@ -189,13 +189,6 @@ def test_step_up_endpoint_password_and_mfa_disable_guard():
     u = _make_user(role="admin", admin_role="owner")
     client = _client_as(u)
 
-    # Disabling MFA without step-up returns 403 with dict detail code=step_up_required
-    fake_no_step = _FakeSession(one_results=[{"admin_step_up_at": None}])
-    with patch.object(admin_rbac, "db", _fake_db_factory(fake_no_step)):
-        resp = client.post("/api/v1/admin/mfa/disable")
-        assert resp.status_code == 403
-        assert resp.json()["detail"]["code"] == "step_up_required"
-
     # Step-up with valid password returns 200
     fake_step = _FakeSession(
         one_results=[
@@ -212,12 +205,10 @@ def test_step_up_endpoint_password_and_mfa_disable_guard():
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "expires_in_seconds": 600}
 
-    # Disable MFA with fresh step-up returns 200
-    fake_step_ok = _FakeSession(one_results=[{"admin_step_up_at": datetime.now(UTC)}])
-    with patch.object(admin_rbac, "db", _fake_db_factory(fake_step_ok)):
-        resp = client.post("/api/v1/admin/mfa/disable")
-        assert resp.status_code == 200
-        assert resp.json() == {"ok": True, "enabled": False}
+    # Removed MFA routes return 404
+    for path in ("/api/v1/admin/mfa/status", "/api/v1/admin/mfa/enroll", "/api/v1/admin/mfa/verify", "/api/v1/admin/mfa/disable"):
+        method = client.get if path.endswith("status") else client.post
+        assert method(path).status_code == 404
 
 
 # ---------------------------------------------------------------------------

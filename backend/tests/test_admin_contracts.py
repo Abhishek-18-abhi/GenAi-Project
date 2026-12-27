@@ -305,15 +305,12 @@ def _format_path(template: str, params: dict[str, Any]) -> str:
 def test_admin_contract_has_all_expected_endpoints():
     contract = _load_contract()
     endpoints = contract["endpoints"]
-    assert len(endpoints) == 29
+    assert len(endpoints) == 26
     keys = {(e["method"].upper(), e["path"]) for e in endpoints}
     expected = {
         ("POST", "/api/v1/admin/step-up"),
         ("PATCH", "/api/v1/admin/team/{uid}/role"),
         ("DELETE", "/api/v1/admin/team/sessions/{sid}"),
-        ("POST", "/api/v1/admin/mfa/enroll"),
-        ("POST", "/api/v1/admin/mfa/verify"),
-        ("POST", "/api/v1/admin/mfa/disable"),
         ("POST", "/api/v1/admin/users/{uid}/notes"),
         ("PATCH", "/api/v1/admin/users/{uid}/status"),
         ("PATCH", "/api/v1/admin/users/{uid}/pro-temp"),

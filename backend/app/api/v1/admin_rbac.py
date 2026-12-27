@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Literal
 from uuid import UUID
 
@@ -13,17 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.admin_auth import (
     STEP_UP_TTL_SECONDS,
-    decrypt_secret,
-    encrypt_secret,
-    generate_recovery_codes,
-    generate_totp_secret,
-    hash_recovery_code,
     mask_email_hint,
     require_admin_role,
     require_step_up,
-    totp_uri,
-    verify_and_consume_recovery_code,
-    verify_totp,
     write_admin_audit,
 )
 from ...core.config import settings
@@ -296,32 +287,8 @@ async def admin_step_up(body: StepUpBody, request: Request, u: CurrentUser) -> d
                 except (VerificationError, InvalidHashError):
                     verified = False
 
-        if not verified and body.code and row.get("admin_mfa_enabled"):
-            enc = row.get("admin_mfa_secret_enc")
-            if enc:
-                try:
-                    secret = decrypt_secret(enc)
-                    if verify_totp(secret, body.code):
-                        verified = True
-                        used_method = "totp"
-                except ValueError:
-                    verified = False
-            if not verified:
-                hashes = row.get("admin_mfa_recovery_hashes") or []
-                matched, remaining = verify_and_consume_recovery_code(hashes, body.code)
-                if matched:
-                    verified = True
-                    used_method = "recovery_code"
-                    await s.rows(
-                        """UPDATE public.users
-                           SET admin_mfa_recovery_hashes = CAST(:hashes AS jsonb)
-                           WHERE id = :uid""",
-                        hashes=json.dumps(remaining),
-                        uid=u["id"],
-                    )
-
         if not verified:
-            raise HTTPException(403, "Re-authentication failed.")
+            raise HTTPException(403, "Re-authentication failed. Please check your password.")
 
         await s.rows(
             "UPDATE public.sessions SET admin_step_up_at = now() WHERE id = :sid AND user_id = :uid",
@@ -337,125 +304,6 @@ async def admin_step_up(body: StepUpBody, request: Request, u: CurrentUser) -> d
             after_state={"method": used_method},
         )
     return {"ok": True, "expires_in_seconds": STEP_UP_TTL_SECONDS}
-
-
-@router.get("/admin/mfa/status")
-async def admin_mfa_status(u: CurrentUser) -> dict:
-    """Return current admin MFA enrollment status."""
-    require_admin_role(u, "viewer")
-    async with db(u["id"]) as s:
-        row = await s.one(
-            """SELECT coalesce(admin_mfa_enabled, false) AS enabled,
-                      coalesce(jsonb_array_length(admin_mfa_recovery_hashes), 0) AS recovery_codes_remaining
-               FROM public.users
-               WHERE id = :uid""",
-            uid=u["id"],
-        )
-    return {
-        "enabled": bool(row.get("enabled")) if row else False,
-        "recovery_codes_remaining": int(row.get("recovery_codes_remaining") or 0)
-        if row
-        else 0,
-    }
-
-
-@router.post("/admin/mfa/enroll")
-async def admin_mfa_enroll(request: Request, u: CurrentUser) -> dict:
-    """Begin admin TOTP MFA enrollment and return one-time recovery codes."""
-    require_admin_role(u, "viewer")
-    secret = generate_totp_secret()
-    recovery_codes = generate_recovery_codes(8)
-    recovery_hashes = [hash_recovery_code(c) for c in recovery_codes]
-    enc = encrypt_secret(secret)
-    uri = totp_uri(secret, u.get("email") or "admin")
-    async with db(u["id"]) as s:
-        await s.rows(
-            """UPDATE public.users
-               SET admin_mfa_enabled = false,
-                   admin_mfa_secret_enc = :enc,
-                   admin_mfa_recovery_hashes = CAST(:hashes AS jsonb)
-               WHERE id = :uid""",
-            enc=enc,
-            hashes=json.dumps(recovery_hashes),
-            uid=u["id"],
-        )
-        await write_admin_audit(
-            s,
-            u,
-            request,
-            "admin.mfa.enroll",
-            target_id=str(u["id"]),
-            after_state={"enrolled": False, "recovery_codes_issued": len(recovery_codes)},
-        )
-    return {
-        "secret": secret,
-        "otpauth_uri": uri,
-        "recovery_codes": recovery_codes,
-    }
-
-
-@router.post("/admin/mfa/verify")
-async def admin_mfa_verify(body: MfaCodeBody, request: Request, u: CurrentUser) -> dict:
-    """Verify a TOTP code and enable admin MFA."""
-    require_admin_role(u, "viewer")
-    async with db(u["id"]) as s:
-        row = await s.one(
-            "SELECT admin_mfa_secret_enc FROM public.users WHERE id = :uid",
-            uid=u["id"],
-        )
-        enc = row.get("admin_mfa_secret_enc") if row else None
-        if not enc:
-            raise HTTPException(400, "MFA enrollment has not been started.")
-        try:
-            secret = decrypt_secret(enc)
-        except ValueError:
-            raise HTTPException(400, "MFA secret is invalid; please re-enroll.") from None
-        if not verify_totp(secret, body.code):
-            raise HTTPException(400, "Invalid verification code.")
-        await s.rows(
-            "UPDATE public.users SET admin_mfa_enabled = true WHERE id = :uid",
-            uid=u["id"],
-        )
-        await s.rows(
-            "UPDATE public.sessions SET admin_step_up_at = now() WHERE id = :sid AND user_id = :uid",
-            sid=u.get("sid"),
-            uid=u["id"],
-        )
-        await write_admin_audit(
-            s,
-            u,
-            request,
-            "admin.mfa.enable",
-            target_id=str(u["id"]),
-            after_state={"admin_mfa_enabled": True},
-        )
-    return {"ok": True, "enabled": True}
-
-
-@router.post("/admin/mfa/disable")
-async def admin_mfa_disable(request: Request, u: CurrentUser) -> dict:
-    """Disable admin MFA (requires step-up authentication)."""
-    require_admin_role(u, "viewer")
-    async with db(u["id"]) as s:
-        step_up_at = await _fetch_session_step_up(s, u)
-        require_step_up(u, step_up_at)
-        await s.rows(
-            """UPDATE public.users
-               SET admin_mfa_enabled = false,
-                   admin_mfa_secret_enc = NULL,
-                   admin_mfa_recovery_hashes = '[]'::jsonb
-               WHERE id = :uid""",
-            uid=u["id"],
-        )
-        await write_admin_audit(
-            s,
-            u,
-            request,
-            "admin.mfa.disable",
-            target_id=str(u["id"]),
-            after_state={"admin_mfa_enabled": False},
-        )
-    return {"ok": True, "enabled": False}
 
 
 @router.get("/admin/search")
