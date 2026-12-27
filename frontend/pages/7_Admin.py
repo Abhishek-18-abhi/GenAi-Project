@@ -136,6 +136,100 @@ with overview:
                     st.bar_chart(summary, x="Feature", y="Count")
                     st.download_button("Export feature counts", _rows_to_csv(summary), "feature-counts.csv", "text/csv")
 
+    with st.expander("KPIs & Charts"):
+        if not st.session_state.get("admin_kpis_open"):
+            if st.button("Load KPIs & charts", key="admin_kpis_open_btn"):
+                st.session_state.admin_kpis_open = True
+                st.rerun()
+        else:
+            kpi_data = api_optional("GET", "admin/dashboard/kpis?" + urlencode(dates), default=None)
+            if kpi_data is None:
+                st.info("KPI metrics are not available yet.")
+            else:
+                if not kpi_data.get("billing_enabled"):
+                    st.caption("Billing not enabled")
+                kpis = kpi_data.get("kpis") or {}
+                kpi_specs = [
+                    ("Registered users", "registered_users", ""),
+                    ("New registrations", "new_registrations", ""),
+                    ("DAU", "dau", ""),
+                    ("WAU", "wau", ""),
+                    ("MAU", "mau", ""),
+                    ("Activation rate", "activation_rate", "%"),
+                    ("Documents uploaded", "documents_uploaded", ""),
+                    ("Questions asked", "questions_asked", ""),
+                    ("Free-to-paid conversions", "free_to_paid_conversions", ""),
+                ]
+                kpi_rows = []
+                for label, key, suffix in kpi_specs:
+                    entry = kpis.get(key)
+                    if not isinstance(entry, dict):
+                        continue
+                    curr = entry.get("current", 0)
+                    prev = entry.get("previous", 0)
+                    dp = entry.get("delta_pct")
+                    delta_str = f"{dp:+.1f}%" if isinstance(dp, (int, float)) else None
+                    kpi_rows.append(
+                        {
+                            "Metric": label,
+                            "Current": f"{curr}{suffix}",
+                            "Previous": f"{prev}{suffix}",
+                            "Delta %": delta_str or "—",
+                        }
+                    )
+                for offset in range(0, len(kpi_rows), 3):
+                    chunk = kpi_rows[offset:offset + 3]
+                    for col, row in zip(st.columns(len(chunk)), chunk):
+                        d_val = None if row["Delta %"] == "—" else row["Delta %"]
+                        col.metric(row["Metric"], row["Current"], delta=d_val)
+                if kpi_rows:
+                    st.dataframe(kpi_rows, use_container_width=True, hide_index=True)
+                series = kpi_data.get("series") or {}
+                if series.get("registrations"):
+                    st.caption("Daily registrations")
+                    st.line_chart(series["registrations"], x="date", y="count")
+                if series.get("active_users"):
+                    st.caption("Daily active users")
+                    st.line_chart(series["active_users"], x="date", y="count")
+                if series.get("plan_stack"):
+                    st.caption("Users by plan")
+                    st.bar_chart(series["plan_stack"], x="plan", y="count")
+
+    with st.expander("Team & roles / Admin MFA"):
+        if not st.session_state.get("admin_team_mfa_open"):
+            if st.button("Load team & MFA status", key="admin_team_mfa_open_btn"):
+                st.session_state.admin_team_mfa_open = True
+                st.rerun()
+        else:
+            mfa = api_optional("GET", "admin/mfa/status", default=None)
+            if mfa is None:
+                st.info("Admin MFA status is not available yet.")
+            else:
+                mfa_label = "Enabled" if mfa.get("enabled") else "Not enrolled"
+                mc1, mc2 = st.columns(2)
+                mc1.metric("Admin MFA", mfa_label)
+                mc2.metric("Recovery codes remaining", int(mfa.get("recovery_codes_remaining") or 0))
+            team = api_optional("GET", "admin/team", default=None)
+            if team is None:
+                st.info("Admin team list is not available or requires owner access.")
+            else:
+                team_items = team.get("items") or []
+                if team_items:
+                    team_rows = [
+                        {
+                            "Name": m.get("name") or "—",
+                            "Email": _display_email(m.get("email")),
+                            "Role": m.get("admin_role") or "owner",
+                            "MFA": "Enabled" if m.get("admin_mfa_enabled") else "Off",
+                            "Last active": m.get("last_active_at") or "—",
+                        }
+                        for m in team_items
+                    ]
+                    st.dataframe(team_rows, use_container_width=True, hide_index=True)
+                else:
+                    st.caption("No administrators returned.")
+            st.caption("Role changes require step-up verification on the web admin portal.")
+
 with directory:
     st.subheader("User directory")
     with st.form("admin_user_search"):
@@ -249,6 +343,72 @@ with directory:
         st.session_state.admin_user_offset = user_offset + 20
         st.session_state.pop("admin_pro_pending", None)
         st.rerun()
+
+    with st.expander("User detail & internal notes"):
+        lookup_id = st.text_input(
+            "User ID",
+            value=st.session_state.get("admin_detail_uid", ""),
+            max_chars=120,
+            key="admin_detail_uid_input",
+        )
+        if st.button("Load user detail", key="admin_user_detail_load_btn"):
+            cleaned = lookup_id.strip()
+            if cleaned:
+                st.session_state.admin_detail_uid = cleaned
+                st.session_state.admin_user_detail_open = True
+            else:
+                st.warning("Enter a user ID to look up.")
+        active_uid = st.session_state.get("admin_detail_uid", "")
+        if st.session_state.get("admin_user_detail_open") and active_uid:
+            detail = api_optional(
+                "GET",
+                "admin/users/" + quote(active_uid, safe="") + "/detail",
+                default=None,
+            )
+            if detail is None:
+                st.info("User detail is not available for this ID.")
+            else:
+                prof = detail.get("profile") or {}
+                usage = detail.get("usage") or {}
+                st.text(f"{prof.get('name') or '—'} · {_display_email(prof.get('email'))}")
+                st.caption(
+                    f"Plan: {prof.get('plan') or '—'} · "
+                    f"Role: {prof.get('role') or 'user'} · "
+                    f"{'Suspended' if prof.get('suspended') else 'Active'}"
+                )
+                d1, d2, d3, d4 = st.columns(4)
+                d1.metric("PDFs", int(usage.get("pdfs") or 0))
+                d2.metric("Questions", int(usage.get("questions") or 0))
+                d3.metric("Active sessions", int(prof.get("active_sessions_count") or 0))
+                d4.metric("Workspaces", int(prof.get("workspaces_count") or 0))
+                st.caption(
+                    f"Storage: {float(usage.get('storage_bytes') or 0) / 1024**2:.1f} MB · "
+                    "Metadata only; document and chat content is never shown."
+                )
+                notes = detail.get("notes") or []
+                st.subheader("Internal notes")
+                if not notes:
+                    st.caption("No internal notes yet.")
+                for note in notes:
+                    with st.container(border=True):
+                        st.caption(f"{note.get('author_name') or 'Admin'} · {note.get('created_at') or '—'}")
+                        st.text(note.get("body") or "")
+                with st.form("admin_user_note_form"):
+                    note_body = st.text_area("Add internal note", max_chars=2000, key="admin_user_note_body")
+                    if st.form_submit_button("Save note"):
+                        if not note_body.strip():
+                            st.warning("Note cannot be empty.")
+                        else:
+                            ok, _, err = api_try(
+                                "POST",
+                                "admin/users/" + quote(active_uid, safe="") + "/notes",
+                                json={"body": note_body.strip()},
+                            )
+                            if ok:
+                                st.success("Internal note saved.")
+                                st.rerun()
+                            else:
+                                st.warning(err or "Could not save note.")
 
 with requests:
     open_inquiries = int(data.get("open_inquiries", 0))
@@ -407,6 +567,43 @@ with news:
                         else:
                             st.warning(err or "Could not save announcement.")
 
+    with st.expander("Scheduled announcements (v2)"):
+        if not st.session_state.get("admin_ann_v2_open"):
+            if st.button("Load scheduled announcements", key="admin_ann_v2_open_btn"):
+                st.session_state.admin_ann_v2_open = True
+                st.rerun()
+        else:
+            include_archived = st.checkbox("Include archived", value=False, key="admin_ann_v2_archived")
+            ann_v2 = api_optional(
+                "GET",
+                "admin/announcements/v2?" + urlencode({"include_archived": str(include_archived).lower()}),
+                default=None,
+            )
+            if ann_v2 is None:
+                st.info("Scheduled announcements are not available yet.")
+            else:
+                items = ann_v2.get("items") or []
+                if not items:
+                    st.caption("No scheduled announcements found.")
+                else:
+                    ann_rows = [
+                        {
+                            "Title": a.get("title") or "—",
+                            "Severity": a.get("severity") or "info",
+                            "Audience": a.get("audience") or "all",
+                            "Delivery": a.get("delivery") or "banner",
+                            "Pinned": "Yes" if a.get("pinned") else "No",
+                            "Status": (
+                                "Archived" if a.get("archived_at")
+                                else ("Active" if a.get("active") else "Scheduled")
+                            ),
+                            "Starts": a.get("starts_at") or "—",
+                            "Ends": a.get("ends_at") or "—",
+                        }
+                        for a in items
+                    ]
+                    st.dataframe(ann_rows, use_container_width=True, hide_index=True)
+
 with plans:
     with st.expander("Proposed Plan Feature Matrix"):
         st.badge("Proposal Only", color="orange")
@@ -427,3 +624,52 @@ with plans:
                     st.dataframe(rows, use_container_width=True, hide_index=True)
                 else:
                     st.caption("No matrix rows returned.")
+
+    with st.expander("Published plans & subscriptions overview"):
+        if not st.session_state.get("admin_pub_plans_open"):
+            if st.button("Load published plans & overview", key="admin_pub_plans_open_btn"):
+                st.session_state.admin_pub_plans_open = True
+                st.rerun()
+        else:
+            sub_ov = api_optional("GET", "admin/subscriptions/overview", default=None)
+            pub_plans = api_optional("GET", "admin/plans/published", default=None)
+            if sub_ov is None and pub_plans is None:
+                st.info("Published plans and subscriptions overview are not available yet.")
+            else:
+                if sub_ov is not None:
+                    if not sub_ov.get("billing_enabled"):
+                        st.caption("Billing not enabled")
+                    counts_by_plan = sub_ov.get("counts_by_plan") or {}
+                    expiring = sub_ov.get("expiring_in_14_days") or []
+                    p1, p2, p3, p4 = st.columns(4)
+                    p1.metric("Free", int(counts_by_plan.get("Free") or 0))
+                    p2.metric("Pro", int(counts_by_plan.get("Pro") or 0))
+                    p3.metric("Business", int(counts_by_plan.get("Business") or 0))
+                    p4.metric("Expiring in 14 days", len(expiring))
+                    if expiring:
+                        exp_rows = [
+                            {
+                                "User": _display_email(e.get("email")),
+                                "Plan": e.get("plan") or "—",
+                                "Status": e.get("status") or "—",
+                                "Expires": e.get("expires") or "—",
+                            }
+                            for e in expiring
+                        ]
+                        st.dataframe(exp_rows, use_container_width=True, hide_index=True)
+                if pub_plans is not None:
+                    plan_items = pub_plans.get("items") or []
+                    if plan_items:
+                        plan_rows = [
+                            {
+                                "Plan": p.get("plan") or "—",
+                                "Version": p.get("version", 0),
+                                "Enforced": "Yes" if p.get("enforced") else "No",
+                                "Has draft": "Yes" if p.get("draft") else "No",
+                                "Published at": p.get("published_at") or "—",
+                            }
+                            for p in plan_items
+                        ]
+                        st.dataframe(plan_rows, use_container_width=True, hide_index=True)
+                    else:
+                        st.caption("No published plans returned.")
