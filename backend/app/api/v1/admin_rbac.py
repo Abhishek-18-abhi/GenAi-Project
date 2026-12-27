@@ -30,7 +30,7 @@ from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
 from ...schemas.requests import Credentials
-from ...services.neon_auth import authenticate
+from ...services.neon_identity import authenticate
 
 router = APIRouter()
 _hasher = PasswordHasher()
