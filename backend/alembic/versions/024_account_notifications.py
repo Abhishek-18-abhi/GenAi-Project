@@ -20,10 +20,11 @@ def upgrade() -> None:
             pg_trigger_depth()>0 AND current_setting('documind.operation', true)='notify_event'
             AND kind IN ('indexing','invitation','plan') AND read_at IS NULL)""")
     op.execute("""CREATE FUNCTION public.dm_notify_event() RETURNS trigger
-        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='notify_event' AS $$
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
         DECLARE category text; heading text; message text;
+                prev text := current_setting('documind.operation', true);
         BEGIN
+            PERFORM set_config('documind.operation', 'notify_event', true);
             IF TG_RELID='public.documents'::regclass THEN
                 IF NEW.deleted_at IS NOT NULL OR NEW.status NOT IN ('ready','failed')
                    OR (TG_OP='UPDATE' AND OLD.status=NEW.status) THEN RETURN NULL; END IF;

@@ -99,16 +99,17 @@ def upgrade():
         )
         .scalar_one()
     )
-    transfer = "SET documind.operation='handover'" if scoped else ""
-    search = "SET documind.operation='shared'" if scoped else ""
-    notice = "SET documind.operation='mention'" if scoped else ""
+    transfer = "PERFORM set_config('documind.operation','handover',true);" if scoped else ""
+    search = "PERFORM set_config('documind.operation','shared',true);" if scoped else ""
+    notice = "PERFORM set_config('documind.operation','mention',true);" if scoped else ""
     for table in ("workspaces", "workspace_members"):
         execute(f"""CREATE POLICY handover ON public.{table} TO CURRENT_USER
              USING(current_setting('documind.operation',true)='handover')""")
     execute(f"""CREATE FUNCTION public.dm_handover(w uuid, target uuid) RETURNS boolean
-      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog {transfer} AS $$
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
       DECLARE actor uuid := public.dm_uid();
       BEGIN
+        {transfer}
         PERFORM 1 FROM public.workspaces WHERE id=w AND owner_id=actor FOR UPDATE;
         IF NOT FOUND THEN RETURN false; END IF;
         PERFORM 1 FROM public.users WHERE id=target AND NOT suspended FOR UPDATE;
@@ -124,26 +125,30 @@ def upgrade():
       END $$""")
     execute(f"""CREATE FUNCTION public.dm_workspace_search(w uuid, q text, dept text)
       RETURNS TABLE(document_id uuid,filename text,page_number int,excerpt text)
-      LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog {search} AS $$
-      WITH hits AS (
-        SELECT f.id,f.filename,t.page_number,t.content,websearch_to_tsquery('english',left(q,300)) query
-        FROM public.dm_shared(w,NULL,NULL) f JOIN public.workspace_docs d
-        ON d.workspace_id=w AND d.document_id=f.id JOIN public.document_pages t ON t.document_id=f.id
-        AND t.user_id=d.owner_id WHERE dept IS NULL OR d.department=dept
-      )
-      SELECT id,filename,page_number,ts_headline('english',content,query,'MaxWords=60,MinWords=15')
-      FROM hits WHERE to_tsvector('english',content) @@ query
-      ORDER BY ts_rank_cd(to_tsvector('english',content),query) DESC,id,page_number LIMIT 10
-      $$""")
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+      BEGIN
+        {search}
+        RETURN QUERY
+        WITH hits AS (
+          SELECT f.id,f.filename,t.page_number,t.content,websearch_to_tsquery('english',left(q,300)) query
+          FROM public.dm_shared(w,NULL,NULL) f JOIN public.workspace_docs d
+          ON d.workspace_id=w AND d.document_id=f.id JOIN public.document_pages t ON t.document_id=f.id
+          AND t.user_id=d.owner_id WHERE dept IS NULL OR d.department=dept
+        )
+        SELECT id,filename,page_number,ts_headline('english',content,query,'MaxWords=60,MinWords=15')
+        FROM hits WHERE to_tsvector('english',content) @@ query
+        ORDER BY ts_rank_cd(to_tsvector('english',content),query) DESC,id,page_number LIMIT 10;
+      END $$""")
     execute("""CREATE POLICY mention ON public.notifications FOR INSERT TO CURRENT_USER
       WITH CHECK (pg_trigger_depth()>0 AND current_setting('documind.operation',true)='mention'
       AND kind='system')""")
     execute("""CREATE POLICY mention_targets ON public.workspace_members FOR SELECT TO CURRENT_USER
       USING (pg_trigger_depth()>0 AND current_setting('documind.operation',true)='mention')""")
     execute(f"""CREATE FUNCTION public.dm_mentions() RETURNS trigger LANGUAGE plpgsql
-      SECURITY DEFINER SET search_path=pg_catalog {notice} AS $$
+      SECURITY DEFINER SET search_path=pg_catalog AS $$
       DECLARE n int;
       BEGIN
+        {notice}
         IF cardinality(NEW.mentions)=0 THEN RETURN NULL; END IF;
         INSERT INTO public.notifications(user_id,kind,title,body)
           SELECT a.id,'system','Workspace mention','Open Workspaces to read the discussion.'

@@ -17,11 +17,16 @@ def upgrade():
             FOR SELECT TO CURRENT_USER USING (
                 current_setting('documind.operation',true)='management_report' AND {ADMIN})""")
     op.execute(f"""CREATE FUNCTION public.dm_management_report() RETURNS jsonb
-        LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='management_report' AS $$
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+        DECLARE prev text := current_setting('documind.operation', true);
+                result jsonb;
         BEGIN
-        IF NOT {ADMIN} THEN RETURN NULL; END IF;
-        RETURN (WITH people AS (
+        PERFORM set_config('documind.operation', 'management_report', true);
+        IF NOT {ADMIN} THEN
+            PERFORM set_config('documind.operation', coalesce(prev, ''), true);
+            RETURN NULL;
+        END IF;
+        result := (WITH people AS (
             SELECT created_at,suspended,greatest(created_at,last_active_at) AS seen
             FROM public.users
         ), activity AS (
@@ -84,6 +89,8 @@ def upgrade():
                'exams',(SELECT count(*) FROM public.exam_attempts),
                'flashcards',(SELECT count(*) FROM public.flashcards)))
         FROM activity,conversions,indexing,latency,spend);
+        PERFORM set_config('documind.operation', coalesce(prev, ''), true);
+        RETURN result;
         END $$""")
     op.execute("REVOKE ALL ON FUNCTION public.dm_management_report() FROM PUBLIC")
     for role in ("documind_app","documind_web"):
