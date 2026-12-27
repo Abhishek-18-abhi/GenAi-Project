@@ -1240,10 +1240,16 @@
         <section id="adminPlans">
           <div class="panel" id="adminMatrixCard">
             <div class="row">
-              <h2>Proposed Plan Matrix</h2>
-              <span class="badge admin-proposal-badge">Proposal Only · Not Enforced</span>
+              <h2 id="adminPlansHeading">Published Plans</h2>
+              <span class="badge admin-published-badge" id="adminPlansBadge">Enforced</span>
             </div>
             <div id="subscriptionMatrixBody" aria-live="polite"></div>
+          </div>
+          <div class="panel" id="adminSubscriptionsOverviewCard" hidden>
+            <div class="row">
+              <h2>Subscriptions Overview</h2>
+            </div>
+            <div id="subscriptionsOverviewBody" aria-live="polite"></div>
           </div>
         </section>
         <section id="adminTeam">
@@ -2754,88 +2760,1092 @@
     }
   }
 
-  async function loadSubscriptionMatrix(mask = false) {
-    const body = $("subscriptionMatrixBody");
-    setLoading(body, "Loading plan matrix…");
+  function formatPlanExpiry(value) {
+    if (!value) return "No expiry recorded";
+    if (String(value).startsWith("9999")) return "Until revoked";
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+  }
+
+  function extractPlanFields(p) {
+    const limits = p?.limits || {};
+    const name = p?.plan || p?.name || p?.tier || "Plan";
+    const rawPages =
+      p?.pages !== undefined
+        ? p.pages
+        : p?.pages_per_pdf !== undefined
+          ? p.pages_per_pdf
+          : limits.pages_per_pdf !== undefined
+            ? limits.pages_per_pdf
+            : limits.pages;
+    return {
+      name: String(name),
+      version: p?.version ?? p?.published_version ?? null,
+      price: Number(p?.price ?? p?.price_inr_monthly ?? p?.price_inr ?? 0),
+      documents: Number(
+        p?.documents ??
+          p?.documents_per_month ??
+          limits.documents_per_month ??
+          limits.documents ??
+          0,
+      ),
+      pages: rawPages == null ? null : Number(rawPages),
+      maxSizeMb: Number(
+        p?.max_size_mb ??
+          p?.max_file_mb ??
+          p?.max_pdf_mb ??
+          limits.max_size_mb ??
+          limits.max_file_mb ??
+          25,
+      ),
+      questions: Number(
+        p?.questions ??
+          p?.questions_per_month ??
+          limits.questions_per_month ??
+          limits.questions ??
+          0,
+      ),
+      storageMb: Number(p?.storage_mb ?? limits.storage_mb ?? 0),
+      publishedAt: p?.published_at || p?.updated_at || null,
+      draft: p?.draft || p?.pending_draft || null,
+    };
+  }
+
+  function promptPlanPublish(planName, summaryText) {
+    const expected = "PUBLISH " + String(planName).toUpperCase();
+    return new Promise((resolve) => {
+      const existing = document.getElementById("adminPublishPlanDialog");
+      if (existing) existing.remove();
+
+      const dialog = document.createElement("dialog");
+      dialog.id = "adminPublishPlanDialog";
+      dialog.className = "admin-stepup-dialog";
+      dialog.setAttribute("aria-labelledby", "publishPlanHeading");
+
+      const formEl = document.createElement("form");
+      formEl.className = "admin-stepup-form";
+
+      const heading = document.createElement("h2");
+      heading.id = "publishPlanHeading";
+      heading.textContent = "Publish " + planName + " plan";
+
+      const desc = document.createElement("p");
+      desc.className = "sub";
+      desc.textContent =
+        "Publishing makes this draft live and enforced immediately for users on " +
+        planName +
+        ".";
+
+      const summary = document.createElement("p");
+      summary.className = "admin-plan-publish-summary";
+      summary.textContent = summaryText;
+
+      const label = document.createElement("label");
+      label.textContent = "Type " + expected + " to confirm";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = expected;
+      input.required = true;
+      label.append(input);
+
+      const errBox = document.createElement("p");
+      errBox.className = "admin-stepup-error";
+      errBox.setAttribute("role", "alert");
+      errBox.hidden = true;
+
+      const actions = document.createElement("div");
+      actions.className = "actions admin-stepup-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.textContent = "Cancel";
+      const submitBtn = document.createElement("button");
+      submitBtn.type = "submit";
+      submitBtn.className = "primary";
+      submitBtn.textContent = "Publish plan";
+      submitBtn.disabled = true;
+      actions.append(cancelBtn, submitBtn);
+
+      input.addEventListener("input", () => {
+        submitBtn.disabled = input.value.trim() !== expected;
+        errBox.hidden = true;
+      });
+
+      formEl.append(heading, desc, summary, label, errBox, actions);
+      dialog.append(formEl);
+      document.body.append(dialog);
+
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (dialog.open) dialog.close();
+        dialog.remove();
+        resolve(ok);
+      };
+
+      cancelBtn.onclick = () => finish(false);
+      dialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        finish(false);
+      });
+
+      formEl.onsubmit = (e) => {
+        e.preventDefault();
+        if (input.value.trim() !== expected) {
+          errBox.textContent = "Please type " + expected + " exactly.";
+          errBox.hidden = false;
+          return;
+        }
+        finish(true);
+      };
+
+      dialog.showModal();
+      input.focus();
+    });
+  }
+
+  function openPlanHistoryDrawer(planName, mask, onRolledBack) {
+    const existing = document.getElementById("adminPlanHistoryBackdrop");
+    if (existing) existing.remove();
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "adminPlanHistoryBackdrop";
+    backdrop.className = "admin-drawer-backdrop";
+
+    const drawer = document.createElement("aside");
+    drawer.className = "admin-drawer";
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-modal", "true");
+    drawer.setAttribute("aria-labelledby", "planHistoryDrawerHeading");
+
+    const header = document.createElement("div");
+    header.className = "admin-drawer-header";
+    const h2 = document.createElement("h2");
+    h2.id = "planHistoryDrawerHeading";
+    h2.textContent = planName + " Version History";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "plain admin-drawer-close";
+    closeBtn.setAttribute("aria-label", "Close version history");
+    closeBtn.textContent = "Close";
+    header.append(h2, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "admin-drawer-body";
+    setLoading(body, "Loading version history…");
+
+    drawer.append(header, body);
+    backdrop.append(drawer);
+    document.body.append(backdrop);
+
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      backdrop.remove();
+    };
+    closeBtn.onclick = close;
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) close();
+    });
+    document.addEventListener("keydown", onKey);
+
+    const load = async () => {
+      try {
+        const res = await adminApi(
+          "admin/plans/" + encodeURIComponent(planName) + "/history",
+        );
+        if (!body.isConnected) return;
+        const versions = Array.isArray(res)
+          ? res
+          : res?.items || res?.versions || res?.history || [];
+        if (!versions.length) {
+          setEmpty(body, "No published versions recorded yet.");
+          return;
+        }
+        body.replaceChildren();
+        const list = document.createElement("ul");
+        list.className = "admin-drawer-list";
+        const owner = isOwner();
+        for (const entry of versions) {
+          const item = document.createElement("li");
+          const ver = entry.version ?? entry.id;
+          const info = extractPlanFields(entry.config || entry.snapshot || entry);
+
+          const top = document.createElement("div");
+          top.className = "row";
+          const title = document.createElement("strong");
+          title.textContent = "Version " + (ver ?? "—");
+          top.append(title);
+          if (entry.is_current || entry.active || entry.current) {
+            const cur = document.createElement("span");
+            cur.className = "badge admin-published-badge";
+            cur.textContent = "Current";
+            top.append(cur);
+          }
+
+          const meta = document.createElement("small");
+          meta.className = "admin-note-meta";
+          const when = entry.published_at || entry.created_at;
+          const who = entry.published_by || entry.actor_email || entry.author;
+          meta.textContent = [
+            when ? new Date(when).toLocaleString() : "Date unknown",
+            who ? maskEmail(who, mask) : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+
+          const detail = document.createElement("p");
+          detail.className = "sub";
+          detail.textContent =
+            "₹" +
+            info.price.toLocaleString("en-IN") +
+            "/mo · " +
+            info.documents +
+            " PDFs/mo · " +
+            (info.pages == null ? "Unlimited" : info.pages) +
+            " pages/PDF · " +
+            info.maxSizeMb +
+            " MB max · " +
+            info.questions +
+            " Qs/mo · " +
+            info.storageMb +
+            " MB storage";
+
+          item.append(top, meta, detail);
+
+          if (owner && ver != null && !(entry.is_current || entry.active || entry.current)) {
+            const rbBtn = document.createElement("button");
+            rbBtn.type = "button";
+            rbBtn.textContent = "Rollback to v" + ver;
+            rbBtn.onclick = () => {
+              if (
+                !confirm(
+                  "Roll back " + planName + " to version " + ver + "?",
+                )
+              )
+                return;
+              run(async () => {
+                await adminApi(
+                  "admin/plans/" +
+                    encodeURIComponent(planName) +
+                    "/rollback/" +
+                    encodeURIComponent(ver),
+                  "POST",
+                );
+                notify("Rolled back " + planName + " to version " + ver + ".");
+                close();
+                if (typeof onRolledBack === "function") await onRolledBack();
+              }, rbBtn);
+            };
+            item.append(rbBtn);
+          }
+
+          list.append(item);
+        }
+        body.append(list);
+      } catch (err) {
+        if (!body.isConnected) return;
+        setError(body, err?.message || "Could not load version history.", load);
+      }
+    };
+    load();
+  }
+
+  function buildDraftPayload(formEl, planName) {
+    const fd = new FormData(formEl);
+    const unlimited =
+      planName === "Business" &&
+      Boolean(formEl.elements.pages_unlimited?.checked);
+    const price = Number(fd.get("price"));
+    const documents = Number(fd.get("documents"));
+    const pages = unlimited ? null : Number(fd.get("pages"));
+    const maxSizeMb = Number(fd.get("max_size_mb"));
+    const questions = Number(fd.get("questions"));
+    const storageMb = Number(fd.get("storage_mb"));
+    return {
+      price,
+      documents,
+      documents_per_month: documents,
+      pages,
+      pages_per_pdf: pages,
+      max_size_mb: maxSizeMb,
+      questions,
+      questions_per_month: questions,
+      storage_mb: storageMb,
+    };
+  }
+
+  function renderImpactPreview(node, planName, res) {
+    node.replaceChildren();
+    node.hidden = false;
+    node.className = "admin-impact-card";
+
+    const heading = document.createElement("h4");
+    heading.textContent = "Impact preview · " + planName;
+
+    const usersCount = Number(
+      res?.users_on_plan ?? res?.total_users ?? res?.user_count ?? 0,
+    );
+    const totalLine = document.createElement("p");
+    totalLine.className = "sub";
+    totalLine.textContent =
+      "Users currently on " + planName + ": " + usersCount.toLocaleString("en-IN");
+
+    const exceeded = Number(
+      res?.users_exceeding ??
+        res?.affected_users ??
+        res?.exceeding_count ??
+        0,
+    );
+    const impactLine = document.createElement("p");
+    impactLine.textContent =
+      exceeded > 0
+        ? exceeded.toLocaleString("en-IN") +
+          " user(s) would exceed one or more lowered limits."
+        : "No current users exceed the proposed limits.";
+    if (exceeded > 0) impactLine.className = "admin-impact-warn";
+
+    node.append(heading, totalLine, impactLine);
+
+    const breakdown = res?.exceeded_by_limit || res?.limits_exceeded || res?.breakdown;
+    if (breakdown && typeof breakdown === "object") {
+      const list = document.createElement("ul");
+      list.className = "admin-impact-list";
+      const entries = Array.isArray(breakdown)
+        ? breakdown.map((x) => [x.limit || x.name, x.count ?? x.users])
+        : Object.entries(breakdown);
+      for (const [k, v] of entries) {
+        const li = document.createElement("li");
+        li.textContent = String(k).replaceAll("_", " ") + ": " + Number(v || 0) + " user(s)";
+        list.append(li);
+      }
+      if (list.childNodes.length) node.append(list);
+    }
+  }
+
+  function renderPublishedPlanCard(raw, mask, onChanged) {
+    const live = extractPlanFields(raw);
+    const draft = live.draft ? extractPlanFields(live.draft) : null;
+    const initial = draft || live;
+
+    const card = document.createElement("article");
+    card.className = "admin-plan-card";
+
+    const header = document.createElement("div");
+    header.className = "row";
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "admin-plan-title-wrap";
+    const h3 = document.createElement("h3");
+    h3.textContent = live.name;
+    const enforcedBadge = document.createElement("span");
+    enforcedBadge.className = "badge admin-published-badge";
+    enforcedBadge.textContent = "Enforced";
+    titleWrap.append(h3, enforcedBadge);
+    if (live.version != null) {
+      const verBadge = document.createElement("span");
+      verBadge.className = "badge";
+      verBadge.textContent = "v" + live.version;
+      titleWrap.append(verBadge);
+    }
+    if (draft) {
+      const draftBadge = document.createElement("span");
+      draftBadge.className = "badge admin-proposal-badge";
+      draftBadge.textContent = "Unpublished draft";
+      titleWrap.append(draftBadge);
+    }
+    const priceTag = document.createElement("strong");
+    priceTag.className = "admin-plan-price";
+    priceTag.textContent =
+      "₹" + live.price.toLocaleString("en-IN") + "/month";
+    header.append(titleWrap, priceTag);
+
+    const grid = document.createElement("dl");
+    grid.className = "admin-plan-metrics";
+    const stats = [
+      ["PDFs / month", live.documents.toLocaleString("en-IN")],
+      ["Pages / PDF", live.pages == null ? "Unlimited" : live.pages.toLocaleString("en-IN")],
+      ["Max size", live.maxSizeMb.toLocaleString("en-IN") + " MB"],
+      ["Questions / month", live.questions.toLocaleString("en-IN")],
+      ["Storage", live.storageMb.toLocaleString("en-IN") + " MB"],
+    ];
+    for (const [label, value] of stats) {
+      const wrap = document.createElement("div");
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      wrap.append(dt, dd);
+      grid.append(wrap);
+    }
+
+    card.append(header, grid);
+
+    if (live.publishedAt) {
+      const pubMeta = document.createElement("small");
+      pubMeta.className = "admin-note-meta";
+      pubMeta.textContent =
+        "Published " + new Date(live.publishedAt).toLocaleString();
+      card.append(pubMeta);
+    }
+
+    const allowEdit = canManagePlans();
+    const owner = isOwner();
+
+    const controlsRow = document.createElement("div");
+    controlsRow.className = "actions admin-plan-actions";
+    const historyBtn = document.createElement("button");
+    historyBtn.type = "button";
+    historyBtn.textContent = "Version History";
+    historyBtn.onclick = () =>
+      openPlanHistoryDrawer(live.name, mask, onChanged);
+    controlsRow.append(historyBtn);
+    card.append(controlsRow);
+
+    if (allowEdit) {
+      const details = document.createElement("details");
+      details.className = "admin-plan-draft-details";
+      const summary = document.createElement("summary");
+      summary.textContent = draft ? "Edit unpublished draft" : "Edit draft";
+      details.append(summary);
+
+      const formEl = document.createElement("form");
+      formEl.className = "admin-draft-form";
+
+      const fieldsGrid = document.createElement("div");
+      fieldsGrid.className = "admin-draft-grid";
+
+      const mkNum = (labelText, name, value, min, max, readOnly = false) => {
+        const lbl = document.createElement("label");
+        lbl.textContent = labelText;
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.name = name;
+        inp.min = String(min);
+        inp.max = String(max);
+        inp.value = String(value);
+        inp.required = true;
+        if (readOnly) inp.readOnly = true;
+        lbl.append(inp);
+        return { lbl, inp };
+      };
+
+      const priceField = mkNum(
+        "Monthly price (₹)",
+        "price",
+        initial.price,
+        live.name === "Free" ? 0 : 1,
+        1000000,
+        live.name === "Free",
+      );
+      const docsField = mkNum("PDFs / month", "documents", initial.documents, 1, 10000);
+      const pagesField = mkNum(
+        "Pages / PDF",
+        "pages",
+        initial.pages == null ? 300 : initial.pages,
+        1,
+        10000,
+        false,
+      );
+      const sizeField = mkNum("Max size (MB)", "max_size_mb", initial.maxSizeMb, 1, 1000);
+      const qField = mkNum("Questions / month", "questions", initial.questions, 0, 1000000);
+      const storageField = mkNum("Storage (MB)", "storage_mb", initial.storageMb, 1, 1000000);
+
+      fieldsGrid.append(
+        priceField.lbl,
+        docsField.lbl,
+        pagesField.lbl,
+        sizeField.lbl,
+        qField.lbl,
+        storageField.lbl,
+      );
+
+      if (live.name === "Business") {
+        const unlLabel = document.createElement("label");
+        unlLabel.className = "admin-draft-checkbox";
+        const unlChk = document.createElement("input");
+        unlChk.type = "checkbox";
+        unlChk.name = "pages_unlimited";
+        unlChk.checked = initial.pages == null;
+        pagesField.inp.disabled = unlChk.checked;
+        pagesField.inp.required = !unlChk.checked;
+        unlChk.addEventListener("change", () => {
+          pagesField.inp.disabled = unlChk.checked;
+          pagesField.inp.required = !unlChk.checked;
+        });
+        unlLabel.append(unlChk, document.createTextNode(" Unlimited pages per PDF"));
+        fieldsGrid.append(unlLabel);
+      }
+
+      const impactBox = document.createElement("div");
+      impactBox.hidden = true;
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "actions admin-draft-actions";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "submit";
+      saveBtn.textContent = "Save Draft";
+
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.textContent = "Preview Impact";
+      previewBtn.onclick = () => {
+        const payload = buildDraftPayload(formEl, live.name);
+        run(async () => {
+          const res = await adminApi(
+            "admin/plans/" + encodeURIComponent(live.name) + "/preview",
+            "POST",
+            payload,
+          );
+          if (impactBox.isConnected) renderImpactPreview(impactBox, live.name, res);
+        }, previewBtn);
+      };
+
+      btnRow.append(saveBtn, previewBtn);
+
+      if (owner) {
+        const publishBtn = document.createElement("button");
+        publishBtn.type = "button";
+        publishBtn.className = "primary";
+        publishBtn.textContent = "Publish";
+        publishBtn.onclick = () => {
+          const payload = buildDraftPayload(formEl, live.name);
+          const summaryText =
+            "₹" +
+            payload.price.toLocaleString("en-IN") +
+            "/mo · " +
+            payload.documents +
+            " PDFs/mo · " +
+            (payload.pages == null ? "Unlimited" : payload.pages) +
+            " pages/PDF · " +
+            payload.max_size_mb +
+            " MB · " +
+            payload.questions +
+            " Qs/mo · " +
+            payload.storage_mb +
+            " MB storage";
+          run(async () => {
+            const confirmed = await promptPlanPublish(live.name, summaryText);
+            if (!confirmed) return;
+            await adminApi(
+              "admin/plans/" + encodeURIComponent(live.name) + "/publish",
+              "POST",
+              payload,
+            );
+            notify(live.name + " plan published.");
+            if (typeof onChanged === "function") await onChanged();
+          }, publishBtn);
+        };
+        btnRow.append(publishBtn);
+      }
+
+      formEl.onsubmit = (e) => {
+        e.preventDefault();
+        const payload = buildDraftPayload(formEl, live.name);
+        run(async () => {
+          await adminApi(
+            "admin/plans/" + encodeURIComponent(live.name) + "/draft",
+            "PUT",
+            payload,
+          );
+          notify(live.name + " draft saved.");
+          if (typeof onChanged === "function") await onChanged();
+        }, saveBtn);
+      };
+
+      formEl.append(fieldsGrid, btnRow, impactBox);
+      details.append(formEl);
+      card.append(details);
+    }
+
+    return card;
+  }
+
+  async function loadSubscriptionsOverview(mask = false) {
+    const card = $("adminSubscriptionsOverviewCard");
+    const body = $("subscriptionsOverviewBody");
+    if (!card || !body) return;
+    card.hidden = false;
+    setLoading(body, "Loading subscriptions overview…");
+
     try {
-      const { items } = await adminApi("admin/plans");
+      const ov = await adminApi("admin/subscriptions/overview");
       if (!body.isConnected) return;
-      body.innerHTML =
-        "<p>Review proposed prices, allowances and features. Saving a draft leaves customer access and billing unchanged.</p>";
-      const allowEdit = canManagePlans();
-      for (const p of items) {
-        const row = document.createElement("details");
-        const features = [
-          "multi_format_import",
-          "priority_indexing",
-          "branding",
-          "audit_exports",
-        ];
-        row.innerHTML = `<summary>${esc(p.plan)} · ₹${Number(p.price).toLocaleString("en-IN")}/month · ${Number(p.documents)} PDFs · ${p.pages == null ? "Unlimited" : Number(p.pages)} pages per PDF</summary>
-          <form><div class="business-grid">
-            <label>Monthly price (₹)<input required name="price" type="number" min="${p.plan === "Free" ? 0 : 1}" max="1000000" value="${Number(p.price)}" ${p.plan === "Free" || !allowEdit ? "readonly" : ""}></label>
-            <label>PDFs per month<input required name="documents" type="number" min="1" max="1000" value="${Number(p.documents)}" ${!allowEdit ? "readonly" : ""}></label>
-            ${p.pages == null ? "<small>Business retains its page policy and processing safeguards.</small>" : `<label>Pages per PDF<input required name="pages" type="number" min="1" max="300" value="${Number(p.pages)}" ${!allowEdit ? "readonly" : ""}></label>`}
-            <label>Trial days<input required name="trial_days" type="number" min="1" max="365" value="${Number(p.trial_days)}" ${!allowEdit ? "readonly" : ""}></label>
-            ${features.map((k) => `<label><input type="checkbox" name="features" value="${k}" ${p.features.includes(k) ? "checked" : ""} ${!allowEdit ? "disabled" : ""}> ${k.replaceAll("_", " ")}</label>`).join("")}
-          </div>${allowEdit ? `<button type="submit">Save ${esc(p.plan)} draft</button>` : ""}</form>`;
-        body.append(row);
-        if (!allowEdit) continue;
-        const editor = row.querySelector("form");
+      body.replaceChildren();
+
+      const billingBanner = document.createElement("div");
+      billingBanner.className = "admin-billing-banner";
+      billingBanner.setAttribute("role", "status");
+      const bTitle = document.createElement("strong");
+      bTitle.textContent = "Billing not enabled";
+      const bDesc = document.createElement("p");
+      bDesc.textContent =
+        "Payment processing and automated billing are not active. No revenue or MRR figures are collected or displayed.";
+      billingBanner.append(bTitle, bDesc);
+      body.append(billingBanner);
+
+      const counts = ov?.counts_by_plan || ov?.plan_counts || ov?.counts || {};
+      const countEntries = Object.entries(counts);
+      if (countEntries.length) {
+        const kpiHeading = document.createElement("h3");
+        kpiHeading.textContent = "Accounts by plan";
+        const kpiGrid = document.createElement("div");
+        kpiGrid.className = "business-grid admin-analytics-grid";
+        for (const [planName, count] of countEntries) {
+          const tile = document.createElement("div");
+          tile.className = "admin-kpi-card";
+          const lbl = document.createElement("span");
+          lbl.className = "admin-kpi-label";
+          lbl.textContent = planName;
+          const val = document.createElement("strong");
+          val.className = "admin-kpi-value";
+          val.textContent = Number(count || 0).toLocaleString("en-IN");
+          tile.append(lbl, val);
+          kpiGrid.append(tile);
+        }
+        body.append(kpiHeading, kpiGrid);
+      }
+
+      const expiring = Array.isArray(ov?.expiring_in_14_days)
+        ? ov.expiring_in_14_days
+        : Array.isArray(ov?.expiring_soon)
+          ? ov.expiring_soon
+          : [];
+      const expHeading = document.createElement("h3");
+      expHeading.textContent = "Expiring in 14 days";
+      body.append(expHeading);
+
+      if (!expiring.length) {
+        const empty = document.createElement("p");
+        empty.className = "admin-state admin-state-empty";
+        empty.textContent = "No complimentary or manual grants expire in the next 14 days.";
+        body.append(empty);
+      } else {
+        const wrap = document.createElement("div");
+        wrap.className = "admin-table-wrap";
+        const table = document.createElement("table");
+        table.className = "admin-table";
+        const thead = document.createElement("thead");
+        const hr = document.createElement("tr");
+        for (const h of ["User", "Plan", "Expires", "Actions"]) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          hr.append(th);
+        }
+        thead.append(hr);
+        const tbody = document.createElement("tbody");
+        const allowManage = canEditUsers() || canManagePlans();
+
+        for (const g of expiring) {
+          const tr = document.createElement("tr");
+          const tdUser = document.createElement("td");
+          tdUser.textContent = maskEmail(g.email || g.user_email, mask);
+
+          const tdPlan = document.createElement("td");
+          tdPlan.textContent = g.plan || "—";
+
+          const tdExp = document.createElement("td");
+          const expBadge = document.createElement("span");
+          expBadge.className = "badge admin-expiring-badge";
+          expBadge.textContent = formatPlanExpiry(g.expires_at || g.expires);
+          tdExp.append(expBadge);
+
+          const tdAct = document.createElement("td");
+          const grantId = g.id || g.grant_id || g.subscription_id || g.user_id;
+          if (allowManage && grantId != null) {
+            const actWrap = document.createElement("div");
+            actWrap.className = "actions";
+            const extBtn = document.createElement("button");
+            extBtn.type = "button";
+            extBtn.textContent = "Extend";
+            extBtn.onclick = () => {
+              const rawDays = prompt(
+                "Extend access for " +
+                  maskEmail(g.email || g.user_email, mask) +
+                  " by how many days?",
+                "30",
+              );
+              if (rawDays == null) return;
+              const days = Number(rawDays);
+              if (!Number.isInteger(days) || days < 1 || days > 365) {
+                return notify("Enter a whole number of days between 1 and 365.");
+              }
+              run(async () => {
+                await adminApi(
+                  "admin/subscriptions/" +
+                    encodeURIComponent(grantId) +
+                    "/extend",
+                  "POST",
+                  { days },
+                );
+                notify("Access extended by " + days + " day(s).");
+                if (body.isConnected) await loadSubscriptionsOverview(mask);
+              }, extBtn);
+            };
+            const revBtn = document.createElement("button");
+            revBtn.type = "button";
+            revBtn.textContent = "Revoke";
+            revBtn.onclick = () => {
+              if (
+                !confirm(
+                  "Revoke access for " +
+                    maskEmail(g.email || g.user_email, mask) +
+                    "?",
+                )
+              )
+                return;
+              run(async () => {
+                await adminApi(
+                  "admin/subscriptions/" +
+                    encodeURIComponent(grantId) +
+                    "/revoke",
+                  "POST",
+                );
+                notify("Access revoked.");
+                if (body.isConnected) await loadSubscriptionsOverview(mask);
+              }, revBtn);
+            };
+            actWrap.append(extBtn, revBtn);
+            tdAct.append(actWrap);
+          } else {
+            tdAct.textContent = "—";
+          }
+
+          tr.append(tdUser, tdPlan, tdExp, tdAct);
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        body.append(wrap);
+      }
+
+      const grants = Array.isArray(ov?.manual_grants)
+        ? ov.manual_grants
+        : Array.isArray(ov?.complimentary_grants)
+          ? ov.complimentary_grants
+          : [];
+      const gHeading = document.createElement("h3");
+      gHeading.textContent = "Manual & complimentary grants";
+      body.append(gHeading);
+
+      if (!grants.length) {
+        const emptyG = document.createElement("p");
+        emptyG.className = "admin-state admin-state-empty";
+        emptyG.textContent = "No active complimentary grants.";
+        body.append(emptyG);
+      } else {
+        const gWrap = document.createElement("div");
+        gWrap.className = "admin-table-wrap";
+        const gTable = document.createElement("table");
+        gTable.className = "admin-table";
+        const gtHead = document.createElement("thead");
+        const ghRow = document.createElement("tr");
+        for (const h of ["User", "Plan", "Status", "Expiry"]) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          ghRow.append(th);
+        }
+        gtHead.append(ghRow);
+        const gtBody = document.createElement("tbody");
+        for (const g of grants) {
+          const tr = document.createElement("tr");
+          for (const val of [
+            maskEmail(g.email || g.user_email, mask),
+            g.plan || "—",
+            g.status || "active",
+            formatPlanExpiry(g.expires_at || g.expires),
+          ]) {
+            const td = document.createElement("td");
+            td.textContent = String(val);
+            tr.append(td);
+          }
+          gtBody.append(tr);
+        }
+        gTable.append(gtHead, gtBody);
+        gWrap.append(gTable);
+        body.append(gWrap);
+      }
+
+      const historyItems = Array.isArray(ov?.plan_change_history)
+        ? ov.plan_change_history
+        : Array.isArray(ov?.history)
+          ? ov.history
+          : [];
+      const hHeading = document.createElement("h3");
+      hHeading.textContent = "Plan change history";
+      body.append(hHeading);
+
+      if (!historyItems.length) {
+        const emptyH = document.createElement("p");
+        emptyH.className = "admin-state admin-state-empty";
+        emptyH.textContent = "No plan changes recorded yet.";
+        body.append(emptyH);
+      } else {
+        const hList = document.createElement("div");
+        for (const entry of historyItems) {
+          const row = document.createElement("div");
+          row.className = "item";
+          const when = entry.changed_at || entry.created_at || entry.started;
+          row.textContent = [
+            maskEmail(entry.email || entry.user_email, mask),
+            entry.from_plan && entry.to_plan
+              ? entry.from_plan + " → " + entry.to_plan
+              : entry.plan || "—",
+            entry.reason || entry.source || null,
+            when ? new Date(when).toLocaleString() : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          hList.append(row);
+        }
+        body.append(hList);
+      }
+    } catch (err) {
+      if (!body.isConnected) return;
+      if (err?.status === 404) {
+        card.hidden = true;
+        return;
+      }
+      setError(
+        body,
+        err?.message || "Could not load subscriptions overview.",
+        () => loadSubscriptionsOverview(mask),
+      );
+    }
+  }
+
+  async function renderLegacySubscriptionMatrix(body, mask) {
+    const heading = $("adminPlansHeading");
+    const badge = $("adminPlansBadge");
+    if (heading) heading.textContent = "Proposed Plan Matrix";
+    if (badge) {
+      badge.textContent = "Proposal Only · Not Enforced";
+      badge.className = "badge admin-proposal-badge";
+    }
+    const ovCard = $("adminSubscriptionsOverviewCard");
+    if (ovCard) ovCard.hidden = true;
+
+    let data;
+    try {
+      data = await adminApi("admin/subscription-matrix");
+    } catch (err) {
+      if (err?.status !== 404) throw err;
+      data = await adminApi("admin/plans");
+    }
+    if (!body.isConnected) return;
+    const items = Array.isArray(data)
+      ? data
+      : data?.items || data?.tiers || [];
+
+    body.replaceChildren();
+    const intro = document.createElement("p");
+    intro.textContent =
+      "Review proposed prices, allowances and features. Saving a draft leaves customer access and billing unchanged.";
+    body.append(intro);
+
+    const allowEdit = canManagePlans();
+    const features = [
+      "multi_format_import",
+      "priority_indexing",
+      "branding",
+      "audit_exports",
+    ];
+    for (const p of items) {
+      const planName = p.plan || p.label || p.name;
+      const price = Number(p.price ?? p.price_inr_monthly ?? 0);
+      const docs = Number(p.documents ?? p.proposed_limits?.documents ?? 0);
+      const pages =
+        p.pages !== undefined ? p.pages : (p.proposed_limits?.pages_per_pdf ?? null);
+      const trialDays = Number(p.trial_days ?? 7);
+      const activeFeatures = Array.isArray(p.features)
+        ? p.features
+        : Object.entries(p.proposed_limits || {})
+            .filter(([, v]) => v === true)
+            .map(([k]) => k);
+
+      const row = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent =
+        planName +
+        " · ₹" +
+        price.toLocaleString("en-IN") +
+        "/month · " +
+        docs +
+        " PDFs · " +
+        (pages == null ? "Unlimited" : pages) +
+        " pages per PDF";
+      row.append(summary);
+
+      const editor = document.createElement("form");
+      const grid = document.createElement("div");
+      grid.className = "business-grid";
+
+      const addInput = (labelText, name, value, min, max, ro) => {
+        const lbl = document.createElement("label");
+        lbl.textContent = labelText;
+        const inp = document.createElement("input");
+        inp.required = true;
+        inp.name = name;
+        inp.type = "number";
+        inp.min = String(min);
+        inp.max = String(max);
+        inp.value = String(value);
+        if (ro) inp.readOnly = true;
+        lbl.append(inp);
+        grid.append(lbl);
+      };
+
+      addInput(
+        "Monthly price (₹)",
+        "price",
+        price,
+        planName === "Free" ? 0 : 1,
+        1000000,
+        planName === "Free" || !allowEdit,
+      );
+      addInput("PDFs per month", "documents", docs, 1, 1000, !allowEdit);
+      if (pages == null) {
+        const note = document.createElement("small");
+        note.textContent =
+          "Business retains its page policy and processing safeguards.";
+        grid.append(note);
+      } else {
+        addInput("Pages per PDF", "pages", pages, 1, 300, !allowEdit);
+      }
+      addInput("Trial days", "trial_days", trialDays, 1, 365, !allowEdit);
+
+      for (const k of features) {
+        const lbl = document.createElement("label");
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.name = "features";
+        chk.value = k;
+        chk.checked = activeFeatures.includes(k);
+        if (!allowEdit) chk.disabled = true;
+        lbl.append(chk, document.createTextNode(" " + k.replaceAll("_", " ")));
+        grid.append(lbl);
+      }
+
+      editor.append(grid);
+      if (allowEdit) {
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "submit";
+        saveBtn.textContent = "Save " + planName + " draft";
+        editor.append(saveBtn);
         editor.onsubmit = (event) => {
           event.preventDefault();
-          if (!confirm("Save the " + p.plan + " proposal for review?")) return;
-          const data = new FormData(editor);
+          if (!confirm("Save the " + planName + " proposal for review?")) return;
+          const fd = new FormData(editor);
           run(async () => {
-            await adminApi("admin/plans/" + encodeURIComponent(p.plan), "PATCH", {
-              price: Number(data.get("price")),
-              documents: Number(data.get("documents")),
-              pages: data.has("pages") ? Number(data.get("pages")) : null,
-              trial_days: Number(data.get("trial_days")),
-              features: data.getAll("features"),
+            await adminApi("admin/plans/" + encodeURIComponent(planName), "PATCH", {
+              price: Number(fd.get("price")),
+              documents: Number(fd.get("documents")),
+              pages: fd.has("pages") ? Number(fd.get("pages")) : null,
+              trial_days: Number(fd.get("trial_days")),
+              features: fd.getAll("features"),
             });
             notify("Draft saved. Live plans are unchanged.");
             if (body.isConnected) await loadSubscriptionMatrix(mask);
-          }, editor.querySelector("button"));
+          }, saveBtn);
         };
       }
-      body.insertAdjacentHTML(
-        "beforeend",
-        '<h3>Subscription history</h3><button id="adminManageCompBtn">Manage complimentary access</button><div id="subscriptionHistory"></div>',
+      row.append(editor);
+      body.append(row);
+    }
+
+    const histHeading = document.createElement("h3");
+    histHeading.textContent = "Subscription history";
+    const manageBtn = document.createElement("button");
+    manageBtn.type = "button";
+    manageBtn.id = "adminManageCompBtn";
+    manageBtn.textContent = "Manage complimentary access";
+    manageBtn.onclick = () => run(() => open("Users"));
+    const history = document.createElement("div");
+    history.id = "subscriptionHistory";
+    body.append(histHeading, manageBtn, history);
+
+    async function page(offset) {
+      const { items: histItems, more } = await adminApi(
+        "admin/subscriptions?offset=" + offset,
       );
-      if ($("adminManageCompBtn")) {
-        $("adminManageCompBtn").onclick = () => run(() => open("Users"));
+      if (!histItems.length) {
+        setEmpty(history, "No subscription history yet.");
+        return;
       }
-      const history = body.querySelector("#subscriptionHistory");
-      async function page(offset) {
-        const { items, more } = await adminApi(
-          "admin/subscriptions?offset=" + offset,
-        );
-        if (!items.length) {
-          setEmpty(history, "No subscription history yet.");
+      history.replaceChildren();
+      for (const entry of histItems) {
+        const line = document.createElement("div");
+        line.className = "item";
+        line.textContent = [
+          maskEmail(entry.email, mask),
+          entry.plan,
+          entry.complimentary ? "Complimentary" : "Standard",
+          entry.status,
+          new Date(entry.started).toLocaleString() +
+            " – " +
+            formatPlanExpiry(entry.expires),
+        ].join(" · ");
+        history.append(line);
+      }
+      pager(history, offset, 20, more, page);
+    }
+    await page(0);
+  }
+
+  async function loadSubscriptionMatrix(mask = false) {
+    const body = $("subscriptionMatrixBody");
+    if (!body) return;
+    setLoading(body, "Loading published plans…");
+    try {
+      let publishedRes;
+      try {
+        publishedRes = await adminApi("admin/plans/published");
+      } catch (err) {
+        if (err?.status === 404) {
+          await renderLegacySubscriptionMatrix(body, mask);
           return;
         }
-        history.replaceChildren();
-        for (const entry of items) {
-          const line = document.createElement("div");
-          line.className = "item";
-          const expiry = entry.expires?.startsWith("9999")
-            ? "until revoked"
-            : entry.expires
-              ? new Date(entry.expires).toLocaleString()
-              : "no expiry recorded";
-          line.textContent = [
-            maskEmail(entry.email, mask),
-            entry.plan,
-            entry.complimentary ? "Complimentary" : "Standard",
-            entry.status,
-            new Date(entry.started).toLocaleString() + " – " + expiry,
-          ].join(" · ");
-          history.append(line);
-        }
-        pager(history, offset, 20, more, page);
+        throw err;
       }
-      await page(0);
+      if (!body.isConnected) return;
+
+      const heading = $("adminPlansHeading");
+      const badge = $("adminPlansBadge");
+      if (heading) heading.textContent = "Published Plans";
+      if (badge) {
+        badge.textContent = "Enforced";
+        badge.className = "badge admin-published-badge";
+      }
+
+      const items = Array.isArray(publishedRes)
+        ? publishedRes
+        : publishedRes?.items || publishedRes?.plans || [];
+
+      body.replaceChildren();
+      const intro = document.createElement("p");
+      intro.className = "sub";
+      intro.textContent =
+        "Live plan limits enforced across the platform. Save a draft, preview its impact on current users, and publish when ready (owner + step-up verification).";
+      body.append(intro);
+
+      if (!items.length) {
+        setEmpty(body, "No published plans found.");
+      } else {
+        const cardsWrap = document.createElement("div");
+        cardsWrap.className = "admin-plan-cards";
+        for (const p of items) {
+          cardsWrap.append(
+            renderPublishedPlanCard(p, mask, () => loadSubscriptionMatrix(mask)),
+          );
+        }
+        body.append(cardsWrap);
+      }
+
+      await loadSubscriptionsOverview(mask);
     } catch (err) {
       if (body.isConnected) {
         setError(body, err?.message || "Unable to load plan details.", () =>
