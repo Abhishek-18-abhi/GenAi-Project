@@ -68,6 +68,8 @@ def upgrade():
                 IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN
                     REVOKE UPDATE, DELETE ON public.audit_logs FROM {role};
                     GRANT SELECT, INSERT ON public.audit_logs TO {role};
+                    GRANT SELECT (admin_role, admin_mfa_enabled, admin_mfa_secret_enc, admin_mfa_recovery_hashes) ON public.users TO {role};
+                    GRANT UPDATE (admin_role, admin_mfa_enabled, admin_mfa_secret_enc, admin_mfa_recovery_hashes) ON public.users TO {role};
                 END IF;
             END $$"""
         )

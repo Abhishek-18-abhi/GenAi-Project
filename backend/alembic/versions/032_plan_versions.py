@@ -53,6 +53,7 @@ def upgrade() -> None:
             f"""DO $$ BEGIN
                 IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN
                     GRANT SELECT, INSERT, UPDATE, DELETE ON public.plan_versions TO {role};
+                    GRANT DELETE ON public.plan_drafts TO {role};
                 END IF;
             END $$"""
         )
