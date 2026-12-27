@@ -5,6 +5,32 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from ..core.database import Repository
+from . import plan_enforcement
+
+
+def effective_plan_limits(plan_name: str, fallback_row: dict) -> dict:
+    """Overlay published plan limits onto ``fallback_row`` with safe fallback.
+
+    Never mutates ``fallback_row`` or changes defaults when no published override
+    exists or when reading published limits fails.
+    """
+    base = dict(fallback_row or {})
+    try:
+        published = plan_enforcement.get_published_plan_limits(plan_name)
+    except Exception:  # noqa: BLE001 - safe fallback to existing DB/default row
+        return base
+    if not isinstance(published, dict):
+        return base
+    if published == plan_enforcement.DEFAULT_PLANS.get(plan_name):
+        return base
+
+    if published.get("documents") is not None:
+        base["monthly_documents"] = published["documents"]
+    if "pages_per_pdf" in published:
+        base["max_pages"] = published["pages_per_pdf"]
+    if published.get("max_file_mb") is not None:
+        base["max_mb"] = published["max_file_mb"]
+    return base
 
 
 async def usage(s: Repository, uid: UUID) -> dict:

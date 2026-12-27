@@ -92,6 +92,92 @@ async def list_admin_team(u: CurrentUser) -> dict:
     return {"items": items}
 
 
+@router.get("/admin/team/sessions")
+async def list_admin_team_sessions(u: CurrentUser) -> dict:
+    """List active sessions across platform admin accounts (owner only, no tokens/hashes)."""
+    require_admin_role(u, "owner")
+    current_sid = str(u.get("sid")) if u.get("sid") is not None else None
+    async with db(u["id"]) as s:
+        rows = await s.rows(
+            """SELECT sess.id,
+                      sess.user_id,
+                      usr.name AS admin_name,
+                      usr.email,
+                      coalesce(usr.admin_role, 'owner') AS admin_role,
+                      sess.label,
+                      sess.user_agent,
+                      sess.ip_hint,
+                      sess.created_at,
+                      sess.last_used_at,
+                      sess.expires_at
+               FROM public.sessions sess
+               JOIN public.users usr ON usr.id = sess.user_id
+               WHERE usr.role = 'admin'
+                 AND sess.expires_at > now()
+               ORDER BY sess.last_used_at DESC NULLS LAST, sess.created_at DESC"""
+        )
+    items = [
+        {
+            "id": str(r["id"]),
+            "user_id": str(r["user_id"]),
+            "admin_name": r.get("admin_name"),
+            "email": mask_email_hint(r.get("email")),
+            "admin_role": r.get("admin_role") or "owner",
+            "label": r.get("label"),
+            "user_agent": r.get("user_agent"),
+            "ip_hint": r.get("ip_hint"),
+            "created_at": r.get("created_at"),
+            "last_used_at": r.get("last_used_at"),
+            "expires_at": r.get("expires_at"),
+            "is_current": current_sid is not None and str(r["id"]) == current_sid,
+        }
+        for r in rows
+    ]
+    return {"items": items}
+
+
+@router.delete("/admin/team/sessions/{sid}")
+async def revoke_admin_team_session(
+    sid: UUID, request: Request, u: CurrentUser
+) -> dict:
+    """Revoke an active admin session (owner + step-up). 404 if missing or non-admin."""
+    require_admin_role(u, "owner")
+    async with db(u["id"]) as s:
+        step_up_at = await _fetch_session_step_up(s, u)
+        require_step_up(u, step_up_at)
+
+        target = await s.one(
+            """SELECT sess.id, sess.user_id, usr.role,
+                      coalesce(usr.admin_role, 'owner') AS admin_role
+               FROM public.sessions sess
+               JOIN public.users usr ON usr.id = sess.user_id
+               WHERE sess.id = :sid""",
+            sid=sid,
+        )
+        if not target or target.get("role") != "admin":
+            raise HTTPException(404, "Admin session not found.")
+
+        await s.rows("DELETE FROM public.sessions WHERE id = :sid", sid=sid)
+        await write_admin_audit(
+            s,
+            u,
+            request,
+            "admin.session.revoke",
+            target_id=str(sid),
+            before_state={
+                "user_id": str(target["user_id"]),
+                "admin_role": target.get("admin_role") or "owner",
+            },
+            after_state={"revoked": True},
+        )
+    return {
+        "ok": True,
+        "id": str(sid),
+        "revoked": True,
+        "is_current": str(sid) == str(u.get("sid")),
+    }
+
+
 @router.patch("/admin/team/{uid}/role")
 async def update_admin_role(
     uid: UUID, body: RoleUpdate, request: Request, u: CurrentUser

@@ -143,7 +143,8 @@ async def dashboard_kpis(
                 count(*) FILTER (WHERE NOT suspended AND last_seen BETWEEN :prev_mau_start AND :prev_end)::int AS prev_mau,
                 count(*) FILTER (WHERE plan = 'Free')::int AS plan_free,
                 count(*) FILTER (WHERE plan = 'Pro')::int AS plan_pro,
-                count(*) FILTER (WHERE plan = 'Business')::int AS plan_business
+                count(*) FILTER (WHERE plan = 'Business')::int AS plan_business,
+                count(*) FILTER (WHERE suspended)::int AS suspended_accounts
             FROM accounts""",
             start=start,
             end=end,
@@ -186,6 +187,10 @@ async def dashboard_kpis(
                 coalesce(count(*) FILTER (WHERE status IN ('open', 'in_progress', 'awaiting_user'))::int, 0) AS open_tickets,
                 coalesce(max(extract(epoch FROM (now() - created_at)) / 3600.0)
                     FILTER (WHERE status IN ('open', 'in_progress', 'awaiting_user')), 0.0)::float AS oldest_ticket_age_hours,
+                coalesce(count(*) FILTER (
+                    WHERE status IN ('open', 'in_progress', 'awaiting_user')
+                      AND created_at < now() - interval '24 hours'
+                )::int, 0) AS tickets_over_24h,
                 coalesce((
                     SELECT avg(extract(epoch FROM (r.first_reply - t.created_at)) / 3600.0)::float
                     FROM public.support_tickets t
@@ -200,6 +205,23 @@ async def dashboard_kpis(
             FROM public.support_tickets""",
             start=start,
             end=end,
+        ) or {}
+
+        attention_counts = await s.one(
+            """SELECT
+                coalesce((
+                    SELECT count(*)::int
+                    FROM public.dm_business_accounts()
+                    WHERE complimentary
+                      AND period_end IS NOT NULL
+                      AND period_end > now()
+                      AND period_end <= now() + interval '7 days'
+                ), 0) AS grants_expiring_7d,
+                coalesce((
+                    SELECT count(*)::int
+                    FROM public.team_inquiries
+                    WHERE NOT handled AND assigned_to IS NULL
+                ), 0) AS unassigned_inquiries"""
         ) or {}
 
         inquiry_rows = await s.rows(
@@ -226,6 +248,35 @@ async def dashboard_kpis(
                GROUP BY 1 ORDER BY 1""",
             start=start,
             end=end,
+        )
+
+        tickets_over_24h_rows = await s.rows(
+            """SELECT id, subject, category, priority,
+                      round((extract(epoch FROM (now() - created_at)) / 3600.0)::numeric, 1)::float AS age_hours
+               FROM public.support_tickets
+               WHERE status IN ('open', 'in_progress', 'awaiting_user')
+                 AND created_at < now() - interval '24 hours'
+               ORDER BY created_at ASC
+               LIMIT 5"""
+        )
+
+        grants_expiring_7d_rows = await s.rows(
+            """SELECT id AS user_id, email, plan, period_end
+               FROM public.dm_business_accounts()
+               WHERE complimentary
+                 AND period_end IS NOT NULL
+                 AND period_end > now()
+                 AND period_end <= now() + interval '7 days'
+               ORDER BY period_end ASC
+               LIMIT 5"""
+        )
+
+        unassigned_inquiries_rows = await s.rows(
+            """SELECT id, organization, team_size, created_at
+               FROM public.team_inquiries
+               WHERE NOT handled AND assigned_to IS NULL
+               ORDER BY created_at ASC
+               LIMIT 5"""
         )
 
     new_curr = int(counts.get("new_regs") or 0)
@@ -306,6 +357,46 @@ async def dashboard_kpis(
             "ticket_first_response_hours": round(
                 float(support_agg.get("first_response_hours") or 0.0), 2
             ),
+        },
+        "needs_attention": {
+            "tickets_over_24h": {
+                "count": int(support_agg.get("tickets_over_24h") or 0),
+                "items": [
+                    {
+                        "id": str(r["id"]),
+                        "subject": r.get("subject"),
+                        "category": r.get("category"),
+                        "age_hours": round(float(r.get("age_hours") or 0.0), 1),
+                        "priority": r.get("priority"),
+                    }
+                    for r in tickets_over_24h_rows[:5]
+                ],
+            },
+            "grants_expiring_7d": {
+                "count": int(attention_counts.get("grants_expiring_7d") or 0),
+                "items": [
+                    {
+                        "user_id": str(r["user_id"]),
+                        "email": mask_email_hint(r.get("email")),
+                        "plan": r.get("plan"),
+                        "period_end": r.get("period_end"),
+                    }
+                    for r in grants_expiring_7d_rows[:5]
+                ],
+            },
+            "suspended_accounts": int(counts.get("suspended_accounts") or 0),
+            "unassigned_inquiries": {
+                "count": int(attention_counts.get("unassigned_inquiries") or 0),
+                "items": [
+                    {
+                        "id": str(r["id"]),
+                        "organization": r.get("organization"),
+                        "team_size": r.get("team_size"),
+                        "created_at": r.get("created_at"),
+                    }
+                    for r in unassigned_inquiries_rows[:5]
+                ],
+            },
         },
         "series": series,
     }
