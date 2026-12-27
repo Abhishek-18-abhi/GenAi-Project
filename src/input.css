@@ -4498,3 +4498,125 @@ html[data-theme="dark"] .admin-ann-preview-card.is-warning {
 html[data-theme="dark"] .admin-ann-preview-card.is-critical {
   background: #361e1c;
 }
+
+/* Needs attention dashboard card & Active admin sessions table */
+.admin-attention-panel {
+  margin: 18px 0;
+}
+.admin-attention-head {
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.admin-attention-head h2 {
+  margin-bottom: 4px;
+}
+.admin-attention-head .sub {
+  margin: 0;
+}
+.admin-warning-pill {
+  background: #fff4d6;
+  color: #7c5206;
+  border: 1px solid #e6c97a;
+  font-weight: 700;
+}
+.admin-attention-empty {
+  margin: 6px 0 0;
+  color: #4f6760;
+  font-size: 0.94rem;
+}
+.admin-attention-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.admin-attention-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #f9fbf9;
+}
+.admin-attention-card.is-active {
+  border-color: #d9b55c;
+  background: #fffdf5;
+}
+.admin-attention-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.admin-attention-card-head h3 {
+  font-size: 0.94rem;
+  line-height: 1.3;
+  margin: 0;
+}
+.admin-attention-count {
+  flex: none;
+}
+.admin-attention-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.admin-attention-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.86rem;
+  padding-top: 6px;
+  border-top: 1px solid #e6ece7;
+  overflow-wrap: anywhere;
+}
+.admin-attention-item small {
+  font-size: 0.78rem;
+}
+.admin-attention-link {
+  margin-top: auto;
+  align-self: flex-start;
+  padding: 4px 0;
+  font-size: 0.86rem;
+}
+.admin-sessions-panel {
+  margin-top: 20px;
+}
+.admin-sessions-panel .sub {
+  margin: 0;
+}
+.admin-sessions-table td,
+.admin-sessions-table th {
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+.admin-current-badge {
+  background: #e3f0fb;
+  color: #164e7a;
+}
+html[data-theme="dark"] .admin-warning-pill {
+  background: #3d3119;
+  color: #f4dca0;
+  border-color: #7d6326;
+}
+html[data-theme="dark"] .admin-attention-empty {
+  color: #b4c8bd;
+}
+html[data-theme="dark"] .admin-attention-card {
+  background: #1a2a24;
+  border-color: #354c43;
+}
+html[data-theme="dark"] .admin-attention-card.is-active {
+  background: #2b2517;
+  border-color: #8c6f28;
+}
+html[data-theme="dark"] .admin-attention-item {
+  border-top-color: #2c4038;
+}
+html[data-theme="dark"] .admin-current-badge {
+  background: #183247;
+  color: #9dd1fa;
+}

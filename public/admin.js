@@ -983,6 +983,204 @@
     return card;
   }
 
+  function formatShortDateTime(value) {
+    if (!value) return "—";
+    const dt = new Date(value);
+    if (!Number.isFinite(dt.getTime())) return String(value);
+    return dt.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function normalizeAttentionBucket(raw) {
+    if (Array.isArray(raw)) return { count: raw.length, items: raw.slice(0, 5) };
+    if (raw && typeof raw === "object") {
+      const items = Array.isArray(raw.items) ? raw.items.slice(0, 5) : [];
+      const count = Number(raw.count ?? raw.total ?? items.length) || 0;
+      return { count, items };
+    }
+    const count = Number(raw) || 0;
+    return { count, items: [] };
+  }
+
+  function renderNeedsAttention(container, raw) {
+    const panel = document.createElement("section");
+    panel.className = "panel admin-attention-panel";
+    panel.setAttribute("aria-label", "Needs attention");
+
+    const head = document.createElement("div");
+    head.className = "row admin-attention-head";
+    const titleWrap = document.createElement("div");
+    const h2 = document.createElement("h2");
+    h2.textContent = "Needs attention";
+    const sub = document.createElement("p");
+    sub.className = "sub";
+    sub.textContent = "Operational items awaiting follow-up.";
+    titleWrap.append(h2, sub);
+    head.append(titleWrap);
+
+    const data = raw && typeof raw === "object" ? raw : {};
+    const tickets = normalizeAttentionBucket(
+      data.tickets_waiting_24h ?? data.tickets_waiting_over_24h ?? data.overdue_tickets,
+    );
+    const grants = normalizeAttentionBucket(
+      data.expiring_grants_7d ??
+        data.complimentary_grants_expiring_7d ??
+        data.grants_expiring_7d,
+    );
+    const suspended = normalizeAttentionBucket(
+      data.suspended_accounts ?? data.suspended_users,
+    );
+    const inquiries = normalizeAttentionBucket(
+      data.unassigned_inquiries ?? data.unassigned_team_inquiries,
+    );
+
+    const totalAttention =
+      tickets.count + grants.count + suspended.count + inquiries.count;
+
+    const summaryPill = document.createElement("span");
+    summaryPill.className =
+      "badge " + (totalAttention > 0 ? "admin-warning-pill" : "ready");
+    summaryPill.textContent =
+      totalAttention > 0 ? `${totalAttention} pending` : "All clear";
+    head.append(summaryPill);
+    panel.append(head);
+
+    if (
+      !raw ||
+      (totalAttention === 0 &&
+        !tickets.items.length &&
+        !grants.items.length &&
+        !inquiries.items.length)
+    ) {
+      const empty = document.createElement("p");
+      empty.className = "admin-attention-empty";
+      empty.textContent =
+        "All clear — nothing requires immediate attention right now.";
+      panel.append(empty);
+      container.append(panel);
+      return;
+    }
+
+    const allowed =
+      typeof visibleAdminSections === "function"
+        ? visibleAdminSections()
+        : adminSections;
+
+    function buildCard({ title, count, targetSection, items, describeItem, actionLabel }) {
+      const card = document.createElement("div");
+      card.className =
+        "admin-attention-card" + (count > 0 ? " is-active" : "");
+
+      const cardHead = document.createElement("div");
+      cardHead.className = "admin-attention-card-head";
+      const h3 = document.createElement("h3");
+      h3.textContent = title;
+      const pill = document.createElement("span");
+      pill.className = "badge admin-attention-count " + (count > 0 ? "admin-warning-pill" : "");
+      pill.textContent = Number(count || 0).toLocaleString();
+      cardHead.append(h3, pill);
+      card.append(cardHead);
+
+      if (items && items.length) {
+        const ul = document.createElement("ul");
+        ul.className = "admin-attention-list";
+        for (const item of items.slice(0, 5)) {
+          const li = document.createElement("li");
+          li.className = "admin-attention-item";
+          const primary = document.createElement("span");
+          const meta = document.createElement("small");
+          const described = describeItem(item);
+          primary.textContent = described.primary;
+          meta.textContent = described.meta || "";
+          li.append(primary);
+          if (described.meta) li.append(meta);
+          ul.append(li);
+        }
+        card.append(ul);
+      }
+
+      if (allowed.includes(targetSection)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "plain admin-attention-link";
+        btn.textContent = actionLabel;
+        btn.onclick = () => open(targetSection);
+        card.append(btn);
+      }
+
+      return card;
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "admin-attention-grid";
+    grid.append(
+      buildCard({
+        title: "Tickets waiting >24h",
+        count: tickets.count,
+        targetSection: "Support Tickets",
+        items: tickets.items,
+        actionLabel: "Open Support Tickets →",
+        describeItem: (it) => ({
+          primary: it.subject || it.title || it.id || "Support ticket",
+          meta:
+            it.age ||
+            (it.created_at ? formatSlaAge(it.created_at) : "") ||
+            it.user_email ||
+            "",
+        }),
+      }),
+      buildCard({
+        title: "Complimentary grants expiring in 7 days",
+        count: grants.count,
+        targetSection: "Plans & Subscriptions",
+        items: grants.items,
+        actionLabel: "Open Plans & Subscriptions →",
+        describeItem: (it) => ({
+          primary: it.name || it.email || it.user_email || it.id || "Grant",
+          meta: [
+            it.plan,
+            it.expires_at
+              ? `Expires ${new Date(it.expires_at).toISOString().slice(0, 10)}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }),
+      }),
+      buildCard({
+        title: "Suspended accounts",
+        count: suspended.count,
+        targetSection: "Users",
+        items: [],
+        actionLabel: "Open Users →",
+        describeItem: () => ({ primary: "" }),
+      }),
+      buildCard({
+        title: "Unassigned team inquiries",
+        count: inquiries.count,
+        targetSection: "Team Plan Inquiries",
+        items: inquiries.items,
+        actionLabel: "Open Team Plan Inquiries →",
+        describeItem: (it) => ({
+          primary:
+            it.organization || it.company || it.name || it.email || it.id || "Inquiry",
+          meta:
+            it.created_at
+              ? new Date(it.created_at).toISOString().slice(0, 10)
+              : it.status || "",
+        }),
+      }),
+    );
+
+    panel.append(grid);
+    container.append(panel);
+  }
+
   function renderBusinessOverview() {
     const box = $("businessMetrics");
     const accounts = $("newAccounts");
@@ -1129,6 +1327,8 @@
       );
 
       box.append(grid);
+
+      renderNeedsAttention(box, k.needs_attention ?? data.needs_attention);
 
       // Chart 1: Registrations & Active Users (Line chart)
       const regSeries =
@@ -1418,6 +1618,16 @@
         <section id="adminTeam">
           <p class="sub">Manage administrator roles for your team. Only owners can assign or change roles.</p>
           <div id="adminTeamList" class="admin-table-wrap" aria-live="polite"></div>
+          <div class="panel admin-sessions-panel" id="adminTeamSessionsCard" hidden>
+            <div class="row">
+              <div>
+                <h2>Active admin sessions</h2>
+                <p class="sub">Review active administrator sign-ins and revoke access when needed.</p>
+              </div>
+              <button type="button" id="refreshAdminSessions">Refresh</button>
+            </div>
+            <div id="adminTeamSessionsList" class="admin-table-wrap" aria-live="polite"></div>
+          </div>
         </section>
         <section id="adminSecurity">
           <div id="adminMfaBody" aria-live="polite"></div>
@@ -1447,6 +1657,9 @@
     click("manageRequests", () => open("Team Plan Inquiries"));
     click("manageTickets", () => open("Support Tickets"));
     click("reviewHistory", () => open("Activity History"));
+    if ($("refreshAdminSessions")) {
+      click("refreshAdminSessions", () => loadTeamSessions(maskEmails));
+    }
 
     if (section === "Dashboard") renderBusinessOverview();
 
@@ -1483,7 +1696,12 @@
           canManageAnnouncements() ? loadPlatformSettings() : Promise.resolve(),
         ]);
       }
-      if (section === "Team & roles") return loadTeam(maskEmails);
+      if (section === "Team & roles") {
+        return Promise.all([
+          loadTeam(maskEmails),
+          isOwner() ? loadTeamSessions(maskEmails) : Promise.resolve(),
+        ]);
+      }
       if (section === "Admin security") return loadMfaSettings();
     };
 
@@ -5235,6 +5453,136 @@
     } catch (err) {
       setError(node, err?.message || "Could not load admin team.", () =>
         loadTeam(mask),
+      );
+    }
+  }
+
+  async function loadTeamSessions(mask = false) {
+    const card = $("adminTeamSessionsCard");
+    const node = $("adminTeamSessionsList");
+    if (!card || !node) return;
+    if (!isOwner()) {
+      card.hidden = true;
+      node.replaceChildren();
+      return;
+    }
+    card.hidden = false;
+    setLoading(node, "Loading active admin sessions…");
+    try {
+      const res = await adminApi("admin/team/sessions");
+      if (!node.isConnected) return;
+      const items = Array.isArray(res) ? res : res?.items || res?.sessions || [];
+      if (!items.length) {
+        setEmpty(node, "No active admin sessions found.");
+        return;
+      }
+      node.replaceChildren();
+      const table = document.createElement("table");
+      table.className = "admin-table admin-sessions-table";
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      for (const col of [
+        "Admin",
+        "Role",
+        "Device / Label",
+        "IP hint",
+        "Last active",
+        "Actions",
+      ]) {
+        const th = document.createElement("th");
+        th.textContent = col;
+        headRow.append(th);
+      }
+      thead.append(headRow);
+      const tbody = document.createElement("tbody");
+
+      for (const sess of items) {
+        const tr = document.createElement("tr");
+        const sid = sess.sid || sess.id || sess.session_id || "";
+        const shownEmail = maskEmail(sess.email || sess.admin_email || "", mask);
+        const roleKey = sess.admin_role || sess.role || "viewer";
+        const isCurrent = Boolean(sess.is_current || sess.current);
+
+        const tdAdmin = document.createElement("td");
+        const strong = document.createElement("strong");
+        strong.textContent = sess.name || sess.admin_name || shownEmail || "Admin";
+        tdAdmin.append(strong);
+        if (shownEmail) {
+          const small = document.createElement("small");
+          small.className = "admin-cell-sub";
+          small.textContent = shownEmail;
+          tdAdmin.append(small);
+        }
+
+        const tdRole = document.createElement("td");
+        const roleBadge = document.createElement("span");
+        roleBadge.className = "badge";
+        roleBadge.textContent = adminRoleLabels[roleKey] || roleKey;
+        tdRole.append(roleBadge);
+
+        const tdDevice = document.createElement("td");
+        tdDevice.textContent =
+          sess.device ||
+          sess.label ||
+          sess.device_label ||
+          sess.user_agent_label ||
+          sess.user_agent ||
+          "—";
+
+        const tdIp = document.createElement("td");
+        tdIp.textContent = sess.ip_hint || sess.ip || "—";
+
+        const tdActive = document.createElement("td");
+        tdActive.textContent = formatShortDateTime(
+          sess.last_active_at || sess.last_active || sess.updated_at || sess.created_at,
+        );
+
+        const tdActions = document.createElement("td");
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "actions";
+        if (isCurrent) {
+          const curBadge = document.createElement("span");
+          curBadge.className = "badge admin-current-badge";
+          curBadge.textContent = "Current";
+          actionsWrap.append(curBadge);
+        }
+        if (sid && !isCurrent) {
+          const revokeBtn = document.createElement("button");
+          revokeBtn.type = "button";
+          revokeBtn.className = "danger";
+          revokeBtn.textContent = "Revoke";
+          revokeBtn.onclick = () =>
+            run(async () => {
+              const targetLabel = shownEmail || sess.name || "this administrator";
+              if (
+                !confirm(
+                  `Revoke active session for ${targetLabel}? They will be signed out immediately.`,
+                )
+              ) {
+                return;
+              }
+              await adminApi(
+                "admin/team/sessions/" + encodeURIComponent(sid),
+                "DELETE",
+              );
+              notify("Admin session revoked.");
+              if (node.isConnected) await loadTeamSessions(mask);
+            }, revokeBtn);
+          actionsWrap.append(revokeBtn);
+        }
+        tdActions.append(actionsWrap);
+
+        tr.append(tdAdmin, tdRole, tdDevice, tdIp, tdActive, tdActions);
+        tbody.append(tr);
+      }
+
+      table.append(thead, tbody);
+      node.append(table);
+    } catch (err) {
+      setError(
+        node,
+        err?.message || "Could not load active admin sessions.",
+        () => loadTeamSessions(mask),
       );
     }
   }
