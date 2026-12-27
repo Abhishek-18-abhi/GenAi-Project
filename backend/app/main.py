@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 from .api.v1 import (
     access,
     admin,
+    admin_phase2,
     admin_rbac,
     auth,
     billing,
@@ -216,6 +217,7 @@ for module in [
     tools,
     billing,
     admin,
+    admin_phase2,
     admin_rbac,
     productivity,
     study,
