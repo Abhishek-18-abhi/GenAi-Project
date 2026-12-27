@@ -25,6 +25,7 @@ from .api.v1 import (
     access,
     admin,
     admin_phase2,
+    admin_plans_v2,
     admin_rbac,
     auth,
     billing,
@@ -76,7 +77,7 @@ app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins.split(","),
-    allow_methods=["GET", "POST", "DELETE", "PATCH"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=[
         "Authorization",
         "Content-Type",
@@ -218,6 +219,7 @@ for module in [
     billing,
     admin,
     admin_phase2,
+    admin_plans_v2,
     admin_rbac,
     productivity,
     study,
