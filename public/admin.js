@@ -1,6 +1,15 @@
 (function () {
   "use strict";
 
+  function supportOptions(labels, selected) {
+    return Object.entries(labels || {})
+      .map(
+        ([val, label]) =>
+          `<option value="${esc(val)}"${val === selected ? " selected" : ""}>${esc(label)}</option>`,
+      )
+      .join("");
+  }
+
   const inquiryStates = [
     "New",
     "Under review",

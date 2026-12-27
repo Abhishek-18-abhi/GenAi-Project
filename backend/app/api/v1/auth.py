@@ -224,14 +224,16 @@ async def refresh(
 @router.get("/me")
 async def profile(u: CurrentUser) -> dict:
     data = {k: v for k, v in u.items() if k != "sid"}
-    if "preferences" not in data or "avatar_data" not in data:
+    if "preferences" not in data or "avatar_data" not in data or (data.get("role") == "admin" and "admin_role" not in data):
         async with db(u["id"]) as s:
             extra = await s.one(
-                "SELECT preferences, avatar_data FROM users WHERE id=:uid",
+                "SELECT preferences, avatar_data, admin_role FROM users WHERE id=:uid",
                 uid=u["id"],
             )
         data.setdefault("preferences", extra.get("preferences") or {})
         data.setdefault("avatar_data", extra.get("avatar_data"))
+        if data.get("role") == "admin":
+            data.setdefault("admin_role", extra.get("admin_role") or "owner")
     return data
 
 

@@ -203,8 +203,7 @@ async function admin(section = "Dashboard") {
 }
 function navEntries() {
   if (adminMode && me?.role === "admin") {
-    return [...visibleAdminSections().map(title => [title, () => admin(title)]),
-      ["Switch to User Mode", exitAdmin]];
+    return visibleAdminSections().map(title => [title, () => admin(title)]);
   }
   const entries = [
     ["Dashboard", () => dashboard()],
@@ -485,7 +484,7 @@ window.addEventListener("hashchange", () => {
   const userHashes = ["library", "chat", "summaries", "study", "tools", "intelligence", "workspaces", "spaces", "favorites", "recent", "trash", "billing", "plan", "support"];
   if (userHashes.some((h) => target === h || target.startsWith(h + "/"))) {
     history.replaceState(null, "", location.pathname + location.search);
-    notify("Switch to User Mode to open personal workspace pages.");
+    notify("Admin accounts can access only Admin Panel pages.");
   }
 });
 window.matchMedia("(min-width: 1024px)").addEventListener("change", e => {
@@ -574,7 +573,6 @@ function reset() {
   for (const key of Object.keys(sessionStorage)) {
     if (key.startsWith("documind-draft:") || key === "dm_admin_mask") sessionStorage.removeItem(key);
   }
-  $("accountMode").hidden = true;
   closeAccountMenu();
   closeNotifMenu();
   closeCommandPalette();
@@ -974,7 +972,7 @@ async function start() {
   $("accountName").textContent = $("accountFullName").textContent = name;
   setAccountInitial(name, null);
   $("accountEmail").textContent = me.email;
-  $("accountRole").textContent = me.role;
+  $("accountRole").textContent = me.role === "admin" && me.admin_role ? me.admin_role : me.role;
   account.hidden = true;
   $("accountControls").hidden = false;
   if ($("headerUtils")) $("headerUtils").hidden = false;
@@ -982,27 +980,23 @@ async function start() {
   document.body.classList.add("signed-in");
   menuButton.hidden = false;
   applySidebarState();
-  $("accountMode").hidden = me.role !== "admin";
-  click("accountMode", () => {
-    closeAccountMenu();
-    return adminMode ? exitAdmin() : admin();
-  });
+  if (me.role === "admin") {
+    renderNavigation(true);
+    run(refreshAvatar);
+    await admin("Dashboard");
+    return;
+  }
   renderNavigation(false);
   run(loadNotifications);
   run(refreshAvatar);
   run(loadPlatformBanner);
   await dashboard();
 }
-function exitAdmin() {
-  renderNavigation(false);
-  return dashboard();
-}
 function renderNavigation(isAdmin) {
   const wasAdmin = adminMode;
   adminMode = isAdmin && me?.role === "admin";
   if (wasAdmin && !adminMode) window.DocuMindAdmin?.stopPolling?.();
   if (!wasAdmin && adminMode) window.DocuMindAdmin?.startPolling?.();
-  $("accountMode").textContent = adminMode ? "Switch to User Mode" : "Switch to Admin Panel";
   sidebar.setAttribute("aria-label", adminMode ? "Admin navigation" : "Workspace navigation");
   $("headerUtils").hidden = false;
   const links = navEntries();
@@ -1032,7 +1026,7 @@ function renderNavigation(isAdmin) {
 }
 function show(title, html) {
   if (adminMode && !adminSections.includes(title) && !["Profile", "Settings"].includes(title)) {
-    notify("Switch to User Mode to open personal workspace pages.");
+    notify("Admin accounts can access only Admin Panel pages.");
     return false;
   }
   closeAccountMenu();
@@ -1061,7 +1055,7 @@ function pct(value, max) {
 }
 async function dashboard() {
   if (adminMode) {
-    notify("Switch to User Mode to open personal workspace pages.");
+    notify("Admin accounts can access only Admin Panel pages.");
     return admin("Dashboard");
   }
   const firstName = (me?.name?.trim() || me?.email || "there").split(/\s+/)[0];
