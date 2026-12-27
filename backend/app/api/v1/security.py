@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import text
 
+from ...core.admin_auth import require_admin_role
 from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
@@ -31,9 +32,8 @@ FORBIDDEN_EXPORT_KEYS = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def _require_admin(u: dict) -> None:
-    if u.get("role") != "admin":
-        raise HTTPException(403, "Administrator access required.")
+def _require_admin(u: dict, min_role: str = "viewer") -> None:
+    require_admin_role(u, min_role)
 
 
 def _ip_hint(request: Request | None) -> str | None:

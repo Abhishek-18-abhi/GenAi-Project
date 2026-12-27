@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
+from ...core.admin_auth import require_admin_role
 from ...core.config import settings
 from ...core.database import db
 from ...core.health import check_runtime_role, production, role_ready
@@ -35,8 +36,7 @@ async def overview(
     end: date | None = None,
 ) -> dict:
     """Account totals are current. Growth and recorded activity use inclusive UTC dates."""
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     if (start is None) != (end is None):
         raise HTTPException(422, "Choose both start and end dates.")
     end = end or datetime.now(timezone.utc).date()
@@ -96,8 +96,7 @@ async def users(
     registered_from: date | None = None,
     registered_to: date | None = None,
 ) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     if registered_from and registered_to and registered_from > registered_to:
         raise HTTPException(422, "Registration dates are reversed.")
     conditions = [
@@ -147,8 +146,7 @@ async def users(
 
 @router.patch("/admin/users/{id}/pro")
 async def set_pro(id: UUID, body: ProAccess, request: Request, u: CurrentUser) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "admin")
     reason = (body.reason or "").strip() or None
     async with db(u["id"]) as s:
         target = await s.one(
@@ -245,7 +243,7 @@ async def inquiries(
     q:str=Query(default="",max_length=320,pattern=r"^[^\x00]*$"),
     details:bool=False,
 ) -> dict:
-    plans.authorize(u)
+    require_admin_role(u, "support")
     state="coalesce(i.status,CASE WHEN i.handled THEN 'Resolved' ELSE 'New' END)"
     extra=f",i.user_id,a.name,{state} AS status,i.response" if details else ""
     async with db(u["id"]) as s:
@@ -273,8 +271,7 @@ async def audit(
     q: str = Query(default="", max_length=200, pattern=r"^[^\x00]*$"),
     start: date | None = None, end: date | None = None,
 ) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     if start and end and start > end:
         raise HTTPException(422, "The end date must follow the start date.")
     async with db(u["id"]) as s:
@@ -302,7 +299,7 @@ async def audit(
 
 @router.patch("/admin/inquiries/{id}")
 async def handle_inquiry(id: UUID, body: InquiryStatus, request:Request, u: CurrentUser) -> dict:
-    plans.authorize(u)
+    require_admin_role(u, "support")
     status=body.status or ("Resolved" if body.handled else "New")
     response=(body.response or "").strip() or None
     async with db(u["id"]) as s:
@@ -319,8 +316,7 @@ async def handle_inquiry(id: UUID, body: InquiryStatus, request:Request, u: Curr
 
 @router.get("/admin/health")
 async def health(u: CurrentUser) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     role = await check_runtime_role()
     if production() and not role_ready(role):
         raise HTTPException(503, "Database runtime role is not ready.")
@@ -329,8 +325,7 @@ async def health(u: CurrentUser) -> dict:
 
 @router.get("/admin")
 async def stats(u: CurrentUser) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     async with db(u["id"]) as s:
         row = await s.one("SELECT * FROM public.dm_admin_stats()")
         if not row:
@@ -350,8 +345,7 @@ async def stats(u: CurrentUser) -> dict:
 async def costs(
     u: CurrentUser, offset: int = Query(default=0, ge=0, le=2_147_483_647)
 ) -> dict:
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, "viewer")
     async with db(u["id"]) as s:
         rows = await s.rows(
             "SELECT * FROM public.dm_admin_costs(:offset)", offset=offset

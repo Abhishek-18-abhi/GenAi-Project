@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
+from ...core.admin_auth import require_admin_role
 from ...core.database import db
 from ...core.security import CurrentUser
 from ...schemas.requests import Address
@@ -96,10 +97,9 @@ ALLOWED_PLATFORM_SETTING_KEYS = (
 # ---------------------------------------------------------------------------
 
 
-def _require_platform_admin(u: dict) -> None:
+def _require_platform_admin(u: dict, min_role: str = "viewer") -> None:
     """Strictly enforce platform-level administrator role (never workspace role)."""
-    if u.get("role") != "admin":
-        raise HTTPException(403, "Administrator access required.")
+    require_admin_role(u, min_role)
 
 
 def _validate_hex_color(value: str | None) -> str | None:
@@ -607,7 +607,7 @@ async def _account_target(s, uid: UUID, actor_id: UUID) -> dict:
 
 @router.post("/admin/users/{uid}/revoke-sessions")
 async def admin_revoke_sessions(uid: UUID, request: Request, u: CurrentUser) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     async with db(u["id"]) as s:
         await _account_target(s, uid, u["id"])
         await s.rows("DELETE FROM public.sessions WHERE user_id=:uid", uid=uid)
@@ -619,7 +619,7 @@ async def admin_revoke_sessions(uid: UUID, request: Request, u: CurrentUser) -> 
 
 @router.post("/admin/users/{uid}/password-reset")
 async def admin_password_reset(uid: UUID, request: Request, u: CurrentUser) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     async with db(u["id"]) as s:
         row = await _account_target(s, uid, u["id"])
         await _log_platform_audit(
@@ -636,7 +636,7 @@ async def admin_password_reset(uid: UUID, request: Request, u: CurrentUser) -> d
 async def admin_set_user_status(
     uid: UUID, body: UserStatusPatch, request: Request, u: CurrentUser
 ) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     if uid == u["id"] and body.suspended:
         raise HTTPException(400, "Administrators cannot suspend their own account.")
     reason = (body.reason or "").strip() or None
@@ -673,7 +673,7 @@ async def admin_set_user_status(
 async def admin_grant_temp_pro(
     uid: UUID, body: TempProPatch, request: Request, u: CurrentUser
 ) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     days = _clamp_days(body.days)
     reason = (body.reason or "").strip() or None
     async with db(u["id"]) as s:
@@ -781,7 +781,7 @@ async def admin_list_tickets(
     q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"),
     offset: int = Query(0, ge=0, le=2147483647),
 ) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "support")
     async with db(u["id"]) as s:
         rows = await s.rows(
             """SELECT t.*, a.email AS user_email FROM public.support_tickets t
@@ -799,7 +799,7 @@ async def admin_list_tickets(
 async def admin_update_ticket(
     tid: UUID, body: TicketAdminPatch, request: Request, u: CurrentUser
 ) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "support")
     async with db(u["id"]) as s:
         previous = await s.one(
             "SELECT status,priority,admin_note,created_at,updated_at FROM public.support_tickets WHERE id=:tid FOR UPDATE",
@@ -846,7 +846,7 @@ async def announcements(u: CurrentUser, offset: int = Query(0, ge=0, le=21474836
 
 
 async def _save_announcement(body: AnnouncementBody, request: Request, u: dict, aid: UUID | None = None):
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     now = datetime.now(UTC)
     if body.action == "schedule":
         if not body.publish_at or body.publish_at <= now:
@@ -891,7 +891,7 @@ async def edit_announcement(aid: UUID, body: AnnouncementBody, request: Request,
 
 @router.post("/admin/announcements/{aid}/archive")
 async def archive_announcement(aid: UUID, request: Request, u: CurrentUser):
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     async with db(u["id"]) as s:
         if not await s.one(
             """UPDATE public.announcements SET archived=true,updated_at=now()
@@ -959,7 +959,7 @@ async def admin_get_platform_settings(u: CurrentUser) -> dict:
 async def admin_patch_platform_settings(
     body: PlatformSettingsPatch, request: Request, u: CurrentUser
 ) -> dict:
-    _require_platform_admin(u)
+    _require_platform_admin(u, "admin")
     payload = body.model_dump(exclude_unset=True)
     if not payload:
         return {"ok": True, "updated": []}

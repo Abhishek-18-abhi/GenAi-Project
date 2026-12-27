@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 from .api.v1 import (
     access,
     admin,
+    admin_rbac,
     auth,
     billing,
     chat,
@@ -85,7 +86,7 @@ app.add_middleware(
 )
 
 
-def failure(request: Request, status: int, message: str) -> JSONResponse:
+def failure(request: Request, status: int, message: str | dict) -> JSONResponse:
     return JSONResponse(
         {"detail": message, "request_id": request.state.request_id}, status_code=status
     )
@@ -93,7 +94,8 @@ def failure(request: Request, status: int, message: str) -> JSONResponse:
 
 @app.exception_handler(HTTPException)
 async def problem(request: Request, error: HTTPException) -> JSONResponse:
-    return failure(request, error.status_code, str(error.detail))
+    detail = error.detail if isinstance(error.detail, dict) else str(error.detail)
+    return failure(request, error.status_code, detail)
 
 
 @app.exception_handler(RequestValidationError)
@@ -126,7 +128,8 @@ async def trace(request: Request, call_next):
         await by_ip(request)
         response = await call_next(request)
     except HTTPException as exc:
-        response = failure(request, exc.status_code, str(exc.detail))
+        detail = exc.detail if isinstance(exc.detail, dict) else str(exc.detail)
+        response = failure(request, exc.status_code, detail)
     except (OperationalError, InterfaceError, PoolTimeout) as exc:
         # Log only the route template and driver metadata, never SQL or parameters.
         driver = getattr(exc, "orig", None)
@@ -213,6 +216,7 @@ for module in [
     tools,
     billing,
     admin,
+    admin_rbac,
     productivity,
     study,
     intelligence,

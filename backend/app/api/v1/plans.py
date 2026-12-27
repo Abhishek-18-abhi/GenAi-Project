@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ...core.admin_auth import require_admin_role
 from ...core.database import db
 from ...core.security import CurrentUser
 from .collaboration import SUBSCRIPTION_MATRIX_PROPOSAL
@@ -52,9 +53,8 @@ class Access(BaseModel):
         return self
 
 
-def authorize(u):
-    if u["role"] != "admin":
-        raise HTTPException(403, "Administrator access required.")
+def authorize(u, min_role: str = "viewer"):
+    require_admin_role(u, min_role)
 
 
 async def record(s, u, request, action, details):
@@ -70,7 +70,7 @@ async def record(s, u, request, action, details):
 
 @router.get("/admin/plans")
 async def plans(u: CurrentUser):
-    authorize(u)
+    authorize(u, "viewer")
     async with db(u["id"]) as s:
         rows = await s.rows("SELECT plan,proposal FROM public.plan_drafts")
     drafts = {r["plan"]: r["proposal"] for r in rows}
@@ -91,7 +91,7 @@ async def plans(u: CurrentUser):
 
 @router.patch("/admin/plans/{plan}")
 async def save_plan(plan: Plan, body: Draft, request: Request, u: CurrentUser):
-    authorize(u)
+    authorize(u, "owner")
     if (
         (plan == "Free") != (body.price == 0)
         or (plan == "Business") != (body.pages is None)
@@ -118,7 +118,7 @@ async def subscriptions(
     target: UUID | None = None,
     offset: int = Query(default=0, ge=0, le=2147483647),
 ):
-    authorize(u)
+    authorize(u, "viewer")
     async with db(u["id"]) as s:
         rows = await s.rows(
             "SELECT * FROM public.dm_subscription_history(:target,:offset)",
@@ -130,7 +130,7 @@ async def subscriptions(
 
 @router.patch("/admin/users/{id}/access")
 async def access(id: UUID, body: Access, request: Request, u: CurrentUser):
-    authorize(u)
+    authorize(u, "admin")
     if id == u["id"]:
         raise HTTPException(403, "You cannot change your own access.")
     expiry = None
