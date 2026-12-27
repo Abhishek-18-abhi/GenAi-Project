@@ -357,37 +357,681 @@
     return groups;
   }
 
-  function renderBusinessOverview(initial) {
+  const USER_FILTER_PRESETS_KEY = "dm_admin_user_filter_presets";
+  const BUILTIN_USER_FILTERS = [
+    { id: "all", label: "All", filters: {} },
+    { id: "free", label: "Free", filters: { plan: "Free" } },
+    { id: "pro", label: "Pro", filters: { plan: "Pro" } },
+    { id: "business", label: "Business", filters: { plan: "Business" } },
+    { id: "suspended", label: "Suspended", filters: { status: "suspended" } },
+    { id: "unverified", label: "Unverified", filters: { verified: "false" } },
+  ];
+  const selectedUserIds = new Set();
+  let lastUsersPageItems = [];
+  let activeDrawerCleanup = null;
+
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function extractKpi(raw, fallback = 0) {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const value =
+        raw.value ?? raw.current ?? raw.count ?? raw.total ?? fallback;
+      let delta =
+        raw.change_pct ?? raw.pct_change ?? raw.delta_pct ?? raw.change ?? null;
+      if (delta === null && raw.previous !== undefined && raw.previous !== null) {
+        const prev = Number(raw.previous);
+        const cur = Number(value);
+        if (Number.isFinite(prev) && Number.isFinite(cur)) {
+          delta =
+            prev === 0
+              ? cur === 0
+                ? 0
+                : null
+              : ((cur - prev) / Math.abs(prev)) * 100;
+        }
+      }
+      return { value, delta: delta === null ? null : Number(delta) };
+    }
+    return { value: raw ?? fallback, delta: null };
+  }
+
+  function formatDeltaBadge(delta, suffix = "vs prev") {
+    const badge = document.createElement("span");
+    if (delta === null || delta === undefined || !Number.isFinite(Number(delta))) {
+      badge.className = "admin-kpi-delta is-na";
+      badge.textContent = "— " + suffix;
+      return badge;
+    }
+    const n = Number(delta);
+    const abs = Math.abs(n);
+    const formatted = (abs >= 100 ? Math.round(n) : Math.round(n * 10) / 10) + "%";
+    if (n > 0) {
+      badge.className = "admin-kpi-delta is-up";
+      badge.textContent = "↑ +" + formatted + " " + suffix;
+    } else if (n < 0) {
+      badge.className = "admin-kpi-delta is-down";
+      badge.textContent = "↓ " + formatted + " " + suffix;
+    } else {
+      badge.className = "admin-kpi-delta is-flat";
+      badge.textContent = "0% " + suffix;
+    }
+    return badge;
+  }
+
+  function formatDurationLabel(minutesOrHours, unit = "h") {
+    if (minutesOrHours === null || minutesOrHours === undefined || !Number.isFinite(Number(minutesOrHours))) {
+      return "—";
+    }
+    const v = Number(minutesOrHours);
+    if (unit === "m") {
+      if (v < 60) return `${Math.round(v)}m`;
+      if (v < 1440) return `${Math.round((v / 60) * 10) / 10}h`;
+      return `${Math.round((v / 1440) * 10) / 10}d`;
+    }
+    if (v < 1) return `${Math.round(v * 60)}m`;
+    if (v < 48) return `${Math.round(v * 10) / 10}h`;
+    return `${Math.round((v / 24) * 10) / 10}d`;
+  }
+
+  function renderKpiSkeletons(box) {
+    box.replaceChildren();
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-label", "Loading dashboard KPIs…");
+    const kpiGrid = document.createElement("div");
+    kpiGrid.className = "admin-kpi-grid";
+    for (let i = 0; i < 10; i++) {
+      const card = document.createElement("div");
+      card.className = "admin-kpi-card admin-skeleton-card";
+      const l1 = document.createElement("div");
+      l1.className = "admin-skeleton admin-skeleton-sm";
+      const l2 = document.createElement("div");
+      l2.className = "admin-skeleton admin-skeleton-lg";
+      const l3 = document.createElement("div");
+      l3.className = "admin-skeleton admin-skeleton-xs";
+      card.append(l1, l2, l3);
+      kpiGrid.append(card);
+    }
+    const chartGrid = document.createElement("div");
+    chartGrid.className = "business-grid";
+    for (let i = 0; i < 2; i++) {
+      const panel = document.createElement("div");
+      panel.className = "panel admin-skeleton-card";
+      const h = document.createElement("div");
+      h.className = "admin-skeleton admin-skeleton-sm";
+      const body = document.createElement("div");
+      body.className = "admin-skeleton admin-skeleton-chart";
+      panel.append(h, body);
+      chartGrid.append(panel);
+    }
+    status.append(kpiGrid, chartGrid);
+    box.append(status);
+  }
+
+  function createKpiCard(title, valueText, delta, subText = "", extraEl = null) {
+    const card = document.createElement("div");
+    card.className = "admin-kpi-card";
+    const labelEl = document.createElement("div");
+    labelEl.className = "admin-kpi-label";
+    labelEl.textContent = title;
+    const valEl = document.createElement("div");
+    valEl.className = "admin-kpi-value";
+    valEl.textContent = String(valueText);
+    card.append(labelEl, valEl);
+    if (delta !== undefined) {
+      card.append(formatDeltaBadge(delta));
+    }
+    if (subText) {
+      const sub = document.createElement("div");
+      sub.className = "admin-kpi-sub";
+      sub.textContent = subText;
+      card.append(sub);
+    }
+    if (extraEl) card.append(extraEl);
+    return card;
+  }
+
+  function buildChartTable(headers, rows) {
+    const wrap = document.createElement("div");
+    wrap.className = "admin-chart-table-wrap admin-table-wrap";
+    wrap.hidden = true;
+    const table = document.createElement("table");
+    table.className = "admin-table";
+    const thead = document.createElement("thead");
+    const trHead = document.createElement("tr");
+    for (const h of headers) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = h;
+      trHead.append(th);
+    }
+    thead.append(trHead);
+    const tbody = document.createElement("tbody");
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      for (const cell of r) {
+        const td = document.createElement("td");
+        td.textContent = String(cell ?? "—");
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    wrap.append(table);
+    return wrap;
+  }
+
+  function buildLineChartCard({ title, labels, series, tableHeaders, tableRows, csvFilename }) {
+    const card = document.createElement("section");
+    card.className = "panel admin-chart-card";
+
+    const head = document.createElement("div");
+    head.className = "row admin-chart-head";
+    const h2 = document.createElement("h2");
+    h2.textContent = title;
+    const controls = document.createElement("div");
+    controls.className = "actions";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "plain admin-chart-toggle";
+    toggleBtn.setAttribute("aria-pressed", "false");
+    toggleBtn.textContent = "View as table";
+    const csvBtn = document.createElement("button");
+    csvBtn.type = "button";
+    csvBtn.className = "plain";
+    csvBtn.textContent = "Export CSV ↓";
+    csvBtn.onclick = () => downloadCsv(csvFilename, tableHeaders, tableRows);
+    controls.append(toggleBtn, csvBtn);
+    head.append(h2, controls);
+
+    const legend = document.createElement("div");
+    legend.className = "admin-chart-legend";
+    for (const s of series) {
+      const item = document.createElement("span");
+      item.className = "admin-legend-item";
+      const dot = document.createElement("span");
+      dot.className = "admin-legend-dot " + s.className;
+      dot.setAttribute("aria-hidden", "true");
+      const txt = document.createElement("span");
+      txt.textContent = s.label;
+      item.append(dot, txt);
+      legend.append(item);
+    }
+
+    const svgWrap = document.createElement("div");
+    svgWrap.className = "admin-chart-svg-wrap";
+
+    if (!labels.length) {
+      const empty = document.createElement("p");
+      empty.className = "sub";
+      empty.textContent = "No time-series data for this period.";
+      svgWrap.append(empty);
+    } else {
+      const W = 640;
+      const H = 220;
+      const pad = { top: 16, right: 20, bottom: 32, left: 42 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+      const allVals = series.flatMap((s) => s.values.map((v) => Number(v) || 0));
+      const maxVal = Math.max(1, ...allVals);
+      const ticks = 4;
+
+      const svg = svgEl("svg", {
+        viewBox: `0 0 ${W} ${H}`,
+        class: "admin-chart-svg",
+        role: "img",
+        "aria-label": `${title} line chart`,
+      });
+
+      for (let i = 0; i <= ticks; i++) {
+        const y = pad.top + (plotH * (ticks - i)) / ticks;
+        const val = Math.round((maxVal * i) / ticks);
+        svg.append(
+          svgEl("line", {
+            x1: pad.left,
+            y1: y,
+            x2: W - pad.right,
+            y2: y,
+            class: "admin-chart-gridline",
+          }),
+        );
+        const lbl = svgEl("text", {
+          x: pad.left - 8,
+          y: y + 4,
+          "text-anchor": "end",
+          class: "admin-chart-axis-text",
+        });
+        lbl.textContent = String(val);
+        svg.append(lbl);
+      }
+
+      const xFor = (idx) =>
+        labels.length === 1
+          ? pad.left + plotW / 2
+          : pad.left + (plotW * idx) / (labels.length - 1);
+      const yFor = (val) => pad.top + plotH - ((Number(val) || 0) / maxVal) * plotH;
+
+      const step = Math.max(1, Math.ceil(labels.length / 6));
+      for (let i = 0; i < labels.length; i += step) {
+        const xLbl = svgEl("text", {
+          x: xFor(i),
+          y: H - 8,
+          "text-anchor": "middle",
+          class: "admin-chart-axis-text",
+        });
+        xLbl.textContent = String(labels[i]).slice(5) || String(labels[i]);
+        svg.append(xLbl);
+      }
+      if (labels.length > 1 && (labels.length - 1) % step !== 0) {
+        const last = labels.length - 1;
+        const xLbl = svgEl("text", {
+          x: xFor(last),
+          y: H - 8,
+          "text-anchor": "middle",
+          class: "admin-chart-axis-text",
+        });
+        xLbl.textContent = String(labels[last]).slice(5) || String(labels[last]);
+        svg.append(xLbl);
+      }
+
+      for (const s of series) {
+        const pts = s.values.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`);
+        const d = pts.map((p, i) => (i === 0 ? "M" : "L") + p).join(" ");
+        svg.append(
+          svgEl("path", {
+            d,
+            class: "admin-chart-line " + s.className,
+            fill: "none",
+          }),
+        );
+        if (labels.length <= 45) {
+          for (let i = 0; i < labels.length; i++) {
+            const dot = svgEl("circle", {
+              cx: xFor(i).toFixed(1),
+              cy: yFor(s.values[i]).toFixed(1),
+              r: 3,
+              class: "admin-chart-dot " + s.className,
+            });
+            const tip = svgEl("title");
+            tip.textContent = `${labels[i]} · ${s.label}: ${Number(s.values[i] || 0)}`;
+            dot.append(tip);
+            svg.append(dot);
+          }
+        }
+      }
+
+      svgWrap.append(svg);
+    }
+
+    const tableWrap = buildChartTable(tableHeaders, tableRows);
+    toggleBtn.onclick = () => {
+      const showTable = tableWrap.hidden;
+      tableWrap.hidden = !showTable;
+      svgWrap.hidden = showTable;
+      toggleBtn.setAttribute("aria-pressed", String(showTable));
+      toggleBtn.textContent = showTable ? "View as chart" : "View as table";
+    };
+
+    card.append(head, legend, svgWrap, tableWrap);
+    return card;
+  }
+
+  function buildStackedBarChartCard({ title, labels, series, tableHeaders, tableRows, csvFilename }) {
+    const card = document.createElement("section");
+    card.className = "panel admin-chart-card";
+
+    const head = document.createElement("div");
+    head.className = "row admin-chart-head";
+    const h2 = document.createElement("h2");
+    h2.textContent = title;
+    const controls = document.createElement("div");
+    controls.className = "actions";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "plain admin-chart-toggle";
+    toggleBtn.setAttribute("aria-pressed", "false");
+    toggleBtn.textContent = "View as table";
+    const csvBtn = document.createElement("button");
+    csvBtn.type = "button";
+    csvBtn.className = "plain";
+    csvBtn.textContent = "Export CSV ↓";
+    csvBtn.onclick = () => downloadCsv(csvFilename, tableHeaders, tableRows);
+    controls.append(toggleBtn, csvBtn);
+    head.append(h2, controls);
+
+    const legend = document.createElement("div");
+    legend.className = "admin-chart-legend";
+    for (const s of series) {
+      const item = document.createElement("span");
+      item.className = "admin-legend-item";
+      const dot = document.createElement("span");
+      dot.className = "admin-legend-dot " + s.className;
+      dot.setAttribute("aria-hidden", "true");
+      const txt = document.createElement("span");
+      txt.textContent = s.label;
+      item.append(dot, txt);
+      legend.append(item);
+    }
+
+    const svgWrap = document.createElement("div");
+    svgWrap.className = "admin-chart-svg-wrap";
+
+    if (!labels.length) {
+      const empty = document.createElement("p");
+      empty.className = "sub";
+      empty.textContent = "No plan distribution history for this period.";
+      svgWrap.append(empty);
+    } else {
+      const W = 640;
+      const H = 220;
+      const pad = { top: 16, right: 20, bottom: 32, left: 42 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+      const totals = labels.map((_, idx) =>
+        series.reduce((sum, s) => sum + (Number(s.values[idx]) || 0), 0),
+      );
+      const maxTotal = Math.max(1, ...totals);
+      const ticks = 4;
+
+      const svg = svgEl("svg", {
+        viewBox: `0 0 ${W} ${H}`,
+        class: "admin-chart-svg",
+        role: "img",
+        "aria-label": `${title} stacked bar chart`,
+      });
+
+      for (let i = 0; i <= ticks; i++) {
+        const y = pad.top + (plotH * (ticks - i)) / ticks;
+        const val = Math.round((maxTotal * i) / ticks);
+        svg.append(
+          svgEl("line", {
+            x1: pad.left,
+            y1: y,
+            x2: W - pad.right,
+            y2: y,
+            class: "admin-chart-gridline",
+          }),
+        );
+        const lbl = svgEl("text", {
+          x: pad.left - 8,
+          y: y + 4,
+          "text-anchor": "end",
+          class: "admin-chart-axis-text",
+        });
+        lbl.textContent = String(val);
+        svg.append(lbl);
+      }
+
+      const slotW = plotW / labels.length;
+      const barW = Math.max(4, Math.min(44, slotW * 0.72));
+      const labelStep = Math.max(1, Math.ceil(labels.length / 6));
+
+      for (let i = 0; i < labels.length; i++) {
+        const x = pad.left + slotW * i + (slotW - barW) / 2;
+        let runningY = pad.top + plotH;
+        for (const s of series) {
+          const val = Math.max(0, Number(s.values[i]) || 0);
+          if (val === 0) continue;
+          const h = (val / maxTotal) * plotH;
+          runningY -= h;
+          const rect = svgEl("rect", {
+            x: x.toFixed(1),
+            y: runningY.toFixed(1),
+            width: barW.toFixed(1),
+            height: Math.max(1, h).toFixed(1),
+            class: "admin-chart-bar " + s.className,
+            rx: 2,
+          });
+          const tip = svgEl("title");
+          tip.textContent = `${labels[i]} · ${s.label}: ${val}`;
+          rect.append(tip);
+          svg.append(rect);
+        }
+        if (i % labelStep === 0 || i === labels.length - 1) {
+          const xLbl = svgEl("text", {
+            x: (x + barW / 2).toFixed(1),
+            y: H - 8,
+            "text-anchor": "middle",
+            class: "admin-chart-axis-text",
+          });
+          xLbl.textContent = String(labels[i]).slice(5) || String(labels[i]);
+          svg.append(xLbl);
+        }
+      }
+
+      svgWrap.append(svg);
+    }
+
+    const tableWrap = buildChartTable(tableHeaders, tableRows);
+    toggleBtn.onclick = () => {
+      const showTable = tableWrap.hidden;
+      tableWrap.hidden = !showTable;
+      svgWrap.hidden = showTable;
+      toggleBtn.setAttribute("aria-pressed", String(showTable));
+      toggleBtn.textContent = showTable ? "View as chart" : "View as table";
+    };
+
+    card.append(head, legend, svgWrap, tableWrap);
+    return card;
+  }
+
+  function renderBusinessOverview() {
     const box = $("businessMetrics");
     const accounts = $("newAccounts");
     const activity = $("recentActions");
     const range = $("rangeDays");
     const start = $("rangeStart"),
       end = $("rangeEnd");
-    const bar = (label, value, total) => `<div class="business-bar">
-      <span>${esc(label)}</span>
-      <progress aria-label="${esc(label)}" value="${Number(value)}" max="${Math.max(1, total)}"></progress>
-      <b>${Number(value)}</b></div>`;
-    function draw(data) {
+
+    function drawKpis(data, isFallback = false) {
       if (!box.isConnected) return;
-      const growth = data.growth || [];
-      const peak = Math.max(1, ...growth.map((row) => Number(row.count)));
-      box.innerHTML =
-        stats([
-          ["Registered users", data.users],
-          ["Last active in period", data.active],
-          ["New registrations", data.new_users],
-          ["Open inquiries", data.open_inquiries],
-          ["Open tickets", data.open_tickets],
-        ]) +
-        `<div class="business-grid">
-          <section class="panel"><h2>Registrations</h2>
-            <div class="business-trend">${growth.map((row) => bar(row.date, row.count, peak)).join("") || "No registrations in this period."}</div>
-          </section>
-          <section class="panel"><h2>Current plans</h2>
-            ${bar("Free", data.free, data.users)}${bar("Pro", data.pro, data.users)}${bar("Business", data.business, data.users)}
-          </section>
-        </div>`;
+      box.replaceChildren();
+
+      if (isFallback) {
+        const notice = document.createElement("p");
+        notice.className = "admin-state";
+        notice.textContent = "Showing summary metrics (extended KPI endpoint unavailable).";
+        box.append(notice);
+      }
+
+      const k = data.kpis || data;
+      const registered = extractKpi(k.registered_users ?? k.users, 0);
+      const newReg = extractKpi(k.new_registrations ?? k.new_users, 0);
+      const dau = extractKpi(k.dau ?? k.active_users?.dau ?? k.active, 0);
+      const wau = extractKpi(k.wau ?? k.active_users?.wau, null);
+      const mau = extractKpi(k.mau ?? k.active_users?.mau, null);
+      const activation = extractKpi(k.activation_rate, null);
+      const docs = extractKpi(k.documents_uploaded ?? k.docs_uploaded ?? k.documents, 0);
+      const questions = extractKpi(k.questions_asked ?? k.questions, 0);
+      const openTickets = extractKpi(k.open_tickets, 0);
+      const oldestAgeRaw =
+        k.oldest_open_ticket_age_hours ??
+        k.oldest_ticket_age_hours ??
+        k.oldest_open_ticket_hours ??
+        k.oldest_open_ticket_age ??
+        null;
+      const firstRespRaw =
+        k.ticket_first_response_minutes ??
+        k.avg_first_response_minutes ??
+        k.first_response_time_minutes ??
+        k.ticket_first_response_hours ??
+        k.first_response_hours ??
+        null;
+      const firstRespUnit =
+        k.ticket_first_response_minutes !== undefined ||
+        k.avg_first_response_minutes !== undefined ||
+        k.first_response_time_minutes !== undefined
+          ? "m"
+          : "h";
+
+      const billingEnabled =
+        data.billing_enabled !== false &&
+        k.billing_enabled !== false &&
+        k.free_to_paid_conversions?.billing_enabled !== false &&
+        k.conversions?.billing_enabled !== false;
+
+      const convRaw =
+        k.free_to_paid_conversions ??
+        k.conversions ??
+        null;
+      const convMetric = convRaw ? extractKpi(convRaw.paid ?? convRaw, 0) : null;
+
+      const grid = document.createElement("div");
+      grid.className = "admin-kpi-grid";
+
+      grid.append(
+        createKpiCard("Registered users", Number(registered.value || 0).toLocaleString(), registered.delta),
+        createKpiCard("New registrations", Number(newReg.value || 0).toLocaleString(), newReg.delta),
+        createKpiCard(
+          "DAU / WAU / MAU",
+          `${Number(dau.value || 0).toLocaleString()} / ${wau.value === null ? "—" : Number(wau.value).toLocaleString()} / ${mau.value === null ? "—" : Number(mau.value).toLocaleString()}`,
+          dau.delta,
+          "Daily / Weekly / Monthly active",
+        ),
+        createKpiCard(
+          "Activation rate",
+          activation.value === null ? "—" : `${Math.round(Number(activation.value) * 10) / 10}%`,
+          activation.delta,
+        ),
+        createKpiCard("Docs uploaded", Number(docs.value || 0).toLocaleString(), docs.delta),
+        createKpiCard("Questions asked", Number(questions.value || 0).toLocaleString(), questions.delta),
+      );
+
+      if (!billingEnabled || (convRaw === null && !isFallback)) {
+        const notice = document.createElement("span");
+        notice.className = "badge admin-proposal-badge";
+        notice.textContent = "Billing not enabled";
+        grid.append(
+          createKpiCard("Free-to-paid", "—", null, "", notice),
+        );
+      } else {
+        grid.append(
+          createKpiCard(
+            "Free-to-paid conversions",
+            convMetric ? Number(convMetric.value || 0).toLocaleString() : "—",
+            convMetric ? convMetric.delta : null,
+          ),
+        );
+      }
+
+      const oldestText =
+        typeof oldestAgeRaw === "string"
+          ? oldestAgeRaw
+          : formatDurationLabel(oldestAgeRaw, "h");
+      grid.append(
+        createKpiCard(
+          "Open tickets",
+          Number(openTickets.value || 0).toLocaleString(),
+          openTickets.delta,
+          `Oldest age: ${oldestText}`,
+        ),
+      );
+
+      const inqMap = k.inquiries_by_status || data.inquiries_by_status || {};
+      const inqEntries = Object.entries(inqMap);
+      const inqTotal = inqEntries.length
+        ? inqEntries.reduce((s, [, v]) => s + (Number(v) || 0), 0)
+        : Number(k.open_inquiries ?? data.open_inquiries ?? 0);
+      const pillRow = document.createElement("div");
+      pillRow.className = "admin-kpi-pills";
+      if (inqEntries.length) {
+        for (const [st, count] of inqEntries.slice(0, 4)) {
+          const pill = document.createElement("span");
+          pill.className = "badge";
+          pill.textContent = `${st}: ${Number(count || 0)}`;
+          pillRow.append(pill);
+        }
+      } else {
+        const pill = document.createElement("span");
+        pill.className = "badge";
+        pill.textContent = `Open: ${inqTotal}`;
+        pillRow.append(pill);
+      }
+      grid.append(createKpiCard("Inquiries by status", inqTotal.toLocaleString(), undefined, "", pillRow));
+
+      grid.append(
+        createKpiCard(
+          "Ticket first-response",
+          typeof firstRespRaw === "string"
+            ? firstRespRaw
+            : formatDurationLabel(firstRespRaw, firstRespUnit),
+          k.ticket_first_response_change_pct ?? k.first_response_delta_pct ?? null,
+          "Median / avg first reply",
+        ),
+      );
+
+      box.append(grid);
+
+      // Chart 1: Registrations & Active Users (Line chart)
+      const regSeries =
+        data.series?.registrations_and_active ||
+        data.charts?.registrations_and_active ||
+        data.growth ||
+        [];
+      const lineLabels = regSeries.map((r) => r.date || r.label || "");
+      const lineRegs = regSeries.map((r) => Number(r.registrations ?? r.count ?? r.new_users ?? 0));
+      const lineActive = regSeries.map((r) => Number(r.active_users ?? r.active ?? r.dau ?? 0));
+
+      // Chart 2: Plan Distribution over time (Stacked bar chart)
+      const planSeries =
+        data.series?.plan_distribution ||
+        data.charts?.plan_distribution ||
+        (data.free !== undefined || data.pro !== undefined || data.business !== undefined
+          ? [
+              {
+                date: "Current",
+                free: Number(data.free || 0),
+                pro: Number(data.pro || 0),
+                business: Number(data.business || 0),
+              },
+            ]
+          : []);
+      const barLabels = planSeries.map((r) => r.date || r.label || "");
+      const barFree = planSeries.map((r) => Number(r.free ?? r.Free ?? 0));
+      const barPro = planSeries.map((r) => Number(r.pro ?? r.Pro ?? 0));
+      const barBiz = planSeries.map((r) => Number(r.business ?? r.Business ?? 0));
+
+      const chartsGrid = document.createElement("div");
+      chartsGrid.className = "business-grid admin-charts-grid";
+      chartsGrid.append(
+        buildLineChartCard({
+          title: "Registrations & Active Users",
+          labels: lineLabels,
+          series: [
+            { label: "Registrations", values: lineRegs, className: "is-series-a" },
+            { label: "Active users", values: lineActive, className: "is-series-b" },
+          ],
+          tableHeaders: ["Date", "Registrations", "Active users"],
+          tableRows: lineLabels.map((d, i) => [d, lineRegs[i], lineActive[i]]),
+          csvFilename: "documind-registrations-active.csv",
+        }),
+        buildStackedBarChartCard({
+          title: "Plan Distribution over time",
+          labels: barLabels,
+          series: [
+            { label: "Free", values: barFree, className: "is-plan-free" },
+            { label: "Pro", values: barPro, className: "is-plan-pro" },
+            { label: "Business", values: barBiz, className: "is-plan-business" },
+          ],
+          tableHeaders: ["Date", "Free", "Pro", "Business", "Total"],
+          tableRows: barLabels.map((d, i) => [
+            d,
+            barFree[i],
+            barPro[i],
+            barBiz[i],
+            barFree[i] + barPro[i] + barBiz[i],
+          ]),
+          csvFilename: "documind-plan-distribution.csv",
+        }),
+      );
+      box.append(chartsGrid);
+
       accounts.replaceChildren();
       for (const item of data.recent || []) {
         const p = document.createElement("p");
@@ -401,26 +1045,66 @@
         accounts.textContent = "No new accounts in this period.";
       }
     }
-    draw(initial);
+
+    async function loadRange(params) {
+      renderKpiSkeletons(box);
+      const qs = new URLSearchParams(params);
+      try {
+        const kpiData = await adminApi("admin/dashboard/kpis?" + qs);
+        if (!box.isConnected) return;
+        drawKpis(kpiData, false);
+      } catch (err) {
+        if (!box.isConnected) return;
+        if (err?.status === 404) {
+          try {
+            const ovData = await adminApi("admin/overview?" + qs);
+            if (!box.isConnected) return;
+            drawKpis(ovData, true);
+          } catch (ovErr) {
+            setError(box, ovErr?.message || "Could not load dashboard metrics.", () =>
+              loadRange(params),
+            );
+          }
+          return;
+        }
+        setError(box, err?.message || "Could not load dashboard KPIs.", () =>
+          loadRange(params),
+        );
+      }
+    }
+
     range.onchange = () => {
       for (const input of [start, end]) {
         input.disabled = input.parentElement.hidden = range.value !== "custom";
       }
     };
     form("businessRange", async () => {
-      if (range.value === "custom" && end.value < start.value) {
-        return notify("Choose an end date on or after the start.");
+      if (range.value === "custom") {
+        if (!start.value || !end.value) {
+          return notify("Choose both a start date and an end date.");
+        }
+        if (end.value < start.value) {
+          return notify("Choose an end date on or after the start.");
+        }
+        const daySpan =
+          Math.floor((Date.parse(end.value) - Date.parse(start.value)) / 86400000) + 1;
+        if (daySpan > 366) {
+          return notify("Custom date range cannot exceed 366 days.");
+        }
       }
       const params =
         range.value === "custom"
           ? { start: start.value, end: end.value }
           : { days: range.value };
-      draw(await adminApi("admin/overview?" + new URLSearchParams(params)));
+      await loadRange(params);
     });
+
+    run(() => loadRange({ days: range.value || "30" }));
     run(async () => {
       try {
         const { items } = await adminApi("admin/audit?offset=0");
         if (!activity.isConnected) return;
+        activity.replaceChildren();
         for (const entry of items.slice(0, 4)) {
           const p = document.createElement("p");
           p.textContent =
@@ -441,11 +1125,12 @@
       ? visibleAdminSections()
       : adminSections;
     if (me?.role !== "admin" || !allowed.includes(section)) return;
+    if (activeDrawerCleanup) {
+      activeDrawerCleanup();
+      activeDrawerCleanup = null;
+    }
     const view = ++viewVersion;
-    const data =
-      section === "Dashboard"
-        ? await adminApi("admin/overview?days=30")
-        : {};
+    const data = {};
     if (view !== viewVersion || me?.role !== "admin") return;
     if (!adminMode) renderNavigation(true);
     startPolling();
@@ -507,6 +1192,8 @@
               <button type="submit">Apply filters</button>
             </div></details>
           </form>
+          <div id="userFilterChips" class="admin-filter-chips" role="group" aria-label="Saved user filter presets"></div>
+          <div id="userBulkBar" class="admin-bulk-bar" hidden role="region" aria-label="Bulk user actions"></div>
           <div id="users" class="admin-table-wrap" aria-live="polite"></div></section>
         <section id="adminInquiries"><h2>Team Plan Inquiries <span class="badge" id="openInquiryCount">${openCount} open</span></h2>
           <form id="inquirySearch" class="actions">
@@ -592,7 +1279,17 @@
     click("manageTickets", () => open("Support Tickets"));
     click("reviewHistory", () => open("Activity History"));
 
-    if (section === "Dashboard") renderBusinessOverview(data);
+    if (section === "Dashboard") renderBusinessOverview();
+
+    if (section === "Users") {
+      selectedUserIds.clear();
+      renderUserFilterChips(() =>
+        listUsers(0, $("userQuery").value.trim(), maskEmails, onAuditRows),
+      );
+      renderUserBulkBar(maskEmails, () =>
+        listUsers(0, $("userQuery").value.trim(), maskEmails, onAuditRows),
+      );
+    }
 
     const refresh = () => {
       if (section === "Users")
@@ -683,10 +1380,727 @@
     await refresh();
   }
 
+  function loadSavedUserPresets() {
+    try {
+      const raw = localStorage.getItem(USER_FILTER_PRESETS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((p) => p && typeof p.id === "string" && typeof p.label === "string" && p.filters && typeof p.filters === "object")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveUserPresets(presets) {
+    try {
+      localStorage.setItem(USER_FILTER_PRESETS_KEY, JSON.stringify(presets.slice(0, 20)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function readUserSearchFilters() {
+    const f = $("userSearch");
+    if (!f) return {};
+    const out = {};
+    const q = $("userQuery")?.value?.trim() || "";
+    if (q) out.q = q;
+    for (const [k, v] of new FormData(f)) {
+      if (v) out[k] = String(v);
+    }
+    return out;
+  }
+
+  function applyUserSearchFilters(filters = {}) {
+    const f = $("userSearch");
+    if (!f) return;
+    if ($("userQuery")) $("userQuery").value = filters.q || "";
+    for (const name of ["plan", "status", "verified", "sort", "registered_from", "registered_to"]) {
+      if (f.elements[name]) {
+        f.elements[name].value = filters[name] || (name === "sort" ? "newest" : "");
+      }
+    }
+  }
+
+  function filtersMatch(a, b) {
+    const norm = (obj) => {
+      const out = {};
+      for (const [k, v] of Object.entries(obj || {})) {
+        if (!v) continue;
+        if (k === "sort" && v === "newest") continue;
+        out[k] = String(v);
+      }
+      return out;
+    };
+    const na = norm(a);
+    const nb = norm(b);
+    const keysA = Object.keys(na);
+    const keysB = Object.keys(nb);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((k) => na[k] === nb[k]);
+  }
+
+  function renderUserFilterChips(onApply) {
+    const host = $("userFilterChips");
+    if (!host) return;
+    host.replaceChildren();
+    const current = readUserSearchFilters();
+
+    const addChip = (preset, isCustom = false) => {
+      const wrap = document.createElement("span");
+      wrap.className = "admin-chip-wrap";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const active = filtersMatch(current, preset.filters);
+      btn.className = "admin-filter-chip" + (active ? " is-active" : "");
+      btn.setAttribute("aria-pressed", String(active));
+      btn.textContent = preset.label;
+      btn.onclick = () => {
+        applyUserSearchFilters(preset.filters);
+        renderUserFilterChips(onApply);
+        run(onApply);
+      };
+      wrap.append(btn);
+      if (isCustom) {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "admin-chip-remove";
+        rm.setAttribute("aria-label", `Remove saved filter ${preset.label}`);
+        rm.textContent = "×";
+        rm.onclick = () => {
+          const next = loadSavedUserPresets().filter((p) => p.id !== preset.id);
+          saveUserPresets(next);
+          renderUserFilterChips(onApply);
+        };
+        wrap.append(rm);
+      }
+      host.append(wrap);
+    };
+
+    for (const p of BUILTIN_USER_FILTERS) addChip(p, false);
+    for (const p of loadSavedUserPresets()) addChip(p, true);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "plain admin-chip-save";
+    saveBtn.textContent = "+ Save filter";
+    saveBtn.onclick = () => {
+      const cur = readUserSearchFilters();
+      const label = prompt("Name for this filter preset:", "");
+      if (!label || !label.trim()) return;
+      const presets = loadSavedUserPresets();
+      presets.push({
+        id: "preset-" + Date.now().toString(36),
+        label: label.trim().slice(0, 32),
+        filters: cur,
+      });
+      saveUserPresets(presets);
+      renderUserFilterChips(onApply);
+      notify("Filter preset saved.");
+    };
+    host.append(saveBtn);
+  }
+
+  function renderUserBulkBar(mask, onDone) {
+    const bar = $("userBulkBar");
+    if (!bar) return;
+    const count = selectedUserIds.size;
+    bar.hidden = count === 0;
+    bar.replaceChildren();
+    if (count === 0) return;
+
+    const label = document.createElement("span");
+    label.className = "admin-bulk-count";
+    label.textContent = `${count} selected`;
+
+    const selPageBtn = document.createElement("button");
+    selPageBtn.type = "button";
+    selPageBtn.className = "plain";
+    selPageBtn.textContent = "Select page";
+    selPageBtn.onclick = () => {
+      for (const u of lastUsersPageItems) {
+        if (u && u.id) selectedUserIds.add(u.id);
+      }
+      document.querySelectorAll(".admin-user-check").forEach((cb) => {
+        if (selectedUserIds.has(cb.dataset.uid)) cb.checked = true;
+      });
+      renderUserBulkBar(mask, onDone);
+    };
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "plain";
+    clearBtn.textContent = "Clear";
+    clearBtn.onclick = () => {
+      selectedUserIds.clear();
+      document.querySelectorAll(".admin-user-check").forEach((cb) => {
+        cb.checked = false;
+      });
+      renderUserBulkBar(mask, onDone);
+    };
+
+    const exportBtn = document.createElement("button");
+    exportBtn.type = "button";
+    exportBtn.textContent = "Export CSV (safe)";
+    exportBtn.onclick = () =>
+      run(async () => {
+        const ids = Array.from(selectedUserIds);
+        const res = await adminApi("admin/users/bulk/export", "POST", {
+          user_ids: ids,
+          mask_emails: Boolean(mask),
+        });
+        if (typeof res === "string") {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(
+            new Blob(["\ufeff" + res], { type: "text/csv;charset=utf-8" }),
+          );
+          a.download = "documind-users-selected.csv";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          notify(`Exported ${ids.length} user(s).`);
+          return;
+        }
+        if (res && typeof res.csv === "string") {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(
+            new Blob(["\ufeff" + res.csv], { type: "text/csv;charset=utf-8" }),
+          );
+          a.download = "documind-users-selected.csv";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          notify(`Exported ${ids.length} user(s).`);
+          return;
+        }
+        const rows = res?.items || res?.users || res?.rows || [];
+        if (Array.isArray(rows) && rows.length) {
+          downloadCsv(
+            "documind-users-selected.csv",
+            ["ID", "Name", "Email", "Plan", "Status", "Verified", "Created At", "Last Active"],
+            rows.map((u) => [
+              u.id || "",
+              u.name || "",
+              maskEmail(u.email, mask),
+              u.plan || "",
+              u.status || (u.suspended ? "suspended" : "active"),
+              u.verified ? "Yes" : "No",
+              u.created_at || "",
+              u.last_active_at || "",
+            ]),
+          );
+          notify(`Exported ${rows.length} user(s).`);
+        } else {
+          notify("No rows returned for CSV export.");
+        }
+      }, exportBtn);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(selPageBtn, clearBtn, exportBtn);
+
+    if (canEditUsers()) {
+      const bulkTempBtn = document.createElement("button");
+      bulkTempBtn.type = "button";
+      bulkTempBtn.className = "primary";
+      bulkTempBtn.textContent = "Bulk Temp Pro";
+      bulkTempBtn.onclick = () =>
+        run(async () => {
+          const ids = Array.from(selectedUserIds);
+          const daysInput = prompt(
+            `Grant temporary Pro duration in days (1–365) to ${ids.length} selected user(s):`,
+            "7",
+          );
+          if (daysInput === null) return;
+          const days = Number(daysInput.trim());
+          if (!Number.isInteger(days) || days < 1 || days > 365) {
+            notify("Enter a whole number of days between 1 and 365.");
+            return;
+          }
+          const reason = prompt("Optional reason (saved to audit log):", "");
+          if (reason === null) return;
+          if (!confirm(`Grant ${days} day(s) of temporary Pro to ${ids.length} selected user(s)?`)) {
+            return;
+          }
+          const payload = { user_ids: ids, days };
+          if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
+          const res = await adminApi("admin/users/bulk/temp-pro", "POST", payload);
+          const updated = res?.updated ?? res?.count ?? ids.length;
+          const skipped = res?.skipped ? ` (${res.skipped} skipped)` : "";
+          notify(`Granted ${days} day(s) of Temp Pro to ${updated} user(s)${skipped}.`);
+          selectedUserIds.clear();
+          renderUserBulkBar(mask, onDone);
+          if (onDone) await onDone();
+        }, bulkTempBtn);
+      actions.append(bulkTempBtn);
+    }
+
+    bar.append(label, actions);
+  }
+
+  function closeUserDetailDrawer() {
+    if (activeDrawerCleanup) {
+      activeDrawerCleanup();
+      activeDrawerCleanup = null;
+    }
+  }
+
+  function getFocusableElements(container) {
+    return Array.from(
+      container.querySelectorAll(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => !el.hidden && el.offsetParent !== null);
+  }
+
+  async function openUserDetailDrawer(userSummary, mask, onMutated, triggerEl = null) {
+    closeUserDetailDrawer();
+    const uid = userSummary.id;
+    const prevFocus = triggerEl || document.activeElement;
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "admin-drawer-backdrop";
+
+    const drawer = document.createElement("aside");
+    drawer.className = "admin-drawer";
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-modal", "true");
+    drawer.setAttribute("aria-labelledby", "userDrawerTitle");
+
+    const header = document.createElement("div");
+    header.className = "admin-drawer-header";
+    const titleWrap = document.createElement("div");
+    const eyebrow = document.createElement("span");
+    eyebrow.className = "eyebrow";
+    eyebrow.textContent = "User details";
+    const title = document.createElement("h2");
+    title.id = "userDrawerTitle";
+    title.textContent = userSummary.name || maskEmail(userSummary.email, mask);
+    titleWrap.append(eyebrow, title);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "plain admin-drawer-close";
+    closeBtn.setAttribute("aria-label", "Close user details drawer");
+    closeBtn.textContent = "Close ×";
+    header.append(titleWrap, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "admin-drawer-body";
+    setLoading(body, "Loading user details…");
+
+    drawer.append(header, body);
+    document.body.append(backdrop, drawer);
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeUserDetailDrawer();
+        return;
+      }
+      if (e.key === "Tab") {
+        const focusables = getFocusableElements(drawer);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    const cleanup = () => {
+      document.removeEventListener("keydown", onKeyDown);
+      backdrop.remove();
+      drawer.remove();
+      if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
+    };
+    activeDrawerCleanup = cleanup;
+    backdrop.onclick = closeUserDetailDrawer;
+    closeBtn.onclick = closeUserDetailDrawer;
+    document.addEventListener("keydown", onKeyDown);
+    closeBtn.focus();
+
+    const fmtDate = (v) => (v ? new Date(v).toLocaleString() : "—");
+    const fmtDay = (v) => (v ? new Date(v).toLocaleDateString() : "—");
+
+    function addSection(headingText) {
+      const sec = document.createElement("section");
+      sec.className = "admin-drawer-section";
+      const h = document.createElement("h3");
+      h.textContent = headingText;
+      sec.append(h);
+      body.append(sec);
+      return sec;
+    }
+
+    function addKvRow(parent, k, v) {
+      const row = document.createElement("div");
+      row.className = "admin-drawer-kv";
+      const dt = document.createElement("span");
+      dt.className = "admin-drawer-k";
+      dt.textContent = k;
+      const dd = document.createElement("span");
+      dd.className = "admin-drawer-v";
+      dd.textContent = String(v ?? "—");
+      row.append(dt, dd);
+      parent.append(row);
+      return dd;
+    }
+
+    async function loadDetail() {
+      if (!drawer.isConnected) return;
+      setLoading(body, "Loading user details…");
+      try {
+        const d = await adminApi("admin/users/" + encodeURIComponent(uid) + "/detail");
+        if (!drawer.isConnected) return;
+        const p = d.profile || d.user || d;
+        const isSuspended = Boolean(p.suspended || p.status === "suspended");
+        let shownEmail = maskEmail(p.email || userSummary.email, mask);
+        body.replaceChildren();
+        title.textContent = p.name || shownEmail;
+
+        // Profile section
+        const profSec = addSection("Profile");
+        const emailRow = document.createElement("div");
+        emailRow.className = "admin-drawer-kv";
+        const emailK = document.createElement("span");
+        emailK.className = "admin-drawer-k";
+        emailK.textContent = "Email";
+        const emailVWrap = document.createElement("span");
+        emailVWrap.className = "admin-drawer-v admin-drawer-email-wrap";
+        const emailVal = document.createElement("span");
+        emailVal.textContent = shownEmail;
+        const revealBtn = document.createElement("button");
+        revealBtn.type = "button";
+        revealBtn.className = "plain admin-reveal-btn";
+        revealBtn.textContent = "Reveal email";
+        revealBtn.onclick = () =>
+          run(async () => {
+            const res = await adminApi(
+              "admin/users/" + encodeURIComponent(uid) + "/reveal-email",
+              "POST",
+            );
+            const revealed = res?.email || p.email || userSummary.email || "";
+            if (revealed) {
+              emailVal.textContent = revealed;
+              revealBtn.disabled = true;
+              revealBtn.textContent = "Revealed";
+              notify("Email revealed (logged to audit trail).");
+            }
+          }, revealBtn);
+        emailVWrap.append(emailVal, revealBtn);
+        emailRow.append(emailK, emailVWrap);
+        profSec.append(emailRow);
+
+        const idRow = document.createElement("div");
+        idRow.className = "admin-drawer-kv";
+        const idK = document.createElement("span");
+        idK.className = "admin-drawer-k";
+        idK.textContent = "User ID";
+        const idV = document.createElement("span");
+        idV.className = "admin-drawer-v admin-drawer-email-wrap";
+        const idCode = document.createElement("code");
+        idCode.textContent = uid;
+        idV.append(idCode, makeCopyButton(uid, "user ID"));
+        idRow.append(idK, idV);
+        profSec.append(idRow);
+
+        addKvRow(profSec, "Role", p.role || "user");
+        addKvRow(profSec, "Status", isSuspended ? "Suspended" : "Active");
+        addKvRow(profSec, "Email verified", p.verified ? "Yes" : "No");
+        addKvRow(profSec, "Registered", fmtDate(p.created_at));
+        addKvRow(profSec, "Last active", fmtDate(d.last_active_at ?? p.last_active_at));
+
+        // Plan & grant history
+        const planSec = addSection("Plan & grant history");
+        addKvRow(planSec, "Current plan", p.plan || userSummary.plan || "Free");
+        addKvRow(planSec, "Complimentary", p.complimentary ? "Yes" : "No");
+        if (p.temp_pro_until) addKvRow(planSec, "Temp Pro until", fmtDay(p.temp_pro_until));
+        addKvRow(
+          planSec,
+          "Access period end",
+          !p.period_end
+            ? "No expiry recorded"
+            : String(p.period_end).startsWith("9999")
+              ? "Until revoked"
+              : fmtDay(p.period_end),
+        );
+        const grants = d.grant_history || d.plan_history || [];
+        if (grants.length) {
+          const gList = document.createElement("ul");
+          gList.className = "admin-drawer-list";
+          for (const g of grants) {
+            const li = document.createElement("li");
+            li.textContent =
+              `${fmtDay(g.created_at || g.granted_at)} · ${g.plan || g.action || "Grant"}` +
+              (g.expires_at ? ` (until ${fmtDay(g.expires_at)})` : "") +
+              (g.reason ? ` — ${g.reason}` : "");
+            gList.append(li);
+          }
+          planSec.append(gList);
+        } else {
+          const empty = document.createElement("p");
+          empty.className = "sub";
+          empty.textContent = "No grant history recorded.";
+          planSec.append(empty);
+        }
+
+        // Usage & metadata
+        const usage = d.usage || {};
+        const usageSec = addSection("Usage & account metadata");
+        addKvRow(usageSec, "Documents uploaded", Number(usage.documents ?? p.documents ?? 0));
+        addKvRow(usageSec, "Questions asked", Number(usage.questions ?? p.questions ?? 0));
+        addKvRow(
+          usageSec,
+          "Storage used",
+          formatBytes(Number(usage.storage_bytes ?? p.storage_bytes ?? 0)),
+        );
+        addKvRow(
+          usageSec,
+          "Active sessions",
+          Number(d.active_sessions_count ?? d.sessions_count ?? 0),
+        );
+        addKvRow(
+          usageSec,
+          "Workspaces",
+          Number(d.workspaces_count ?? d.workspace_count ?? 0),
+        );
+
+        // Tickets / inquiries metadata (no content viewing)
+        const supportSec = addSection("Tickets & inquiries (metadata)");
+        const tickets = d.tickets || [];
+        const inquiries = d.inquiries || [];
+        addKvRow(supportSec, "Support tickets", d.tickets_count ?? tickets.length);
+        addKvRow(supportSec, "Plan inquiries", d.inquiries_count ?? inquiries.length);
+        if (tickets.length || inquiries.length) {
+          const sList = document.createElement("ul");
+          sList.className = "admin-drawer-list";
+          for (const t of tickets.slice(0, 5)) {
+            const li = document.createElement("li");
+            li.textContent = `Ticket · ${t.status || "open"} · ${t.subject || t.id || "Untitled"} · ${fmtDay(t.created_at)}`;
+            sList.append(li);
+          }
+          for (const inq of inquiries.slice(0, 5)) {
+            const li = document.createElement("li");
+            li.textContent = `Inquiry · ${inq.status || "open"} · ${inq.company || inq.team_size || inq.id || "Request"} · ${fmtDay(inq.created_at)}`;
+            sList.append(li);
+          }
+          supportSec.append(sList);
+        }
+
+        // Confirmed role-gated actions (NO impersonation, NO content viewing)
+        const editable =
+          canEditUsers() &&
+          p.role !== "admin" &&
+          uid !== me.id &&
+          (p.email || userSummary.email) !== me.email;
+        if (editable) {
+          const actSec = addSection("Account actions");
+          const actRow = document.createElement("div");
+          actRow.className = "actions";
+
+          const suspBtn = document.createElement("button");
+          suspBtn.type = "button";
+          suspBtn.className = isSuspended ? "" : "danger";
+          suspBtn.textContent = isSuspended ? "Reactivate" : "Suspend";
+          suspBtn.onclick = () =>
+            run(async () => {
+              const verb = isSuspended ? "Reactivate" : "Suspend";
+              if (!confirm(`${verb} account ${shownEmail}?`)) return;
+              const reason = prompt("Optional reason (saved to audit log):", "");
+              if (reason === null) return;
+              const payload = { suspended: !isSuspended };
+              if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
+              await adminApi(
+                "admin/users/" + encodeURIComponent(uid) + "/status",
+                "PATCH",
+                payload,
+              );
+              notify(`Account ${isSuspended ? "reactivated" : "suspended"}.`);
+              await loadDetail();
+              if (onMutated) await onMutated();
+            }, suspBtn);
+          actRow.append(suspBtn);
+
+          if (!isSuspended) {
+            const tempBtn = document.createElement("button");
+            tempBtn.type = "button";
+            tempBtn.textContent = "Temp Pro (days)";
+            tempBtn.onclick = () =>
+              run(async () => {
+                const daysInput = prompt(
+                  `Temporary Pro duration in days (1–365) for ${shownEmail}:`,
+                  "7",
+                );
+                if (daysInput === null) return;
+                const days = Number(daysInput.trim());
+                if (!Number.isInteger(days) || days < 1 || days > 365) {
+                  notify("Enter a whole number of days between 1 and 365.");
+                  return;
+                }
+                const reason = prompt("Optional reason (saved to audit log):", "");
+                if (reason === null) return;
+                const payload = { days };
+                if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
+                await adminApi(
+                  "admin/users/" + encodeURIComponent(uid) + "/pro-temp",
+                  "PATCH",
+                  payload,
+                );
+                notify(`Granted ${days} day(s) of temporary Pro.`);
+                await loadDetail();
+                if (onMutated) await onMutated();
+              }, tempBtn);
+            actRow.append(tempBtn);
+          }
+
+          for (const [action, label, question, success] of [
+            [
+              "revoke-sessions",
+              "Revoke sessions",
+              `Sign ${shownEmail} out on all devices?`,
+              "Sessions revoked.",
+            ],
+            [
+              "password-reset",
+              "Send password reset",
+              `Request a password reset email for ${shownEmail}?`,
+              "Password reset requested.",
+            ],
+          ]) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.textContent = label;
+            btn.onclick = () =>
+              run(async () => {
+                if (!confirm(question)) return;
+                await adminApi(
+                  "admin/users/" + encodeURIComponent(uid) + "/" + action,
+                  "POST",
+                );
+                notify(success);
+                await loadDetail();
+              }, btn);
+            actRow.append(btn);
+          }
+          actSec.append(actRow);
+        }
+
+        // Internal admin notes
+        const notesSec = addSection("Internal admin notes");
+        const notesList = document.createElement("ul");
+        notesList.className = "admin-drawer-list";
+        const notes = d.notes || d.admin_notes || [];
+        const renderNotes = (list) => {
+          notesList.replaceChildren();
+          if (!list.length) {
+            const empty = document.createElement("li");
+            empty.className = "sub";
+            empty.textContent = "No internal notes yet.";
+            notesList.append(empty);
+            return;
+          }
+          for (const n of list) {
+            const li = document.createElement("li");
+            const meta = document.createElement("div");
+            meta.className = "admin-note-meta";
+            meta.textContent = `${n.author_email || n.author || "Admin"} · ${fmtDate(n.created_at)}`;
+            const txt = document.createElement("div");
+            txt.textContent = n.note || n.body || n.text || "";
+            li.append(meta, txt);
+            notesList.append(li);
+          }
+        };
+        renderNotes(notes);
+        notesSec.append(notesList);
+
+        const noteForm = document.createElement("form");
+        noteForm.className = "admin-note-form";
+        const noteLabel = document.createElement("label");
+        noteLabel.textContent = "Add internal note";
+        const noteInput = document.createElement("textarea");
+        noteInput.rows = 3;
+        noteInput.maxLength = 1000;
+        noteInput.required = true;
+        noteInput.placeholder = "Context for support/admin team (not visible to user)…";
+        noteLabel.append(noteInput);
+        const noteSubmit = document.createElement("button");
+        noteSubmit.type = "submit";
+        noteSubmit.className = "primary";
+        noteSubmit.textContent = "Save note";
+        noteForm.append(noteLabel, noteSubmit);
+        noteForm.onsubmit = (e) => {
+          e.preventDefault();
+          const text = noteInput.value.trim();
+          if (!text) return;
+          run(async () => {
+            const saved = await adminApi(
+              "admin/users/" + encodeURIComponent(uid) + "/notes",
+              "POST",
+              { note: text },
+            );
+            noteInput.value = "";
+            if (Array.isArray(saved?.notes)) {
+              renderNotes(saved.notes);
+            } else {
+              notes.unshift(
+                saved?.id
+                  ? saved
+                  : {
+                      author_email: me?.email || "Admin",
+                      note: text,
+                      created_at: new Date().toISOString(),
+                    },
+              );
+              renderNotes(notes);
+            }
+            notify("Internal note saved.");
+          }, noteSubmit);
+        };
+        notesSec.append(noteForm);
+
+        // Audit trail
+        const auditSec = addSection("Audit trail");
+        const auditEntries = d.audit_trail || d.audit || [];
+        if (auditEntries.length) {
+          const aList = document.createElement("ul");
+          aList.className = "admin-drawer-list";
+          for (const a of auditEntries.slice(0, 20)) {
+            const li = document.createElement("li");
+            li.textContent =
+              `${fmtDate(a.created_at)} · ${a.action}` +
+              (a.actor_email ? ` by ${maskEmail(a.actor_email, mask)}` : "");
+            aList.append(li);
+          }
+          auditSec.append(aList);
+        } else {
+          const empty = document.createElement("p");
+          empty.className = "sub";
+          empty.textContent = "No audit events recorded for this user.";
+          auditSec.append(empty);
+        }
+      } catch (err) {
+        if (!drawer.isConnected) return;
+        setError(body, err?.message || "Could not load user details.", loadDetail);
+      }
+    }
+
+    await loadDetail();
+  }
+
   async function listUsers(offset, query, mask = false, onAuditRows = null) {
     const node = $("users");
     setLoading(node, "Loading users…");
     $("userSearch").inert = true;
+    renderUserFilterChips(() =>
+      listUsers(0, $("userQuery").value.trim(), mask, onAuditRows),
+    );
     try {
       const params = new URLSearchParams({ offset, q: query, details: true });
       for (const [key, value] of new FormData($("userSearch"))) {
@@ -697,20 +2111,49 @@
       if (offset && !items.length) {
         return await listUsers(0, query, mask, onAuditRows);
       }
+      lastUsersPageItems = items;
       if (!items.length) {
         setEmpty(node, "No matching users.");
+        renderUserBulkBar(mask, () => listUsers(offset, query, mask, onAuditRows));
         return;
       }
       node.replaceChildren();
+      renderUserBulkBar(mask, () => listUsers(offset, query, mask, onAuditRows));
       const allowEdit = canEditUsers();
       for (const user of items) {
         const shownEmail = maskEmail(user.email, mask);
         const isSuspended = Boolean(user.suspended || user.status === "suspended");
         const card = document.createElement("div");
-        card.className = "item row";
+        card.className = "item row admin-user-card";
+
+        const checkWrap = document.createElement("label");
+        checkWrap.className = "admin-user-check-wrap";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "admin-user-check w-auto";
+        cb.dataset.uid = user.id;
+        cb.checked = selectedUserIds.has(user.id);
+        cb.setAttribute("aria-label", "Select " + shownEmail);
+        cb.onchange = () => {
+          if (cb.checked) selectedUserIds.add(user.id);
+          else selectedUserIds.delete(user.id);
+          renderUserBulkBar(mask, () => listUsers(offset, query, mask, onAuditRows));
+        };
+        checkWrap.append(cb);
+
         const info = document.createElement("div");
-        const strong = document.createElement("strong");
-        strong.textContent = user.name || shownEmail;
+        info.className = "admin-user-info";
+        const nameBtn = document.createElement("button");
+        nameBtn.type = "button";
+        nameBtn.className = "plain admin-user-name-btn";
+        nameBtn.textContent = user.name || shownEmail;
+        nameBtn.onclick = () =>
+          openUserDetailDrawer(
+            user,
+            mask,
+            () => listUsers(offset, query, mask, onAuditRows),
+            nameBtn,
+          );
         const emailDiv = document.createElement("div");
         emailDiv.textContent = shownEmail;
         const meta = document.createElement("small");
@@ -718,7 +2161,7 @@
           `${user.plan}${user.complimentary ? " · Complimentary" : ""}` +
           `${user.temp_pro_until ? " · Temp Pro until " + new Date(user.temp_pro_until).toLocaleDateString() : ""}` +
           ` · ${user.verified ? "Verified" : "Email unverified"}`;
-        info.append(strong, emailDiv, meta);
+        info.append(nameBtn, emailDiv, meta);
         const detail = document.createElement("details");
         const date = (v) => (v ? new Date(v).toLocaleDateString() : "—");
         detail.innerHTML = `<summary>Account details</summary>
@@ -756,6 +2199,19 @@
         }
         const btnWrap = document.createElement("div");
         btnWrap.className = "actions";
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "plain";
+        detailBtn.textContent = "View details";
+        detailBtn.setAttribute("aria-label", "View details for " + shownEmail);
+        detailBtn.onclick = () =>
+          openUserDetailDrawer(
+            user,
+            mask,
+            () => listUsers(offset, query, mask, onAuditRows),
+            detailBtn,
+          );
+        btnWrap.append(detailBtn);
         const editable =
           allowEdit &&
           user.role !== "admin" &&
@@ -923,7 +2379,7 @@
             btnWrap.append(btn);
           }
         }
-        card.append(info, btnWrap);
+        card.append(checkWrap, info, btnWrap);
         node.append(card);
       }
       pager(node, offset, 20, more, (next) => listUsers(next, query, mask, onAuditRows));
