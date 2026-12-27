@@ -20,7 +20,7 @@ with st.form("new_ticket"):
     )
     subject = st.text_input("Subject", max_chars=200)
     message = st.text_area("Describe the problem", max_chars=4000)
-    st.caption("Leave out passwords, payment details and private document contents.")
+    st.caption("Support staff will read this message. Do not paste private document text. Leave out passwords and payment details.")
     if st.form_submit_button("Submit ticket"):
         ok, _, error = api_try(
             "POST",

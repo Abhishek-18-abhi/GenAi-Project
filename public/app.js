@@ -479,6 +479,15 @@ menuDialog.addEventListener("click", e => {
   if (e.target === menuDialog) closeMenu();
 });
 window.addEventListener("popstate", () => { closeAccountMenu(); closeNotifMenu(); closeCommandPalette(); closeMenu(); closeHistoryDrawer?.(); });
+window.addEventListener("hashchange", () => {
+  if (!adminMode || !location.hash) return;
+  const target = location.hash.slice(1).toLowerCase();
+  const userHashes = ["library", "chat", "summaries", "study", "tools", "intelligence", "workspaces", "spaces", "favorites", "recent", "trash", "billing", "plan", "support"];
+  if (userHashes.some((h) => target === h || target.startsWith(h + "/"))) {
+    history.replaceState(null, "", location.pathname + location.search);
+    notify("Switch to User Mode to open personal workspace pages.");
+  }
+});
 window.matchMedia("(min-width: 1024px)").addEventListener("change", e => {
   if (e.matches) closeMenu();
 });
@@ -1023,7 +1032,8 @@ function renderNavigation(isAdmin) {
 }
 function show(title, html) {
   if (adminMode && !adminSections.includes(title) && !["Profile", "Settings"].includes(title)) {
-    renderNavigation(false);
+    notify("Switch to User Mode to open personal workspace pages.");
+    return false;
   }
   closeAccountMenu();
   closeNotifMenu();
@@ -1043,13 +1053,17 @@ function show(title, html) {
   main.innerHTML = html;
   renderPlatformBanner();
   scrollTo(0, 0);
+  return true;
 }
 function pct(value, max) {
   const m = Math.max(1, Number(max || 0));
   return Math.min(100, Math.round((Number(value || 0) * 100) / m));
 }
 async function dashboard() {
-  if (adminMode) renderNavigation(false);
+  if (adminMode) {
+    notify("Switch to User Mode to open personal workspace pages.");
+    return admin("Dashboard");
+  }
   const firstName = (me?.name?.trim() || me?.email || "there").split(/\s+/)[0];
   show(
     "Dashboard",
@@ -3925,8 +3939,9 @@ function contactTeam() {
               </div>
             </div>
             <label for="teamMessage">Message</label>
-            <textarea id="teamMessage" rows="5" required maxlength="2000" aria-describedby="messageHint"></textarea>
+            <textarea id="teamMessage" rows="5" required maxlength="2000" aria-describedby="messageHint teamPrivacyHint"></textarea>
             <small id="messageHint">10–2,000 characters</small>
+            <p id="teamPrivacyHint" class="sub">Support staff will read this message. Do not paste private document text.</p>
             <p role="alert" id="teamError" class="danger"></p>
             <button type="submit" class="primary">Send request</button>
           </fieldset>
@@ -4488,6 +4503,32 @@ async function signOut() {
 
 const supportStatuses = {open:"Open", in_progress:"In progress", awaiting_user:"Awaiting user", resolved:"Resolved", closed:"Closed"};
 const supportPriorities = {low:"Low", normal:"Normal", high:"High", urgent:"Urgent"};
+async function supportCenter() {
+  if (!show("Help & Support", `<h1>Help &amp; Support</h1>
+    <form id="newTicket" class="panel">
+      <h2>Create a ticket</h2>
+      <label>Category<select name="category"><option>Account and login</option><option>PDF upload</option>
+        <option>AI answers</option><option>Subscription</option><option>Technical issue</option>
+        <option>Feature request</option><option>Other</option></select></label>
+      <label>Subject<input name="subject" required maxlength="200"></label>
+      <label>Describe the problem<textarea rows="4" name="message" required maxlength="4000"></textarea></label>
+      <p class="sub">Support staff will read this message. Do not paste private document text.</p>
+      <p class="sub">Leave out passwords and payment details.</p>
+      <button type="submit" class="primary">Submit ticket</button>
+    </form>
+    <div class="row"><h2>My tickets</h2><button id="refreshSupport">Refresh</button></div>
+    <div id="ticketsList" aria-live="polite"></div>`)) return;
+  const editor = $("newTicket");
+  form("newTicket", async () => {
+    await api("tickets", "POST", Object.fromEntries(new FormData(editor)));
+    if (!editor.isConnected) return;
+    editor.reset();
+    notify("Ticket submitted.");
+    await loadTickets();
+  });
+  click("refreshSupport", () => loadTickets());
+  await loadTickets();
+}
 async function loadTickets(offset = 0) {
   const node = $("ticketsList");
   const params = new URLSearchParams({ offset });

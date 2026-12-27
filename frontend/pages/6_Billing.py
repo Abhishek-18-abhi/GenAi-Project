@@ -19,6 +19,7 @@ if st.session_state.get("billing_contact"):
         organization = st.text_input("Organization (optional)", max_chars=120, key="contact_org")
         team_size = st.number_input("Team size", min_value=1, max_value=100000, value=1, step=1, key="contact_size")
         message = st.text_area("Message", max_chars=2000, key="contact_message")
+        st.caption("Support staff will read this message. Do not paste private document text.")
         submit = st.form_submit_button("Send request", type="primary")
     if submit:
         if len(message.strip()) < 10:
