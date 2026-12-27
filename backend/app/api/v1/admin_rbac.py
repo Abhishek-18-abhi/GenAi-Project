@@ -26,8 +26,11 @@ from ...core.admin_auth import (
     verify_totp,
     write_admin_audit,
 )
+from ...core.config import settings
 from ...core.database import db
 from ...core.security import CurrentUser
+from ...schemas.requests import Credentials
+from ...services.neon_auth import authenticate
 
 router = APIRouter()
 _hasher = PasswordHasher()
@@ -249,25 +252,49 @@ async def admin_step_up(body: StepUpBody, request: Request, u: CurrentUser) -> d
     verified = False
     used_method: str | None = None
     async with db(u["id"]) as s:
-        row = await s.one(
-            """SELECT password_hash,
-                      coalesce(admin_mfa_enabled, false) AS admin_mfa_enabled,
-                      admin_mfa_secret_enc,
-                      coalesce(admin_mfa_recovery_hashes, '[]'::jsonb) AS admin_mfa_recovery_hashes
-               FROM public.users
-               WHERE id = :uid""",
-            uid=u["id"],
-        )
+        if settings.neon_auth_base_url:
+            row = await s.one(
+                """SELECT email,
+                          coalesce(admin_mfa_enabled, false) AS admin_mfa_enabled,
+                          admin_mfa_secret_enc,
+                          coalesce(admin_mfa_recovery_hashes, '[]'::jsonb) AS admin_mfa_recovery_hashes
+                   FROM public.users
+                   WHERE id = :uid""",
+                uid=u["id"],
+            )
+        else:
+            row = await s.one(
+                """SELECT email,
+                          password_hash,
+                          coalesce(admin_mfa_enabled, false) AS admin_mfa_enabled,
+                          admin_mfa_secret_enc,
+                          coalesce(admin_mfa_recovery_hashes, '[]'::jsonb) AS admin_mfa_recovery_hashes
+                   FROM public.users
+                   WHERE id = :uid""",
+                uid=u["id"],
+            )
         if not row:
             raise HTTPException(404, "Account not found.")
 
-        if body.password and row.get("password_hash"):
-            try:
-                _hasher.verify(row["password_hash"], body.password)
-                verified = True
-                used_method = "password"
-            except (VerificationError, InvalidHashError):
-                verified = False
+        if body.password:
+            if settings.neon_auth_base_url:
+                try:
+                    auth_uid = await authenticate(
+                        "login",
+                        Credentials(email=row.get("email") or u.get("email") or "", password=body.password),
+                    )
+                    if str(auth_uid) == str(u["id"]):
+                        verified = True
+                        used_method = "password"
+                except HTTPException:
+                    verified = False
+            elif row.get("password_hash"):
+                try:
+                    _hasher.verify(row["password_hash"], body.password)
+                    verified = True
+                    used_method = "password"
+                except (VerificationError, InvalidHashError):
+                    verified = False
 
         if not verified and body.code and row.get("admin_mfa_enabled"):
             enc = row.get("admin_mfa_secret_enc")

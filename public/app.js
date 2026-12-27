@@ -652,15 +652,24 @@ async function api(
   }
   if (!res.ok) {
     const note = await res.json().catch(() => ({}));
-    throw Object.assign(
-      Error(
-        note.detail ||
-          (res.status === 413
-            ? "This file is too large for a single request."
-            : "Request failed. Please try again."),
-      ),
-      { status: res.status, code: note.code },
-    );
+    const detail = note.detail;
+    const detailObj =
+      detail && typeof detail === "object" && !Array.isArray(detail)
+        ? detail
+        : null;
+    const code = note.code || detailObj?.code;
+    const msg =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detailObj?.errors) && detailObj.errors.length
+          ? detailObj.errors.join(" ")
+          : Array.isArray(detail)
+            ? detail.map((e) => e?.msg || String(e)).join(" ")
+            : detailObj?.message ||
+              (res.status === 413
+                ? "This file is too large for a single request."
+                : "Request failed. Please try again.");
+    throw Object.assign(Error(msg), { status: res.status, code, detail });
   }
   if (method !== "GET" && (path === "documents" || path.startsWith("documents/"))) {
     invalidateLibrary();
