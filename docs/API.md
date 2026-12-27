@@ -13,7 +13,7 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | GET | /search?q= | Global search across documents, conversations, folders and notes/bookmarks |
 | GET, POST, PATCH, DELETE | /folders, /folders/{id} | Document and chat folders/subfolders (owner-scoped, `FORCE RLS`) |
 | GET, POST, DELETE | /annotations, /annotations/{id} | Personal PDF page notes, bookmarks and saved passages |
-| GET, PATCH, POST | /notifications, /notifications/{id}/read, /notifications/read-all | Indexing, invitation, plan and system notifications |
+| GET, PATCH, POST | /notifications, /notifications/{id}/read, /notifications/read-all | List the latest 50 notices, mark one as read or mark all as read for the signed-in user. Indexing success or failure, pending workspace invitations and plan activation, scheduled cancellation or termination generate notices without filenames or workspace names. |
 | GET, PATCH, POST | /documents, /documents/{id}, /documents/bulk | Search/filter/sort (`q`, `folder_id`, `tag`, `category`, `favorites`, `recent`, `trashed`, `sort`), upload (with `duplicate_of` check), tags/folder/favorite/page updates, and bulk actions |
 | POST | /documents/{id}/open, /documents/{id}/trash, /documents/{id}/restore | Record reading position, move to 30-day Trash, or restore |
 | GET | /documents/{id}/search?q= | In-document page search over indexed page text |
@@ -33,18 +33,22 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST, GET | /study/exams/generate, /study/exams/submit, /study/exams/attempts | Mock exams, MCQs, short/descriptive/viva prompts, objective + keyword rubric scoring and history |
 | POST, GET | /study/flashcards/generate, /study/flashcards, /study/flashcards/{id}/review | SM-2 spaced-repetition flashcards (`?due_only=true`, rating `1–5`) |
 | GET, POST, PATCH, DELETE | /study/plans, /study/plans/{id} | Exam-date study planner, daily goals, `completed_topics` and streak tracking |
-| GET, POST | /intelligence/formats, /intelligence/import-format, /intelligence/import-url | Multi-format ingestion (DOCX, PPTX, TXT, MD, CSV, XLSX, PNG/JPG OCR) and SSRF-safe HTTPS webpage import (audio transcription disabled) |
+| GET, POST | /intelligence/formats, /intelligence/import-format, /intelligence/import-url | Multi-format ingestion (DOCX, PPTX, TXT, MD, CSV, XLSX, PNG/JPG OCR with multipart `ocr_language` from `ocr_languages`, default `eng`) and public HTTPS webpage import on port 443. Identical active imports return the existing ID with `duplicate=true`. Audio transcription is disabled |
+| GET | /intelligence/pages/{did}/{page} | Owner-only page text (`content`, `page_number`, `source_format`, `page_count`) for a ready document outside Trash |
+| POST | /intelligence/reindex/{did} | Repair a ready non-PDF import with no chunks when the Library reports `needs_index`. Does not count as a new upload |
 | POST | /intelligence/entities, /intelligence/compare-matrix, /intelligence/version-diff, /intelligence/conflicts, /intelligence/cross-summary | Entities/equations, 2–5 doc comparison matrix, line diff, contradictions/agreements, and cross-document summary |
-| GET | /intelligence/prompts/{document_id}, /intelligence/evaluation | Document-specific suggested prompts and Evaluation Dashboard (historical baselines, feedback trends, latency p50/p95, cache stats) |
+| GET | /intelligence/prompts/{document_id}, /intelligence/evaluation | Document-specific suggested prompts and Evaluation Dashboard (historical baselines, 48-question pipeline comparison, personal seven-day feedback by message date in UTC, per-model feedback and latency, p50/p95, library resources and admin-only process cache totals) |
 | PATCH, POST, GET, DELETE | /workspaces/{id}/settings, /members/{mid}/role, /documents/{did}/approval, /transfer, /comments, /activity | Workspace branding/department, roles (`admin`/`editor`/`viewer`), approval workflow, ownership transfer (`TRANSFER`), comments/mentions & activity |
 | GET, PATCH | /admin/analytics, /admin/users/{id}/status, /admin/users/{id}/pro-temp | Platform analytics (simulated/complimentary/paid separated), suspend/reactivate, temporary Pro grant (`days` 1–365) |
 | GET, POST, PATCH | /tickets, /admin/tickets, /admin/tickets/{id}, /platform/banner, /admin/platform/settings, /admin/subscription-matrix | Support tickets, announcements, maintenance mode, feature flags, upload limit override (`1–100 MB`), and proposed Free/Pro/Business matrix (`proposal_only`) |
 | POST | /tools | Extract fields, make study cards or compare two ready PDFs |
 | POST | /summaries/{id} | Send `mode` as short, detailed, bullets, sections, executive or beginner. Optional `regenerate: true` bypasses cache and uses the normal daily allowance. A failed attempt preserves the previous result. |
 | GET | /usage | Current limits, reservations and up to six months of usage |
+| GET | /admin/overview | Administrator only. Current account, plan and open request totals. Growth, recent registrations and last-seen activity use inclusive UTC dates. Pass `days` (default 30) or both `start` and `end` (YYYY-MM-DD), spanning 1–366 days |
 | GET | /admin, /admin/costs, /admin/health | Admin totals, current UTC month estimates by account, global monthly budget caps, and protected database/runtime health details |
 | GET | /admin/audit | Admin-only paginated append-only audit log of complimentary Pro grants and revocations (`public.audit_logs`, migration `017`) |
-| GET | /admin/users | Admin-only searchable, paginated profile directory |
+| GET | /admin/users | Admin-only searchable, paginated profile directory. Use `details=true` for plan, verification, suspension, current UTC month usage and stored bytes. Filters include `plan`, `status`, `verified`, `registered_from` and `registered_to` |
+| POST | /admin/users/{id}/revoke-sessions, /admin/users/{id}/password-reset | Revoke sessions or request a password reset for another non-admin user. No request body |
 | PATCH | /admin/users/{id}/pro | Admin-only grant or revoke complimentary Pro access without payment; accepts optional `reason` (max 240 chars) written atomically to `public.audit_logs` |
 | POST | /contact | Submit a private Team inquiry with optional `organization`, required `team_size` and `message`. Uses the signed-in account reply address. |
 | GET | /admin/inquiries | Admin-only private inquiry inbox (supports `status=open\|handled\|all`, returns `open_count`) |
@@ -57,9 +61,25 @@ All routes below use the `/api/v1` prefix. Signup, email verification, login, re
 | POST | /auth/delete-account | Confirm password and type DELETE to erase the signed-in account |
 | POST | /billing/checkout, /billing/cancel, /billing/webhook | Subscription lifecycle |
 
-Navigation and theme controls are client-side. The web menu drawer and separate chat history drawer use the same API routes as desktop navigation. Streamlit uses its native expanded sidebar for Read, Organize and Account. Profile is available to signed-in users and Admin is shown to administrators.
+Navigation and theme controls are client-side. The web menu drawer and separate chat history drawer use the same API routes as desktop navigation. Streamlit uses its native expanded sidebar for Read, Organize and Account. Profile is available to signed-in users. Administrators switch between reader and business views. The API checks administrator permissions independently of the selected view.
 
 The admin interface labels the inquiry inbox **Team Plan Inquiries** with a live open-inquiry badge count and **Open / Handled / All** status filters. Customer-facing checkout uses **Business** (`₹20,000 / month`, internal DB key `Team`), **Contact our team**, and **Request Business plan access**. Both clients offer a **Mask emails** toggle for display and spreadsheet-safe CSV exports only (not full anonymization; original database records are preserved). Complimentary Pro controls do not modify paid subscriptions. Team inquiries remain until account deletion. Submission sends no automatic email and starts no payment. Avoid sensitive information in messages.
+
+## Study Center
+
+Use ready documents owned by the signed-in learner. For `POST /study/generate`, `kind: "revision"` includes page-linked `important_questions` and a `priority_basis`. The syllabus mapper accepts 1–10 reference IDs and rejects the syllabus itself. Best-page keyword overlap of at least 75% counts as covered, 20% to under 75% as partial and less than 20% as missing. Past-paper analysis accepts 1–10 IDs, ignores duplicates and checks up to 150 detected questions per paper. Check `truncated` before interpreting frequency. Past results cannot predict future questions.
+
+### Take an exam
+
+1. Send `document_id` to `POST /study/exams/generate`. Choose `mode` (`mcq`, `short`, `descriptive`, `viva` or `mock`), `difficulty` (`easy`, `medium` or `hard`) and `count` (1–30). Defaults are 10 medium MCQs. Limited evidence can yield fewer questions or HTTP 422 if none are available.
+2. Keep the returned `exam_id`. The server stores the answer key and starts the clock at generation. Set `time_limit_minutes` to 1–240 or omit it for a 24-hour session. A 30-second submission grace period applies. Generating another exam clears expired sessions and keeps at most ten per learner, including the newest.
+3. Send `exam_id` and `answers` to `POST /study/exams/submit` once. Map question IDs to strings of up to 5,000 characters each. For MCQs send the selected choice text. Omitted answers earn zero. Unknown question IDs return 422, expired sessions return 410, and unavailable, cleared or already submitted sessions return 404. The server measures duration and caps it at the time limit.
+
+Each question is worth one point. MCQs ignore case and surrounding whitespace. Written responses earn proportional credit up to full credit at 55% of distinct reference keywords. Scores of at least 0.60 count as correct. References without keywords require exact text. This self-check cannot evaluate reasoning or detect contradictions. Review each result’s `rubric`, `explanation`, `evidence` and `page_number`. `GET /study/exams/attempts` lists the latest 50 summaries.
+
+### Plan and review
+
+Set `daily_goal_minutes` (10–600, default 45) and an optional `exam_date` on a plan. The schedule excludes completed topics and ends after the exam date. Goals and reminders appear in the app. Card reviews, exam submissions and newly completed topics advance the account streak at most once per UTC day, even without a plan for card or exam activity. `GET /study/overview` summarizes weak topics from the latest ten attempts. Only mock exams qualify for Mock Master.
 
 ## Read a streamed answer
 

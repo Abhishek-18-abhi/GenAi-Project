@@ -24,11 +24,17 @@ Open [Streamlit on this computer](http://127.0.0.1:8502) and use a verified emai
 | --- | --- |
 | [![Streamlit library with three indexed documents](docs/screenshots/streamlit-library.png)](docs/screenshots/streamlit-library.png) | [![Streamlit workspace showing the library return instructions](docs/screenshots/streamlit-workspace.png)](docs/screenshots/streamlit-workspace.png) |
 
-These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile and, for administrators, Admin.
+These screenshots show the running Streamlit client in Chrome with fictional account and library responses. The shared text comes from the sample handbook. Streamlit opens its native sidebar expanded, with Read, Organize and Account sections after sign-in. Use the sidebar to reach Profile.
+
+### Reader and admin modes
+
+Administrators can choose **Switch to Admin Panel** in the web account menu or Streamlit sidebar. The dashboard shows account growth, plans, Team Plan Inquiries and support tickets. Choose **Switch to User Mode** to return to your own library. Technical diagnostics remain separate from the business dashboard.
+
+For older imports marked **Index for chat**, run that action before asking a question. Open a citation to read source text for a non-PDF import or view the highlighted PDF page. Evidence labels describe how closely the answer matches excerpts. They do not certify accuracy. Image import offers the OCR languages installed on the server. In Study Center, review due flashcards and revisit weak topics after submitting a practice exam.
 
 ## Phase 10 — Enterprise Security & Production Readiness
 
-DocuMind now includes **Account Security & Device Management** (active sessions list, single-session revoke, **Sign out all devices**, security activity log, and honest managed-provider MFA/2FA guidance — no custom cryptography), **Data Protection & Privacy** (personal data JSON export excluding password hashes/tokens, configurable document retention `0` or `7–3650` days, privacy/cookie preferences, static [Terms & Conditions](public/terms.html), and updated [Privacy Policy](public/privacy.html)), **Monitoring & Runbooks** (public privacy-safe [Service Status](public/status.html) at `GET /api/v1/status`, admin-only `GET /api/v1/admin/monitoring`, and [Incident & Backup Recovery Runbook](docs/INCIDENT-RUNBOOK.md)). *Note: Phase 10 migration `022_phase10_security.py` is committed locally and pending publishing approval.*
+DocuMind now includes **Account Security & Device Management** (active sessions list, single-session revoke, **Sign out all devices**, security activity log, and honest managed-provider MFA/2FA guidance — no custom cryptography), **Data Protection & Privacy** (personal data JSON export excluding password hashes/tokens, configurable document retention `0` or `7–3650` days, privacy/cookie preferences, static [Terms & Conditions](public/terms.html), and updated [Privacy Policy](public/privacy.html)), **Monitoring & Runbooks** (public privacy-safe [Service Status](public/status.html) at `GET /api/v1/status`, admin-only `GET /api/v1/admin/monitoring`, and [Incident & Backup Recovery Runbook](docs/INCIDENT-RUNBOOK.md)).
 
 ## Phase 9 — Business Collaboration & Administration
 
@@ -36,7 +42,11 @@ DocuMind includes **advanced workspace collaboration** (roles: `owner`/`admin`/`
 
 ## Phase 8 — Advanced RAG & Multi-Format Intelligence
 
-DocuMind includes a multi-format **Intelligence Hub** (web + Streamlit) supporting safe ingestion of **DOCX, PPTX, TXT, Markdown, CSV, XLSX, PNG/JPG (local OCR)**, and **SSRF-safe HTTPS webpage import** (with zip-bomb, path-traversal, XXE, and HTML-script stripping guards; audio transcription honestly disabled without paid services). Deterministic analysis provides **Entities & Equations extraction**, **Comparison Matrix**, **Contradictions & Agreements**, **Cross-Document Summaries**, **Version Diff**, **Document-Specific Suggested Prompts**, a **tenant-safe LRU TTL query cache**, and an **Evaluation Dashboard** separating historical offline benchmark baselines from live feedback/latency metrics. Migration `020_phase8_intelligence.py` is live on Neon and deployed on Vercel.
+The **Intelligence Hub** in both clients accepts DOCX, PPTX, TXT, Markdown, CSV, XLSX and PNG/JPEG. It parses files in bounded worker processes and accepts public HTTPS pages on port 443. Each redirect is checked separately. OCR uses installed local language packs. Audio transcription and visual interpretation of charts are unavailable. Charts with readable labels or source tables can still contribute text.
+
+An identical ready import of the same format in your library opens the existing record without consuming another upload. Repeated chunks share one embedding during indexing and retain their individual source locations. Retrieval caches are scoped to each user. Chat checks current document access before reusing ranked results.
+
+Compare fields across two to five documents, inspect candidate conflicts, review a version diff or follow a source back to its page, slide or sheet. The evaluation view separates historical retrieval scores from personal feedback, response times, model history and library size. These measurements are local to the account and do not establish a production latency guarantee.
 
 | Multi-Format & URL Import | Compare Matrix & Conflicts | Evaluation Dashboard |
 | --- | --- | --- |
@@ -44,7 +54,12 @@ DocuMind includes a multi-format **Intelligence Hub** (web + Streamlit) supporti
 
 ## Phase 7 — Student & Examination Mode (Study Center)
 
-DocuMind now includes a dedicated **Study Center** (in both web and Python Streamlit clients) powered by deterministic, zero-paid-AI extractive analysis over your indexed PDFs: structured chapter notes, key concepts, definitions, formula sheets, **interactive collapsible tree mind maps**, quick revision guides, beginner/advanced explanations, **2/5/8/10-mark answer outlines**, **syllabus coverage mapping** (`covered`/`partial`/`missing`), **past-year paper (PYQ) frequency analysis** (with an explicit non-guarantee disclaimer), **timed mock exams & viva practice**, **SM-2 spaced-repetition flashcards**, and an **exam-date study planner** with streaks and achievements. *Note: Phase 7 migration `019_phase7_study.py` is committed locally and pending publishing approval.*
+Open **Study Center** on the web or in Streamlit and choose a ready PDF. The tools use extracted page text without paid AI calls.
+
+- **Revise** with chapter notes, key concepts, definitions, formulas, interactive mind maps, beginner or advanced excerpts and 2/5/8/10-mark answer outlines. Download study materials or use the revision sheet for practice questions ranked by term frequency.
+- **Check coverage** by comparing a syllabus with reference documents. Keyword matches estimate which topics are covered, partial or missing. Past-paper analysis highlights repeated questions and topics. It cannot predict future questions.
+- **Practise** with timed mock exams, multiple choice, short answers, descriptive questions or viva prompts. Review scores alongside source pages. Written answers receive a keyword self-check that cannot judge meaning or reasoning.
+- **Plan** around an exam date and a daily time goal. Check in-app reminders, weak topics and due SM-2 flashcards. Reviewing a card, submitting an exam or completing a new plan topic counts once per UTC day toward your streak. The Mock Master badge requires at least 80% on a mock exam.
 
 | Study Center Overview | Interactive Mind Map & Notes |
 | --- | --- |
@@ -91,9 +106,9 @@ This Chrome capture shows the local web client using a synthetic reader, FastAPI
 | --- | --- |
 | [![Highlighted return-box location](docs/screenshots/source.png)](docs/screenshots/source.png) | [![Shipment fields, values and page numbers](docs/screenshots/extract.png)](docs/screenshots/extract.png) |
 
-| Plans (Free, Pro & Business) | Admin health, inquiries & audit log |
+| Plans (Free, Pro & Business) | Admin dashboard with sample data |
 | --- | --- |
-| [![Plan and usage with Free, Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin service overview, system health, inquiries and audit log](docs/screenshots/admin.png)](docs/screenshots/admin.png) |
+| [![Plan and usage with Free, Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin dashboard showing registrations, current plans, open inquiries and tickets](docs/screenshots/admin-overview.png)](docs/screenshots/admin-overview.png) |
 
 <details>
 <summary><strong>More screenshots (15 additional views: login, upload, summaries, quiz, workspaces, checkout, contact, dark mode, mobile)</strong></summary>
@@ -224,7 +239,7 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 ## Deploy the web app
 
 1. Follow [local setup](DEPLOYMENT.md#local-development) to install Python and Node dependencies. Copy [.env.example](.env.example) only for a new environment.
-2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner `MIGRATION_DATABASE_URL` in an isolated runner. Revision `012` removes developer keys irreversibly, `013` forces tenant row security, `014` updates Free plan PDF limits, `015` adds private Team inquiries, `016` adds administrator profile search and complimentary Pro controls, and `017` forces append-only RLS on `public.audit_logs` for administrator audit entries. Drain the old release before upgrading and roll back only to an application compatible with revisions 012 through 017.
+2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner `MIGRATION_DATABASE_URL` in an isolated runner. Revision `012` removes developer keys irreversibly, `013` forces tenant row security, `014` updates Free plan PDF limits, `015` adds private Team inquiries, `016` adds administrator profile search and complimentary Pro controls, and `017` forces append-only RLS on `public.audit_logs` for administrator audit entries. Apply through `029` for productivity, study, multi-format imports, collaboration, account security, business reporting, in-app event notifications, server-side exam sessions, daily study streaks, workspace enhancements, support tickets, plan administration, and management reporting. Drain the old release before upgrading and roll back only to an application compatible with revision 029.
 3. Import the repository root into Vercel. The build runs `npm run build:css && python backend/bundle_bge.py` (compiled **Tailwind CSS v4** from `src/input.css` to `public/style.css` with zero external CDN, plus bundled BGE ONNX embeddings). Configure only the pooled restricted `DATABASE_URL` for runtime, alongside managed Auth, origin, independent session and cron secrets, and queue settings in the [Vercel release guide](DEPLOYMENT.md#vercel-release). Vercel uses Gateway with OIDC. Keep billing disabled during setup.
 4. Check staging with separate credentials. Verify public `GET /health` returns only `{"status":"ok"}`; use admin-authenticated `GET /api/v1/admin/health` for database and migration details. Test an upload, a cited answer and a summary. Follow the [release checks](DEPLOYMENT.md#release-checks) before promoting. Streamlit runs separately.
 
