@@ -126,6 +126,7 @@ def upgrade():
     execute(f"""CREATE FUNCTION public.dm_workspace_search(w uuid, q text, dept text)
       RETURNS TABLE(document_id uuid,filename text,page_number int,excerpt text)
       LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+      #variable_conflict use_column
       BEGIN
         {search}
         RETURN QUERY

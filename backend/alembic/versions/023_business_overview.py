@@ -87,6 +87,7 @@ def upgrade() -> None:
             created_at timestamptz, last_active_at timestamptz, suspended boolean,
             period_end timestamptz)
         LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+        #variable_conflict use_column
         DECLARE prev text := current_setting('documind.operation', true);
         BEGIN
         PERFORM set_config('documind.operation', 'business_summary', true);
@@ -116,6 +117,7 @@ def upgrade() -> None:
     op.execute(f"""CREATE FUNCTION public.dm_business_usage(target uuid)
         RETURNS TABLE(documents integer, questions integer, storage_bytes bigint)
         LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path=pg_catalog AS $$
+        #variable_conflict use_column
         DECLARE prev text := current_setting('documind.operation', true);
         BEGIN
         PERFORM set_config('documind.operation', 'business_summary', true);

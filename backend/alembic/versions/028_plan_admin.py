@@ -83,6 +83,7 @@ def upgrade() -> None:
         RETURNS TABLE(user_id uuid,email text,plan text,complimentary boolean,status text,
             started timestamptz,expires timestamptz)
         LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+        #variable_conflict use_column
         DECLARE prev text := current_setting('documind.operation', true);
         BEGIN
         PERFORM set_config('documind.operation', 'business_summary', true);
