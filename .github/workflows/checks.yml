@@ -105,7 +105,7 @@ jobs:
               for stmt in grants:
                   conn.execute(stmt)
           PY
-          python -m alembic -c backend/alembic.ini downgrade 021
+          python -m alembic -c backend/alembic.ini downgrade 026
           python -m alembic -c backend/alembic.ini upgrade head
       - name: Run database-gated backend integration suites as documind_app
         working-directory: backend
