@@ -1,0 +1,219 @@
+{
+  "version": "1.0",
+  "endpoints": [
+    {
+      "name": "admin_step_up",
+      "method": "POST",
+      "path": "/api/v1/admin/step-up",
+      "sample_path_params": {},
+      "body": {
+        "password": "ExampleAdminPassword123!"
+      }
+    },
+    {
+      "name": "update_admin_role",
+      "method": "PATCH",
+      "path": "/api/v1/admin/team/{uid}/role",
+      "sample_path_params": {
+        "uid": "11111111-1111-4111-8111-111111111111"
+      },
+      "body": {
+        "admin_role": "support",
+        "reason": "Grant support triage access"
+      }
+    },
+    {
+      "name": "admin_mfa_verify",
+      "method": "POST",
+      "path": "/api/v1/admin/mfa/verify",
+      "sample_path_params": {},
+      "body": {
+        "code": "123456"
+      }
+    },
+    {
+      "name": "admin_mfa_disable",
+      "method": "POST",
+      "path": "/api/v1/admin/mfa/disable",
+      "sample_path_params": {},
+      "body": null
+    },
+    {
+      "name": "create_user_note",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{uid}/notes",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": {
+        "body": "Followed up on onboarding question."
+      }
+    },
+    {
+      "name": "bulk_export_users",
+      "method": "POST",
+      "path": "/api/v1/admin/users/bulk/export",
+      "sample_path_params": {},
+      "body": {
+        "user_ids": [
+          "22222222-2222-4222-8222-222222222222"
+        ],
+        "mask_emails": true
+      }
+    },
+    {
+      "name": "bulk_temp_pro",
+      "method": "POST",
+      "path": "/api/v1/admin/users/bulk/temp-pro",
+      "sample_path_params": {},
+      "body": {
+        "user_ids": [
+          "22222222-2222-4222-8222-222222222222"
+        ],
+        "days": 14,
+        "reason": "Pilot trial extension"
+      }
+    },
+    {
+      "name": "upsert_plan_draft",
+      "method": "PUT",
+      "path": "/api/v1/admin/plans/{plan}/draft",
+      "sample_path_params": {
+        "plan": "Pro"
+      },
+      "body": {
+        "config": {
+          "price_inr_monthly": 2499,
+          "documents": 120,
+          "pages_per_pdf": 300,
+          "max_file_mb": 50,
+          "workspaces": 10,
+          "workspace_members": 20,
+          "multi_format_import": true,
+          "priority_indexing": true,
+          "branding": false,
+          "audit_exports": false
+        },
+        "reason": "Increase Pro monthly document limit"
+      }
+    },
+    {
+      "name": "preview_plan_impact",
+      "method": "POST",
+      "path": "/api/v1/admin/plans/{plan}/preview",
+      "sample_path_params": {
+        "plan": "Pro"
+      },
+      "body": {
+        "config": {
+          "price_inr_monthly": 2499,
+          "documents": 120,
+          "pages_per_pdf": 300,
+          "max_file_mb": 50,
+          "workspaces": 10,
+          "workspace_members": 20,
+          "multi_format_import": true,
+          "priority_indexing": true,
+          "branding": false,
+          "audit_exports": false
+        }
+      }
+    },
+    {
+      "name": "publish_plan",
+      "method": "POST",
+      "path": "/api/v1/admin/plans/{plan}/publish",
+      "sample_path_params": {
+        "plan": "Pro"
+      },
+      "body": {
+        "confirm": "PUBLISH PRO",
+        "config": {
+          "price_inr_monthly": 2499,
+          "documents": 120,
+          "pages_per_pdf": 300,
+          "max_file_mb": 50,
+          "workspaces": 10,
+          "workspace_members": 20,
+          "multi_format_import": true,
+          "priority_indexing": true,
+          "branding": false,
+          "audit_exports": false
+        },
+        "reason": "Quarterly plan update"
+      }
+    },
+    {
+      "name": "update_inquiry_workflow",
+      "method": "PATCH",
+      "path": "/api/v1/admin/inquiries/{iid}/workflow",
+      "sample_path_params": {
+        "iid": "33333333-3333-4333-8333-333333333333"
+      },
+      "body": {
+        "workflow_status": "in_review",
+        "assigned_to": "11111111-1111-4111-8111-111111111111",
+        "internal_note": "Reviewing requested seat count.",
+        "reply_template": "need_info_seats",
+        "response": "Could you share your expected seat count and target rollout date?",
+        "sla_due_at": "2026-12-30T12:00:00Z"
+      }
+    },
+    {
+      "name": "approve_and_grant_inquiry",
+      "method": "POST",
+      "path": "/api/v1/admin/inquiries/{iid}/approve-grant",
+      "sample_path_params": {
+        "iid": "33333333-3333-4333-8333-333333333333"
+      },
+      "body": {
+        "seats": 15,
+        "days": 30,
+        "reason": "Approved Business trial"
+      }
+    },
+    {
+      "name": "update_ticket_workflow",
+      "method": "PATCH",
+      "path": "/api/v1/admin/tickets/{tid}/workflow",
+      "sample_path_params": {
+        "tid": "44444444-4444-4444-8444-444444444444"
+      },
+      "body": {
+        "status": "in_progress",
+        "assigned_to": "11111111-1111-4111-8111-111111111111",
+        "priority": "high",
+        "internal_note": "Investigating upload timeout.",
+        "reply": "We are looking into your ticket and will update you shortly.",
+        "sla_due_at": "2026-12-30T12:00:00Z"
+      }
+    },
+    {
+      "name": "create_canned_response",
+      "method": "POST",
+      "path": "/api/v1/admin/canned-responses",
+      "sample_path_params": {},
+      "body": {
+        "title": "Upload size guidance",
+        "category": "uploads",
+        "body": "Please ensure your PDF is under your plan's maximum file size limit."
+      }
+    },
+    {
+      "name": "create_announcement_v2",
+      "method": "POST",
+      "path": "/api/v1/admin/announcements/v2",
+      "sample_path_params": {},
+      "body": {
+        "title": "Scheduled maintenance",
+        "body": "Brief maintenance window planned this weekend.",
+        "severity": "info",
+        "delivery": "both",
+        "audience": "all",
+        "pinned": false,
+        "starts_at": "2026-12-28T00:00:00Z",
+        "ends_at": "2026-12-29T00:00:00Z"
+      }
+    }
+  ]
+}
