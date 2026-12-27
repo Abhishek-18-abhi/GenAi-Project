@@ -42,6 +42,16 @@ def upgrade():
         LANGUAGE plpgsql
         AS $$
         BEGIN
+            IF TG_OP = 'UPDATE'
+               AND pg_trigger_depth() > 0
+               AND OLD.user_id IS NOT NULL
+               AND NEW.user_id IS NULL
+               AND NEW.id = OLD.id
+               AND NEW.action = OLD.action
+               AND NEW.details IS NOT DISTINCT FROM OLD.details
+               AND NEW.created_at = OLD.created_at THEN
+                RETURN NEW;
+            END IF;
             RAISE EXCEPTION 'audit_logs is append-only';
         END
         $$"""
