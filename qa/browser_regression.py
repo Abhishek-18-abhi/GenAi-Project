@@ -43,7 +43,7 @@ def check_password_reset(browser):
             "author_name": "Sample",
             "author_email": email,
             "body": "Please review @teammate@example.org",
-            "document_name": "Sample.pdf",
+            "document_id": "sample",
             "created_at": "2026-01-02T09:00:00Z",
         }
     ]
@@ -60,7 +60,7 @@ def check_password_reset(browser):
         {"user_id": "m1", "email": "teammate@example.org", "accepted": True, "role": "editor"}
     ]
     ws_docs = [
-        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending"}
+        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending", "department": "Operations", "minimum_role": "editor"}
     ]
     def serve(route):
         req = route.request
@@ -135,6 +135,7 @@ def check_navigation(page):
         "Recent",
         "Trash",
         "Plan & usage",
+        "Help & Support",
     ]
     account = page.locator("#accountButton")
     account_menu = page.locator("#accountMenu")
@@ -274,9 +275,10 @@ def check(browser, navigation_only=False):
     contact_requests = []
     inquiries = []
     grants = []
+    account_actions = []
     complimentary = False
     user = {
-        "id": "u1", "name": "<em>Sample</em>", "email": "sample+team@example.org",
+        "id": "u1", "role": "user", "name": "<em>Sample</em>", "email": "sample+team@example.org",
         "plan": "Free", "complimentary": False, "can_grant": True, "verified": True,
     }
     email = "sample@example.org"
@@ -284,6 +286,7 @@ def check(browser, navigation_only=False):
     folders = [{"id": "f1", "name": "Research", "kind": "document", "parent_id": None}]
     chat_folders = []
     annotations = []
+    announcements = []
     notifications = [
         {"id": "n1", "title": "Sample.pdf indexed", "body": "Ready for Q&A", "is_read": False, "created_at": "2026-01-01T12:00:00Z"}
     ]
@@ -302,6 +305,7 @@ def check(browser, navigation_only=False):
     }
     trashed_docs = []
     profile_state = {
+        "id": "self",
         "role": "admin",
         "name": LONG_NAME if navigation_only else "Sample",
         "email": email,
@@ -310,7 +314,9 @@ def check(browser, navigation_only=False):
     msg_state = {
         "id": "m1",
         "role": "assistant",
-        "content": "Beside the gate [1].\n\n| Key | Value |\n| --- | --- |\n| Gate | North |\n\n<b>Safe</b>",
+        "content": "Beside the gate [1].\n\n| Key | Value |\n| --- | --- |\n| Gate | North |\n\n<b>Safe</b>"
+                   "\n\n$E=mc^2$ and \\(x_{12}=\\frac{1}{2}\\). $<i>Safe</i>$"
+                   "\n\nCosts $5 to $10.",
         "is_saved": False,
         "feedback": None,
         "latency_ms": 1400,
@@ -331,9 +337,9 @@ def check(browser, navigation_only=False):
         {
             "id": "sm1",
             "title": "Sample Study Notes",
-            "mode": "notes",
+            "kind": "notes",
             "document_name": "Sample.pdf",
-            "markdown": "# Key Points\n- Gate is on the north side.",
+            "content": {"sections": [{"heading": "Key Points", "bullets": ["Gate is on the north side."]}]},
             "created_at": "2026-01-01",
         }
     ]
@@ -388,7 +394,7 @@ def check(browser, navigation_only=False):
             "author_name": "Sample",
             "author_email": email,
             "body": "Please review @teammate@example.org",
-            "document_name": "Sample.pdf",
+            "document_id": "sample",
             "created_at": "2026-01-02T09:00:00Z",
         }
     ]
@@ -405,7 +411,7 @@ def check(browser, navigation_only=False):
         {"user_id": "m1", "email": "teammate@example.org", "accepted": True, "role": "editor"}
     ]
     ws_docs = [
-        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending"}
+        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending", "department": "Operations", "minimum_role": "editor"}
     ]
     def serve(route):
         req = route.request
@@ -555,7 +561,7 @@ def check(browser, navigation_only=False):
             msg_state.update(body)
             route.fulfill(json=msg_state)
         elif name == "study/overview":
-            avg = round(sum(e["score_pct"] for e in study_exams) / len(study_exams)) if study_exams else 82
+            avg = round(sum(100 * e["score"] / e["total"] for e in study_exams) / len(study_exams)) if study_exams else 82
             route.fulfill(json={
                 "due_cards": len(study_flashcards),
                 "due_flashcards": len(study_flashcards),
@@ -563,6 +569,7 @@ def check(browser, navigation_only=False):
                 "avg_exam_score": avg,
                 "average_exam_score": avg,
                 "streak_days": 4,
+                "active_plans": study_plans,
                 "achievements": [
                     {"title": "First Quiz", "earned": True, "progress": 1, "target": 1},
                     {"title": "Consistent Reader", "earned": True, "progress": 4, "target": 4},
@@ -579,97 +586,113 @@ def check(browser, navigation_only=False):
                     "detail": "Stay ahead of your spaced-repetition queue.",
                     "tab": "flashcards",
                 },
-                "materials": study_materials,
+                "recent_materials": [{k: v for k, v in item.items() if k != "content"} for item in study_materials],
             })
         elif name == "study/materials":
-            route.fulfill(json={"items": study_materials})
+            route.fulfill(json=study_materials)
         elif name.startswith("study/materials/") and req.method == "DELETE":
             mid = name.split("/")[-1]
             study_materials[:] = [m for m in study_materials if m["id"] != mid]
             route.fulfill(json={"ok": True})
         elif name == "study/generate" and req.method == "POST":
             body = req.post_data_json
-            mode = body.get("mode", "notes")
-            if mode == "mindmap":
+            assert body["document_id"] and body["kind"] in ("mindmap", "marks", "notes", "revision")
+            if body["kind"] == "revision":
                 route.fulfill(json={
-                    "title": "Sample Mind Map",
-                    "mode": "mindmap",
-                    "markdown": "# Sample Map\n- Location\n  - Beside the gate",
-                    "mindmap": {
-                        "title": "Sample Map",
-                        "page": 1,
+                    "title": "Revision", "kind": "revision",
+                    "content": {"important_questions": [{
+                        "question": "Where is the gate?", "page_number": 1,
+                        "evidence": "On the north side.", "frequency": 2, "topic": "Gate",
+                    }]},
+                })
+            elif body["kind"] == "mindmap":
+                route.fulfill(json={
+                    "title": "Sample Mind Map", "kind": "mindmap",
+                    "content": {
+                        "label": "Sample Map", "page": 1,
                         "children": [
-                            {"title": "Location", "children": [{"title": "Beside the gate", "page": 1}]}
+                            {"label": "Location", "children": [{"label": "Beside the gate", "page": 1}]}
                         ],
                     },
                 })
             else:
                 route.fulfill(json={
-                    "title": f"Study {mode}",
-                    "mode": mode,
-                    "markdown": f"### {mode.title()} Guide\n- **Key fact**: Beside the gate.",
+                    "title": "Study guide", "kind": body["kind"],
+                    "content": {"points": [{"text": "Beside the gate.", "page_number": 1}]},
                 })
         elif name == "study/syllabus-map" and req.method == "POST":
-            route.fulfill(json={
+            body = req.post_data_json
+            assert body["reference_document_ids"] and body["syllabus_document_id"] not in body["reference_document_ids"]
+            route.fulfill(json={"content": {
                 "topics": [
-                    {"topic": "Gate Location", "status": "covered", "citations": [{"document": "Sample.pdf", "page": 1}]},
-                    {"topic": "Lock Mechanism", "status": "partial", "pages": [1]},
-                    {"topic": "Alarm System", "status": "missing", "citations": []},
+                    {"topic": "Gate Location", "status": "covered", "matches": [{"filename": "Sample.pdf", "page_number": 1}]},
+                    {"topic": "Lock Mechanism", "status": "partial", "matches": []},
+                    {"topic": "Alarm System", "status": "missing", "matches": []},
                 ]
-            })
+            }})
         elif name == "study/pyq-analyze" and req.method == "POST":
-            route.fulfill(json={
+            assert req.post_data_json["paper_document_ids"]
+            route.fulfill(json={"content": {
                 "disclaimer": "Historical pattern analysis only; never guarantees future exam questions.",
-                "topic_frequency": [
-                    {"topic": "Gate Location", "count": 4, "priority": "high"},
-                    {"topic": "Storage Rules", "count": 2, "priority": "medium"},
+                "topics": [
+                    {"topic": "Gate Location", "frequency": 4, "priority": "high"},
+                    {"topic": "Storage Rules", "frequency": 2, "priority": "medium"},
                 ],
-                "repeated_questions": [{"question": "Describe where the box is placed.", "count": 3}],
-            })
-        elif name == "study/exams":
-            route.fulfill(json={"items": study_exams})
+                "clusters": [{"question": "Describe where the box is placed.", "frequency": 3,
+                              "occurrences": [{"filename": "Sample.pdf", "page_number": 1}]}],
+            }})
+        elif name == "study/exams/attempts":
+            route.fulfill(json=study_exams)
         elif name == "study/exams/generate" and req.method == "POST":
+            body = req.post_data_json
+            assert body["count"] == 5 and body["mode"] in ("mcq", "viva", "short")
             route.fulfill(json={
-                "id": "ex1",
+                "exam_id": "exam-" + body["mode"],
                 "title": "Sample Mock Exam",
-                "time_limit_seconds": 600,
+                "time_limit_minutes": body["time_limit_minutes"],
                 "questions": [
                     {
                         "id": "q1",
                         "prompt": "Where is the box?",
                         "topic": "Gate Location",
-                        "page": 1,
-                        "choices": ["Beside the gate", "Inside the hall"],
+                        "page_number": 1,
+                        "choices": ["Beside the gate", "Inside the hall"] if body["mode"] == "mcq" else [],
                     }
                 ],
             })
         elif name == "study/exams/submit" and req.method == "POST":
+            body = req.post_data_json
+            assert set(body) == {"exam_id", "answers"}
+            if body["exam_id"] == "exam-short":
+                route.fulfill(status=410, json={"detail": "Expired."})
+                return
+            mode = body["exam_id"].removeprefix("exam-")
+            assert mode in ("mcq", "viva")
+            assert body["answers"]["q1"] == "Beside the gate"
             attempt = {
                 "id": "att1",
+                "title": "Sample Mock Exam",
+                "document_id": "sample",
                 "created_at": "2026-01-02",
-                "mode": "mock",
-                "difficulty": "medium",
+                "mode": mode,
                 "score": 1,
                 "total": 1,
-                "score_pct": 100,
                 "weak_topics": [],
-                "breakdown": [
-                    {
-                        "prompt": "Where is the box?",
-                        "correct": True,
-                        "user_answer": "Beside the gate",
-                        "correct_answer": "Beside the gate",
-                        "evidence": "The box is beside the gate.",
-                        "page": 1,
-                    }
-                ],
             }
             study_exams.insert(0, attempt)
-            route.fulfill(json=attempt)
+            route.fulfill(json={
+                **attempt,
+                "results": [{
+                    "id": "q1", "correct": True, "score": 1,
+                    "rubric": "Exact match." if mode == "mcq" else "Keyword overlap.",
+                    "given": body["answers"]["q1"], "expected": "Beside the gate",
+                    "explanation": "The box is beside the gate.", "page_number": 1,
+                }],
+            })
         elif name == "study/flashcards":
-            route.fulfill(json={"items": study_flashcards})
+            route.fulfill(json=study_flashcards)
         elif name == "study/flashcards/generate" and req.method == "POST":
-            route.fulfill(json={"items": study_flashcards})
+            route.fulfill(json={"cards": [], "created": 0})
         elif name.startswith("study/flashcards/") and name.endswith("/review") and req.method == "POST":
             body = req.post_data_json
             study_reviews.append(body)
@@ -677,74 +700,110 @@ def check(browser, navigation_only=False):
         elif name == "study/plans":
             if req.method == "POST":
                 body = req.post_data_json
+                assert body["topics"] == ["OSI Model", "TCP/IP"]
                 plan = {
                     "id": f"pl{len(study_plans) + 1}",
                     "subject": body["subject"],
                     "exam_date": body["exam_date"],
                     "daily_goal_minutes": body["daily_goal_minutes"],
                     "topics": body["topics"],
-                    "streak_days": 1,
-                    "daily_schedule": [{"day": "Day 1", "topics": [t["title"] for t in body["topics"][:2]]}],
+                    "completed_topics": [],
+                    "schedule": [{"date": "2099-05-14", "topics": body["topics"][:2]}],
                 }
                 study_plans.append(plan)
                 route.fulfill(json=plan)
             else:
-                route.fulfill(json={"items": study_plans})
+                route.fulfill(json=study_plans)
         elif name.startswith("study/plans/") and req.method == "PATCH":
             pid = name.split("/")[-1]
             body = req.post_data_json
+            assert body["completed_topics"] == ["OSI Model"]
             for p in study_plans:
                 if p["id"] == pid:
                     p.update(body)
                     route.fulfill(json=p)
                     return
             route.fulfill(status=404, json={"detail": "Not found"})
+        elif name == "intelligence/pages/sample/1" and req.method == "GET":
+            route.fulfill(json={"page_number": 1, "content": "The box is beside the gate.",
+                                "source_format": "pdf", "page_count": 1})
         elif name == "intelligence/import-format" and req.method == "POST":
-            route.fulfill(json={"id": "imp1", "filename": "notes.md", "format": "md", "page_count": 1, "chunk_count": 3, "status": "ready"})
+            route.fulfill(status=201, json={"id": "imp1", "filename": "notes.md", "source_format": "md", "duplicate": True,
+                                            "page_count": 1, "size_bytes": 120, "status": "ready"})
         elif name == "intelligence/import-url" and req.method == "POST":
-            body = req.post_data_json
-            assert body["url"].startswith("https://")
-            route.fulfill(json={"id": "url1", "title": "Example Article", "url": body["url"], "format": "html", "chunk_count": 4, "status": "ready"})
+            assert req.post_data_json["url"].startswith("https://")
+            route.fulfill(status=201, json={"id": "url1", "filename": "example.org.html", "source_format": "url",
+                                            "page_count": 1, "size_bytes": 240, "status": "ready"})
         elif name == "intelligence/entities" and req.method == "POST":
+            assert req.post_data_json == {"document_id": "sample"}
             route.fulfill(json={
-                "dates": [{"value": "2026-01-01", "page": 1}],
-                "numbers": [{"value": "42 days", "page": 1}],
-                "entities": [{"name": "North Gate", "page": 1}],
-                "definitions": [{"term": "Box", "definition": "Storage container beside the gate.", "page": 1}],
-                "equations": [{"equation": "E = mc^2", "page": 1}],
+                "document_id": "sample", "filename": "Sample.pdf",
+                "fields": [{"field": "Gate code", "value": "A-7", "page_number": 1}], "truncated": True,
+                "dates": [{"value": "2026-01-01", "page_number": 1}],
+                "figures": [{"value": "42%", "page_number": 1}],
+                "entities": [{"value": "North Gate", "page_number": 1}],
+                "emails": [], "codes": [],
+                "definitions": [{"term": "Box", "definition": "Storage container beside the gate.", "page_number": 1}],
+                "equations": [{"expression": "E = mc^2", "page_number": 1}],
             })
-        elif name.startswith("intelligence/prompts/"):
-            route.fulfill(json={"prompts": ["Summarize the gate location.", "List all dates in this document."]})
-        elif name == "intelligence/compare-matrix" and req.method == "POST":
-            route.fulfill(json={
-                "columns": ["Sample.pdf", "Sample-v2.pdf"],
-                "rows": [
-                    {"aspect": "Gate location", "values": ["North gate", "South gate"]},
-                ],
-            })
-        elif name == "intelligence/conflicts" and req.method == "POST":
-            route.fulfill(json={
-                "contradictions": [{"topic": "Gate side", "detail": "v1 states North, v2 states South.", "citations": [{"document": "Sample.pdf", "page": 1}]}],
-                "agreements": [{"topic": "Container", "detail": "Both reference the same box.", "citations": [{"document": "Sample-v2.pdf", "page": 1}]}],
-            })
-        elif name == "intelligence/cross-summary" and req.method == "POST":
-            route.fulfill(json={"summary": "### Synthesis\nBoth versions describe the box; the gate side changed.", "citations": [{"document": "Sample.pdf", "page": 1}]})
-        elif name == "intelligence/version-diff" and req.method == "POST":
-            route.fulfill(json={
-                "change_ratio": 0.25,
-                "added": ["Box is beside the south gate."],
-                "removed": ["Box is beside the north gate."],
-                "unchanged_count": 3,
-            })
+        elif name == "intelligence/prompts/sample":
+            route.fulfill(json={"document_id": "sample", "filename": "Sample.pdf",
+                                "prompts": ["Summarize the gate location.", "List all dates in this document."]})
+        elif name in {"intelligence/compare-matrix", "intelligence/conflicts", "intelligence/cross-summary",
+                      "intelligence/version-diff"} and req.method == "POST":
+            docs = [{"document_id": doc["id"], "filename": doc["filename"]} for doc in (sample_doc, sample_doc_v2)]
+            docs[1].update(filename="Gates.pptx", source_format="pptx")
+            gates = [dict(doc, value=gate, page_number=1, present=True)
+                     for doc, gate in zip(docs, ["North gate", "South gate"])]
+            boxes = [dict(doc, value="Box", page_number=1, present=True) for doc in docs]
+            if name == "intelligence/version-diff":
+                assert req.post_data_json == {"left_id": "sample", "right_id": "sample2"}
+                route.fulfill(json={
+                    "left": docs[0], "right": docs[1], "change_ratio": 0.4,
+                    "added": [{"line": "Box is beside the south gate.", "page_number": 1}],
+                    "removed": [{"line": "Box is beside the north gate.", "page_number": 1}],
+                    "added_count": 1, "removed_count": 1, "unchanged_count": 3,
+                    "summary": "1 added, 1 removed, 3 unchanged (40.0% changed).",
+                })
+                return
+            assert req.post_data_json == {"document_ids": ["sample", "sample2"]}
+            if name == "intelligence/compare-matrix":
+                route.fulfill(json={"documents": docs, "fields": [
+                    {"field": "Gate location", "status": "differs", "values": gates},
+                    {"field": "Container", "status": "matches", "values": boxes},
+                ], "summary": {"total_fields": 2, "shared_fields": 2, "differing_fields": 1}})
+            elif name == "intelligence/conflicts":
+                route.fulfill(json={
+                    "conflicts": [{"field": "Gate location", "kind": "candidate_contradiction", "values": gates}],
+                    "agreements": [{"field": "Container", "kind": "agreement", "value": "Box", "citations": boxes}],
+                    "summary": {"conflict_count": 1, "agreement_count": 1},
+                })
+            else:
+                route.fulfill(json={"documents_count": 2, "summary_points": [{
+                    "text": "Gate location varies across documents: North gate [Sample.pdf:p1]; South gate [Sample-v2.pdf:p1].",
+                    "kind": "differs",
+                    "citations": [dict(doc, page_number=1, tag=f"[{doc['filename']}:p1]") for doc in docs],
+                }], "disclaimer": "Extractive synthesis assembled directly from uploaded document text."})
         elif name == "intelligence/evaluation":
             route.fulfill(json={
-                "historical_benchmarks": [
-                    {"suite": "RAG Retrieval", "split": "Full 104 / Holdout 56", "score": "10/10", "notes": "Offline historical snapshot"},
-                    {"suite": "Citation Grounding", "split": "Verification set", "score": "15/15", "notes": "Exact page citations verified"},
-                ],
-                "feedback": {"up": 12, "down": 2},
-                "latency": {"p50": 420, "p95": 1150},
-                "cache": {"entries": 18, "hits": 34, "misses": 9},
+                "historical_benchmarks": {
+                    "source": "historical_baseline",
+                    "full_104": {"hit_at_1": "73/78 (93.6%)", "citation_accuracy": "71/77 (92.2%)",
+                                 "citation_coverage": "71/78 (91.0%)", "answer_evidence_match": "71/78 (91.0%)",
+                                 "not_found_accuracy": "22/26 (84.6%)"},
+                    "holdout_56": {"hit_at_1": "37/42 (88.1%)", "citation_accuracy": "35/41 (85.4%)",
+                                   "citation_coverage": "35/42 (83.3%)", "answer_evidence_match": "35/42 (83.3%)",
+                                   "not_found_accuracy": "10/14 (71.4%)"},
+                    "real_pdf_checks": {"original_checks": "10/10", "additional_layout_checks": "15/15"},
+                },
+                "live_feedback": {"scope": "user", "up": 12, "down": 2},
+                "feedback_trend": [{"date": "2026-04-02", "up": 1, "down": 0}],
+                "resources": {"documents": 2, "pages": 4, "chunks": 8, "source_bytes": 2134},
+                "comparison": [{"pipeline": "Test retrieval", "hit_at_1": "75.0%",
+                                "citation_accuracy": "85.1%", "not_found_accuracy": "69.2%"}],
+                "model_note": "Synthetic benchmark for QA.",
+                "latency_ms": {"p50": 420, "p95": 1150},
+                "cache": {"size": 18, "max_size": 100, "ttl_seconds": 300, "hits": 34, "misses": 9, "hit_rate": 0.7907},
             })
         elif name == "profile" and req.method == "PATCH":
             profile_state.update(req.post_data_json)
@@ -767,16 +826,27 @@ def check(browser, navigation_only=False):
                 "documents": ws_docs,
                 "members": ws_members,
             })
+        elif name == "workspaces/w1/usage":
+            route.fulfill(json={"active_members": 2, "reads": 8, "searches": 4, "posts": 3})
+        elif name == "workspaces/w1/knowledge":
+            assert qs == {"q": ["quartz"], "department": ["Operations"]}
+            route.fulfill(json={"items": [{"document_id": "sample", "page_number": 1, "excerpt": "A quartz specimen"}]})
+        elif name == "workspaces/w1/documents/sample/permissions" and req.method == "PATCH":
+            ws_docs[0].update(req.post_data_json)
+            route.fulfill(json={"document_id": "sample"})
         elif name == "workspaces/w1/comments" and req.method == "GET":
             route.fulfill(json={"items": ws_comments})
         elif name == "workspaces/w1/comments" and req.method == "POST":
             body = req.post_data_json
             item = {
                 "id": f"c{len(ws_comments) + 1}",
+                "kind": body.get("kind"),
+                "page_number": body.get("page_number"),
+                "parent_id": body.get("parent_id"),
                 "author_name": "Sample",
                 "author_email": email,
                 "body": body["body"],
-                "document_name": "Sample.pdf" if body.get("document_id") else None,
+                "document_id": body.get("document_id"),
                 "created_at": "2026-01-04T10:00:00Z",
             }
             ws_comments.append(item)
@@ -787,18 +857,30 @@ def check(browser, navigation_only=False):
                 "summary": "Posted a comment",
                 "created_at": "2026-01-04T10:00:00Z",
             })
-            route.fulfill(json=item)
+            route.fulfill(status=201, json={"ok": True, "comment": item})
         elif name == "workspaces/w1/activity":
-            route.fulfill(json={"items": ws_activity})
-        elif name == "workspaces/w1/members/m1" and req.method == "PATCH":
+            route.fulfill(json={"items": ws_activity, "more": False})
+        elif name == "workspaces/w1/members/m1/role" and req.method == "PATCH":
             ws_members[0]["role"] = req.post_data_json["role"]
-            route.fulfill(json={"ok": True, "role": ws_members[0]["role"]})
+            route.fulfill(json={"ok": True, "member": ws_members[0]})
         elif name == "workspaces/w1/documents/sample/approval" and req.method == "PATCH":
             ws_docs[0]["approval_status"] = req.post_data_json["status"]
-            route.fulfill(json={"ok": True, "approval_status": ws_docs[0]["approval_status"]})
+            route.fulfill(json={"ok": True, "document": ws_docs[0]})
         elif name == "workspaces/w1/transfer" and req.method == "POST":
-            assert req.post_data_json["confirm"] == "TRANSFER"
-            route.fulfill(json={"ok": True})
+            assert req.post_data_json == {"new_owner_id": "m1", "confirm": "TRANSFER"}
+            route.fulfill(json={"ok": True, "workspace_id": "w1", "new_owner_id": "m1"})
+        elif name == "admin/overview":
+            if "start" in qs:
+                assert qs == {"start": ["2026-01-01"], "end": ["2026-01-03"]}
+            route.fulfill(json={"users": 18, "active": 9, "free": 12, "pro": 5, "business": 1,
+                                "new_users": 3, "open_tickets": 1, "open_inquiries": 1,
+                                "recent": [
+                                    {"name": "QA Member", "created_at": "2026-01-03T10:00:00Z"},
+                                    {"name": "Sam Taylor", "created_at": "2026-01-03T09:00:00Z"},
+                                    {"name": "Jamie Rao", "created_at": "2026-01-02T11:00:00Z"},
+                                ],
+                                "growth": [{"date": "2026-01-02", "count": 1},
+                                           {"date": "2026-01-03", "count": 2}]})
         elif name == "admin/analytics":
             route.fulfill(json={
                 "dau": 14,
@@ -807,7 +889,17 @@ def check(browser, navigation_only=False):
                 "indexing": {"success": 120, "failed": 4},
                 "latency_ms": {"p50": 380, "p95": 940},
             })
+        elif name == "tickets":
+            if req.method == "POST":
+                tickets_state.append(dict(req.post_data_json, id="t2", status="open", priority="normal", created_at="2026-01-03T10:00:00Z"))
+            route.fulfill(json={"items": tickets_state})
+        elif name == "admin/announcements":
+            if req.method == "POST":
+                announcements.append(dict(req.post_data_json, id="a1", status="Published"))
+            route.fulfill(json={"items": announcements})
         elif name == "admin/tickets" and req.method == "GET":
+            tickets_state[0].update(user_email="sample+ticket@example.org", category="PDF upload")
+            tickets_state[0].setdefault("priority", "normal")
             st = qs.get("status", ["all"])[0]
             items = tickets_state if st == "all" else [t for t in tickets_state if t["status"] == st]
             route.fulfill(json={"items": items})
@@ -819,21 +911,25 @@ def check(browser, navigation_only=False):
         elif name == "admin/platform/settings" and req.method == "PATCH":
             platform_state.update(req.post_data_json)
             route.fulfill(json=platform_state)
-        elif name == "admin/subscription-matrix":
-            route.fulfill(json={
-                "note": "Proposal Only · Not Enforced in billing or quotas.",
-                "plans": [
-                    {"name": "Free", "price_display": "₹0", "monthly_documents": 10, "monthly_questions": 5, "max_mb": 10, "features": ["Core Q&A"]},
-                    {"name": "Pro", "price_display": "₹499", "monthly_documents": 50, "monthly_questions": 200, "max_mb": 50, "features": ["Study Center", "Intelligence"]},
-                ],
-            })
-        elif name == "admin/users/u1/temp-pro" and req.method == "PATCH":
-            days = req.post_data_json["days"]
-            user["temp_pro_until"] = "2026-02-01T00:00:00Z"
-            route.fulfill(json={"ok": True, "days": days})
-        elif name == "admin/users/u1/suspend" and req.method == "PATCH":
+        elif name == "admin/plans":
+            route.fulfill(json={"enforced": False, "items": [
+                {"plan": "Free", "price": 0, "documents": 10, "pages": 100, "features": [], "trial_days": 7},
+                {"plan": "Pro", "price": 2499, "documents": 100, "pages": 300, "features": ["branding"], "trial_days": 7},
+                {"plan": "Business", "price": 20000, "documents": 1000, "pages": None, "features": ["branding"], "trial_days": 7},
+            ]})
+        elif name == "admin/subscriptions":
+            route.fulfill(json={"items": [], "more": False})
+        elif name in {"admin/users/u1/revoke-sessions", "admin/users/u1/password-reset"}:
+            assert req.method == "POST" and not req.post_data
+            account_actions.append(name)
+            route.fulfill(json={"ok": True})
+        elif name == "admin/users/u1/pro-temp" and req.method == "PATCH":
+            assert 1 <= req.post_data_json["days"] <= 365
+            user["pro_expires_at"] = "2026-02-01T00:00:00Z"
+            route.fulfill(json={"ok": True, "user": user})
+        elif name == "admin/users/u1/status" and req.method == "PATCH":
             user["suspended"] = bool(req.post_data_json["suspended"])
-            route.fulfill(json={"ok": True, "suspended": user["suspended"]})
+            route.fulfill(json={"ok": True, "user": user})
         elif navigation_only and name == "auth/logout":
             route.fulfill(json={"ok": True})
         elif name == "usage" and complimentary:
@@ -849,7 +945,10 @@ def check(browser, navigation_only=False):
             assert offset in (0, 20)
             items = [user] if query in ("", user["email"]) else []
             if offset:
-                items = [{**user, "name": "Paid", "plan": "Pro", "can_grant": False}]
+                items = [
+                    {**user, "id": "u2", "role": "admin", "name": "Paid", "plan": "Pro", "can_grant": False},
+                    {**user, "id": "self", "email": email, "name": "Self", "can_grant": False},
+                ]
             route.fulfill(json={"items": items, "more": not query and not offset})
         elif name == "admin/users/u1/pro" and req.method == "PATCH":
             enabled = not user["complimentary"]
@@ -874,11 +973,11 @@ def check(browser, navigation_only=False):
                 "id": "a",
                 "email": email,
                 "created_at": "2026-01-01T12:00:00Z",
-                "handled": False,
+                "handled": False, "name": "Test Applicant", "user_id": "u1", "status": "New",
             })
             route.fulfill(json={"ok": True})
         elif name == "admin/inquiries/a" and req.method == "PATCH":
-            assert req.post_data_json == {"handled": not inquiries[0]["handled"]}
+            assert req.post_data_json == {"status": "Under review", "response": "Reviewing your request."}
             inquiries[0].update(req.post_data_json)
             route.fulfill(json={"ok": True})
         elif name == "chat/a" and req.method == "PATCH":
@@ -891,14 +990,15 @@ def check(browser, navigation_only=False):
             threads.clear()
             route.fulfill(json={"ok": True})
         elif name == "documents/sample/pages/1":
-            page_requests.append(req.url)
             params = parse_qs(urlsplit(req.url).query)
-            assert params == {"format": ["image"]} or params == {
+            if params != {"format": ["thumbnail"]}:
+                page_requests.append(req.url)
+            assert params in ({"format": ["image"]}, {"format": ["thumbnail"]}) or params == {
                 "format": ["image"],
                 "chunk_id": ["chunk"],
                 "offset": ["5"],
                 "length": ["27"],
-            }
+            }, params
             with pymupdf.open() as pdf:
                 p = pdf.new_page()
                 p.insert_text((36, 50), "The box is beside the gate.")
@@ -989,12 +1089,32 @@ def check(browser, navigation_only=False):
     page.evaluate(
         "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
     )
-    expect(page.locator("h1")).to_have_text("Overview")
+    expect(page.locator("h1")).to_have_text("Dashboard")
+    expect(page.locator("#businessMetrics")).to_contain_text("Registered users")
+    expect(page.locator("#newAccounts")).to_contain_text("QA Member")
+    page.select_option("#rangeDays","custom")
+    page.fill("#rangeStart","2026-01-01")
+    page.fill("#rangeEnd","2026-01-03")
+    with page.expect_response("**/admin/overview?start=2026-01-01&end=2026-01-03"):
+        page.click("#businessRange button")
+    expect(page.locator("#businessMetrics progress")).to_have_count(5)
+    expect(page.locator("#recentActions")).to_contain_text("No activity yet.")
+    if os.getenv("CAPTURE_ADMIN_OVERVIEW"):
+        page.set_viewport_size({"width": 1440, "height": 1120})
+        page.screenshot(path=PUBLIC.parent / "docs/screenshots/admin-overview.png", caret="initial")
+        page.set_viewport_size({"width": 1280, "height": 720})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(page.locator("nav").get_by_text("Upload", exact=True)).to_have_count(0)
     # Phase 6: Dashboard + Notifications + Ctrl+K Command Palette
     switch_mode()
     expect(page.locator("h1")).to_contain_text("Welcome back")
     expect(page.locator("#resumeReading")).to_contain_text("Resume page 1")
+    expect(page.locator("#dashActivity")).to_contain_text("Saved Sample Study Notes")
+    expect(page.locator("#dashActivity")).to_contain_text("Sample.pdf")
+    page.click("#resumeStudy")
+    expect(page.locator("#studyPreview")).to_contain_text("Gate is on the north side.")
+    nav("Dashboard")
+    expect(page.locator("#resumeStudy")).to_be_visible()
     expect(page.locator("#notifBadge")).to_have_text("1")
     page.click("#notifButton")
     expect(page.locator("#notifMenu")).to_contain_text("Sample.pdf indexed")
@@ -1031,13 +1151,19 @@ def check(browser, navigation_only=False):
     expect(page.locator("#turns table th").first).to_have_text("Key")
     expect(page.locator("#turns article.assistant b").filter(has_text="Safe")).to_have_count(0)
     expect(page.locator("#turns article.assistant")).to_contain_text("<b>Safe</b>")
+    expect(page.locator("#turns [role=math] sup")).to_have_text("2")
+    expect(page.locator("#turns [role=math] sub")).to_have_text("12")
+    expect(page.locator("#turns [role=math]").nth(1)).to_contain_text("(1)⁄(2)")
+    expect(page.locator("#turns [role=math] i")).to_have_count(0)
+    expect(page.locator("#turns [role=math]").last).to_have_text("<i>Safe</i>")
+    expect(page.locator("#turns")).to_contain_text("Costs $5 to $10.")
     expect(page.locator(".latency-badge")).to_contain_text("1.4s")
     page.click("#pinCurrentChat")
     expect(page.locator("#pinCurrentChat")).to_contain_text("Unpin")
     page.get_by_role("button", name="Helpful answer", exact=True).click()
     expect(page.get_by_role("button", name="Helpful answer", exact=True)).to_have_class("is-active")
     page.get_by_role("button", name="☆ Save").click()
-    expect(page.get_by_role("button", name="★ Saved")).to_be_visible()
+    expect(page.get_by_role("button", name="★ Saved", exact=True)).to_be_visible()
     page.click("#savedAnswersBtn")
     expect(page.locator("#turns")).to_contain_text("DocuMind · Saved")
     page.click("#savedAnswersBtn")
@@ -1066,6 +1192,13 @@ def check(browser, navigation_only=False):
     expect(page.locator("#readerWorkspace")).to_have_class("reader-workspace split-60")
     page.click("#rotate")
     expect(page.locator("#page-image")).to_have_class("rot-90")
+    page.click("#text-mode")
+    expect(page.locator("#page-text")).to_have_text("The box is beside the gate.")
+    page.locator("#page-text").select_text()
+    page.locator('[data-excerpt="Ask"]').click()
+    expect(page.locator("#readerAskInput")).to_have_value('What does this mean? (page 1): "The box is beside the gate."')
+    page.click("#text-mode")
+    expect(page.locator("#page-image")).to_be_visible()
     page.fill("#docSearchInput", "gate")
     page.click("#docSearchForm button[type=submit]")
     expect(page.locator("#docSearchResults")).to_contain_text("beside the gate")
@@ -1195,6 +1328,8 @@ def check(browser, navigation_only=False):
     users.get_by_text("Next").click()
     expect(users).to_contain_text("Paid")
     expect(users.get_by_text("Grant Pro")).to_have_count(0)
+    expect(users.get_by_text("Revoke sessions")).to_have_count(0)
+    expect(users.get_by_text("Send password reset")).to_have_count(0)
     users.get_by_text("Previous").click()
     expect(users).to_contain_text(user["name"])
     page.fill("#userQuery", "missing")
@@ -1208,8 +1343,16 @@ def check(browser, navigation_only=False):
     page.once("dialog", lambda d: d.dismiss())
     users.get_by_text("Grant Pro").click()
     assert not grants
+    for label in ("Revoke sessions", "Send password reset"):
+        page.once("dialog", lambda d: d.dismiss())
+        users.get_by_text(label, exact=True).click()
+    assert not account_actions
     page.on("dialog", accept_action)
     try:
+        for label, notice in [("Revoke sessions", "Sessions revoked."), ("Send password reset", "Password reset requested.")]:
+            users.get_by_text(label, exact=True).click()
+            expect(page.locator("#notice")).to_have_text(notice)
+        assert account_actions == ["admin/users/u1/revoke-sessions", "admin/users/u1/password-reset"]
         users.get_by_text("Grant Pro").click()
         expect(users).to_contain_text("Complimentary")
         nav("Activity History")
@@ -1236,10 +1379,12 @@ def check(browser, navigation_only=False):
     expect(inbox).to_contain_text(email)
     expect(inbox.locator("p")).to_have_text(message)
     expect(inbox.locator("em, b")).to_have_count(0)
-    inbox.get_by_role("button", name="Mark handled").click()
-    expect(inbox.locator(".badge")).to_have_text("Handled")
-    inbox.get_by_role("button", name="Reopen").click()
-    expect(inbox.locator(".badge")).to_have_text("Open")
+    inbox.locator("summary").click()
+    inbox.locator("select").select_option("Under review")
+    inbox.locator("textarea").fill("Reviewing your request.")
+    page.once("dialog", lambda dialog: dialog.accept())
+    inbox.get_by_role("button", name="Notify applicant").click()
+    expect(inbox.locator(".badge")).to_have_text("Under review")
     nav("Switch to User Mode")
     nav("Plan")
     page.click("#choosePro")
@@ -1296,8 +1441,17 @@ def check(browser, navigation_only=False):
     expect(page.locator("#mindmapTree details").first).to_be_visible()
     expect(page.locator("#mindmapTree")).to_contain_text("Beside the gate")
     expect(page.locator("#studyDownloadMd")).to_be_visible()
+    page.select_option("#studyMode", "revision")
+    page.click("#studyGenBtn")
+    expect(page.locator("#studyGenOut")).to_contain_text("Where is the gate?")
+    with page.expect_download() as revision:
+        page.click("#studyDownloadMd")
+    assert "On the north side. (p. 1)" in revision.value.path().read_text(encoding="utf8")
     # Syllabus Mapper & PYQ Analyzer disclaimer
     page.locator('[data-study-tab="syllabus"]').click()
+    expect(page.locator("#sylref-sample")).to_have_count(0)
+    page.select_option("#syllabusDocId", "sample2")
+    expect(page.locator("#sylref-sample")).to_be_checked()
     page.click("#syllabusMapBtn")
     expect(page.locator("#syllabusMapOut")).to_contain_text("Covered")
     expect(page.locator("#syllabusMapOut")).to_contain_text("Partial")
@@ -1306,30 +1460,53 @@ def check(browser, navigation_only=False):
     expect(page.locator("#pyqForm")).to_contain_text("never guarantees future exam questions")
     expect(page.locator("#pyqOut")).to_contain_text("Gate Location")
     expect(page.locator("#pyqOut")).to_contain_text("High")
+    expect(page.locator("#pyqOut")).to_contain_text("Sample.pdf p. 1")
     # Mock Exam & Viva timer + submit
     page.locator('[data-study-tab="exams"]').click()
+    page.select_option("#examMode", "mcq")
     page.click("#examStartBtn")
     expect(page.locator("#examClock")).to_contain_text(":")
     page.locator("#ans-q1-0").check()
     page.click("#examSubmitBtn")
     expect(page.locator("#examScoreCard")).to_contain_text("100%")
     expect(page.locator("#examHistory")).to_contain_text("1/1 (100%)")
+    expect(page.locator("#examHistory")).to_contain_text("Average 100% · Best 100%")
+    page.select_option("#examMode", "viva")
+    page.click("#examStartBtn")
+    page.fill("#ans-q1", "Beside the gate")
+    page.click("#examSubmitBtn")
+    expect(page.locator("#examStage")).to_contain_text("1/1 · Keyword overlap.")
+    expect(page.locator("#examStage")).to_contain_text("The box is beside the gate. (p. 1)")
+    page.select_option("#examMode", "short")
+    page.click("#examStartBtn")
+    page.click("#examSubmitBtn")
+    expect(page.locator("#examStage")).to_contain_text("Time expired")
+    expect(page.locator("#examStartBtn")).to_be_visible()
     # Flashcards SM-2 flip/rate + Study Planner create/toggle
     page.locator('[data-study-tab="flashcards"]').click()
     expect(page.locator("#fcStage")).to_contain_text("Where is the box located?")
+    page.click("#fcGenBtn")
+    expect(page.locator("#notice")).to_contain_text("Existing cards keep their review dates")
     page.click("#fcFlipBtn")
     expect(page.locator("#fcStage")).to_contain_text("Beside the gate.")
     page.locator('[data-sm2-rating="5"]').click()
     expect(page.locator("#notice")).to_contain_text("2026-01-10")
     assert study_reviews and study_reviews[0]["rating"] == 5
     page.fill("#planSubject", "Computer Networks")
-    page.fill("#planDate", "2026-05-15")
+    page.fill("#planDate", "2099-05-15")
     page.fill("#planMinutes", "45")
     page.fill("#planTopics", "OSI Model, TCP/IP")
     page.click("#planCreateBtn")
     expect(page.locator("#planList")).to_contain_text("Computer Networks")
+    with page.expect_download() as calendar:
+        page.click(".plan-reminder button")
+    contents = calendar.value.path().read_text(encoding="utf8")
+    assert "DTSTART:20990514T180000" in contents and "TRIGGER:-PT10M" in contents
+    assert "DURATION:PT45M" in contents and "SUMMARY:Revise Computer Networks" in contents
     page.locator("#planList input[type='checkbox']").first.check()
     expect(page.locator("#planList")).to_contain_text("1 / 2 topics completed")
+    page.locator('[data-study-tab="overview"]').click()
+    expect(page.locator("#studyBody")).to_contain_text("Computer Networks · 45 min")
     # Phase 8: Intelligence Hub
     nav("Intelligence")
     expect(page.locator("#intelFormatStrip")).to_contain_text(".docx")
@@ -1337,76 +1514,131 @@ def check(browser, navigation_only=False):
     page.fill("#intelUrl", "https://example.org/article")
     page.click("#intelUrlBtn")
     expect(page.locator("#intelUrlOut")).to_contain_text("Webpage imported")
+    page.set_input_files("#intelFile", {"name": "notes.md", "mimeType": "text/markdown", "buffer": b"Hello"})
+    page.click("#intelUploadBtn")
+    expect(page.locator("#intelUploadOut")).to_contain_text("Already in your library")
+    expect(page.locator("#intelUploadOut")).to_contain_text("notes.md")
     # Entities & Equations + suggested prompts
     page.locator('[data-intel-tab="entities"]').click()
     expect(page.locator("#intelPromptsOut")).to_contain_text("Summarize the gate location.")
     page.click("#intelExtractBtn")
     expect(page.locator("#intelEntitiesOut")).to_contain_text("2026-01-01")
     expect(page.locator("#intelEntitiesOut")).to_contain_text("E = mc^2")
+    expect(page.locator("#intelEntitiesOut")).to_contain_text("Gate code — A-7")
+    expect(page.locator("#intelEntitiesOut")).to_contain_text("Only part")
+    page.locator("#intelPromptsOut button").first.click()
+    expect(page.locator("#doc")).to_have_value("sample")
+    expect(page.locator("#question")).to_have_value("Summarize the gate location.")
+    nav("Intelligence")
     # Compare & Conflicts
     page.locator('[data-intel-tab="compare"]').click()
     page.click("#intelMatrixBtn")
     expect(page.locator("#intelCompareOut")).to_contain_text("North gate")
+    expect(page.locator("#intelCompareOut")).to_contain_text("Gates.pptx · Slide 1")
     page.click("#intelConflictsBtn")
     expect(page.locator("#intelCompareOut")).to_contain_text("Contradictions (1)")
     expect(page.locator("#intelCompareOut")).to_contain_text("Agreements (1)")
     page.click("#intelCrossBtn")
-    expect(page.locator("#intelCompareOut")).to_contain_text("Synthesis")
+    expect(page.locator("#intelCompareOut")).to_contain_text("Gate location varies across documents")
     # Version Diff
     page.locator('[data-intel-tab="diff"]').click()
     page.click("#intelDiffBtn")
-    expect(page.locator("#intelDiffOut")).to_contain_text("Change ratio: 25%")
+    expect(page.locator("#intelDiffOut")).to_contain_text("Change ratio: 40%")
     expect(page.locator("#intelDiffOut")).to_contain_text("south gate")
     expect(page.locator("#intelDiffOut")).to_contain_text("3 unchanged")
     # Evaluation Dashboard
     page.locator('[data-intel-tab="evaluation"]').click()
     expect(page.locator("#intelBody")).to_contain_text("Historical Offline Benchmark")
     expect(page.locator("#intelBody")).to_contain_text("Full 104 / Holdout 56")
+    expect(page.locator("#intelBody")).to_contain_text("73/78 (93.6%)")
+    expect(page.locator("#intelBody")).to_contain_text("10/14 (71.4%)")
+    expect(page.locator("#intelBody")).to_contain_text("👍 12")
     expect(page.locator("#intelBody")).to_contain_text("10/10")
     expect(page.locator("#intelBody")).to_contain_text("15/15")
     expect(page.locator("#intelBody")).to_contain_text("420 ms")
     expect(page.locator("#intelBody")).to_contain_text("1150 ms")
+    expect(page.locator("#intelBody")).to_contain_text("2026-04-02")
+    expect(page.locator("#intelBody")).to_contain_text("2134")
+    expect(page.locator("#intelBody")).to_contain_text("Test retrieval")
+    expect(page.locator("#intelBody")).to_contain_text("Your feedback")
+    expect(page.locator("#intelBody")).to_contain_text("34 / 9")
+    expect(page.get_by_role("row").filter(has_text="Test retrieval").locator("td")).to_have_text(
+        ["Test retrieval", "75.0%", "85.1%", "69.2%"]
+    )
+    expect(page.locator("#intelBody")).to_contain_text("Synthetic benchmark for QA.")
     # Phase 9: Global banner + Workspaces collaboration
     expect(page.locator("#platformBanner")).to_contain_text("Scheduled maintenance")
     nav("Workspaces")
     page.get_by_role("button", name="Open", exact=True).click()
     expect(page.locator("#wsHeaderBadges")).to_contain_text("Operations")
     expect(page.locator("#wsCommentsList")).to_contain_text("@teammate@example.org")
+    expect(page.locator("#wsCommentsList .ws-inline-badge")).to_have_text("Sample.pdf")
     expect(page.locator("#wsActivityList")).to_contain_text("document.shared")
     expect(page.locator("#wsTransferPanel")).to_contain_text("Transfer Ownership")
+    page.locator("#wsSettings summary").click()
+    expect(page.locator("#wsUsage")).to_contain_text("8 page reads")
+    page.fill("#wsQuestion", "quartz")
+    page.select_option("#wsCollection", "Operations")
+    page.click("#wsSearch button")
+    expect(page.locator("#wsHits")).to_contain_text("A quartz specimen")
+    page.select_option("#wsCommentDoc", "sample")
+    page.select_option("#wsKind", "annotation")
+    page.fill("#wsCommentBody", "Review the table")
+    page.click("#wsCommentForm button[type=submit]")
+    expect(page.locator("#wsCommentsList")).to_contain_text("annotation · Page 1")
+    page.select_option("#wsKind", "comment")
+    page.select_option("#wsThread", "c1")
     page.fill("#wsCommentBody", "Looks good @teammate@example.org")
     page.click("#wsCommentForm button[type=submit]")
-    expect(page.locator("#wsCommentsList")).to_contain_text("Looks good")
+    expect(page.locator("#wsCommentsList article article")).to_contain_text("Looks good")
     page.select_option(".ws-role-select", "admin")
     expect(page.locator("#notice")).to_contain_text("admin")
     page.get_by_role("button", name="Approve", exact=True).click()
     expect(page.locator("#sharedDocs")).to_contain_text("approved")
+    nav("Help & Support")
+    page.fill("#newTicket input", "PDF rendering")
+    page.fill("#newTicket textarea", "The preview appears blank.")
+    page.click("#newTicket button")
+    expect(page.locator("#ticketsList")).to_contain_text("PDF rendering")
     # Phase 9: Admin Analytics, Support Tickets, Platform Management & Matrix
     switch_mode()
-    nav("Analytics")
+    nav("Plans & Subscriptions")
     expect(page.locator("#analyticsBody")).to_contain_text("14")
     expect(page.locator("#analyticsBody")).to_contain_text("82")
     expect(page.locator("#analyticsBody")).to_contain_text("Simulated (Test Mode)")
     expect(page.locator("#analyticsBody")).to_contain_text("Complimentary (Admin)")
     expect(page.locator("#analyticsBody")).to_contain_text("Paid (Live)")
-    expect(page.locator("#analyticsBody")).to_contain_text("380 ms")
-    expect(page.locator("#analyticsBody")).to_contain_text("940 ms")
+    expect(page.locator("#analyticsBody")).not_to_contain_text("Latency")
+    expect(page.locator("#analyticsBody")).not_to_contain_text("Indexing")
+    expect(page.locator("#adminMatrixCard")).to_contain_text("Proposal Only · Not Enforced")
+    expect(page.locator("#subscriptionMatrixBody")).to_contain_text("₹2,499")
     with page.expect_download() as analytics_dl:
         page.click("#exportAnalyticsCsv")
     assert "DAU" in analytics_dl.value.path().read_text(encoding="utf-8-sig")
     nav("Support Tickets")
     expect(page.locator("#ticketsList")).to_contain_text("Upload timeout on large scan")
-    page.locator(".admin-ticket-controls select").first.select_option("in_progress")
-    page.locator(".admin-ticket-controls textarea").first.fill("Investigating upload limit.")
-    page.locator(".admin-ticket-controls button").first.click()
-    expect(page.locator("#ticketsList")).to_contain_text("in progress")
-    nav("Platform")
-    expect(page.locator("#adminMatrixCard")).to_contain_text("Proposal Only · Not Enforced")
-    expect(page.locator("#subscriptionMatrixBody")).to_contain_text("₹499")
+    card = page.locator(".admin-ticket-card").filter(has_text="Upload timeout on large scan")
+    card.locator("select[name=status]").select_option("in_progress")
+    card.locator("select[name=priority]").select_option("high")
+    card.locator("textarea").fill("Investigating upload limit.")
+    page.once("dialog", lambda d: d.accept())
+    card.locator("button[type=submit]").click()
+    expect(card.locator(".badge")).to_have_text("In progress")
+    expect(card).to_contain_text("High priority")
+    nav("Announcements")
+    page.fill("#newsEditor input[name=title]", "Faster previews")
+    page.fill("#newsEditor textarea", "Try a PDF in the library.")
+    expect(page.locator("#newsEditor article")).to_contain_text("Faster previews")
+    page.select_option("#newsEditor select[name=action]", "publish")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#newsEditor button[type=submit]")
+    expect(page.locator("#newsList")).to_contain_text("Faster previews")
+    page.click("#platformSettingsPanel summary")
+    page.once("dialog", lambda d: d.accept())
     page.fill("#pmAnnouncement", "Updated platform announcement.")
-    page.fill("#pmUploadLimit", "40")
+    expect(page.locator("#pmUploadLimit, #pmMaintenance")).to_have_count(0)
     page.click("#platformSettingsForm button[type=submit]")
-    expect(page.locator("#pmStatus")).to_have_text("Settings saved.")
+    expect(page.locator("#pmStatus")).to_have_text("Announcement saved.")
     expect(page.locator("#platformBanner")).to_contain_text("Updated platform announcement.")
     page.click("#platformBanner button[aria-label='Dismiss announcement']")
     expect(page.locator("#platformBanner")).to_have_count(0)
@@ -1414,6 +1646,18 @@ def check(browser, navigation_only=False):
     assert page.evaluate("document.querySelectorAll('[style]').length === 0")
     assert not test_checkout_requests
     assert not billing_mutations
+    page.close()
+
+    # A regular account must hide cache data even if an older API includes it.
+    profile_state["role"] = "user"
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.route("**/*", serve)
+    page.add_init_script("sessionStorage.setItem('session', JSON.stringify({access_token:'fixture'}))")
+    page.goto(BASE)
+    nav("Intelligence")
+    page.locator('[data-intel-tab="evaluation"]').click()
+    expect(page.locator("#intelBody")).to_contain_text("Your feedback")
+    expect(page.locator("#intelBody")).not_to_contain_text("Cache")
     page.close()
 
 
@@ -1430,5 +1674,5 @@ if __name__ == "__main__":
             check(browser)
         browser.close()
     print("PASS navigation and themes" if args.navigation_only else
-        "PASS password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
+        "PASS Study Center, password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
     )

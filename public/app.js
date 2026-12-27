@@ -85,7 +85,7 @@ if (notifButton) {
 }
 if ($("notifReadAll")) {
   click("notifReadAll", async () => {
-    await api("notifications/read-all", "POST").catch(() => {});
+    await api("notifications/read-all", "POST");
     cachedNotifications = cachedNotifications.map((n) => ({ ...n, is_read: true, read_at: n.read_at || new Date().toISOString() }));
     unreadNotifCount = 0;
     renderNotifications();
@@ -158,19 +158,12 @@ let cmdSelectedIndex = 0;
 let cmdOptions = [];
 let cmdReturnFocus = null;
 let adminMode = false;
-const adminSections = [
-  "Overview",
-  "Users",
-  "Team Plan Inquiries",
-  "Activity History",
-  "Analytics",
-  "Support Tickets",
-  "Platform",
-];
+const adminSections = ["Dashboard", "Users", "Plans & Subscriptions",
+  "Team Plan Inquiries", "Support Tickets", "Announcements", "Activity History"];
 function navEntries() {
   if (adminMode && me?.role === "admin") {
     return [...adminSections.map(title => [title, () => admin(title)]),
-      ["Switch to User Mode", () => dashboard()]];
+      ["Switch to User Mode", exitAdmin]];
   }
   const entries = [
     ["Dashboard", () => dashboard()],
@@ -185,6 +178,7 @@ function navEntries() {
     ["Recent", () => recentView()],
     ["Trash", () => trashView()],
     ["Plan & usage", () => billing()],
+    ["Help & Support", () => supportCenter()],
   ];
 
   return entries;
@@ -510,6 +504,9 @@ async function refreshAvatar() {
 }
 function reset() {
   adminMode = false;
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith("documind-draft:") || key === "dm_admin_mask") sessionStorage.removeItem(key);
+  }
   $("accountMode").hidden = true;
   closeAccountMenu();
   closeNotifMenu();
@@ -832,6 +829,9 @@ async function boot() {
 }
 
 const NAV_ICONS = {
+  "Plans & Subscriptions": "M2 5h20v14H2zM2 10h20M5 15h5",
+  Announcements: "M3 9v6h5l12 5V4L8 9H3M6 15l2 6h4l-2-5",
+  "Support Tickets": "M4 13v-2a8 8 0 0 1 16 0v6a4 4 0 0 1-4 4h-4M4 12h4v6H4zM20 12h-4v6h4z",
   Overview: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   Users: "M3 20v-2a6 6 0 0 1 12 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4a4 4 0 0 1 0 7M17 13q5 1 5 7",
   "Team Plan Inquiries": "M2 5h20v14H2zM2 5l10 8 10-8",
@@ -852,6 +852,7 @@ const NAV_ICONS = {
   Recent: "M12 8v4l3 3M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
   Trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
   "Plan & usage": "M18 20V10M12 20V4M6 20v-6",
+  "Help & Support": "M4 13v-2a8 8 0 0 1 16 0v6a4 4 0 0 1-4 4h-4M4 12h4v6H4zM20 12h-4v6h4z",
   Admin: "M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z",
 };
 function navIconSvg(title) {
@@ -915,13 +916,17 @@ async function start() {
   $("accountMode").hidden = me.role !== "admin";
   click("accountMode", () => {
     closeAccountMenu();
-    return adminMode ? dashboard() : admin();
+    return adminMode ? exitAdmin() : admin();
   });
   renderNavigation(false);
   run(loadNotifications);
   run(refreshAvatar);
   run(loadPlatformBanner);
   await dashboard();
+}
+function exitAdmin() {
+  renderNavigation(false);
+  return dashboard();
 }
 function renderNavigation(isAdmin) {
   adminMode = isAdmin && me?.role === "admin";
@@ -981,6 +986,7 @@ function pct(value, max) {
   return Math.min(100, Math.round((Number(value || 0) * 100) / m));
 }
 async function dashboard() {
+  if (adminMode) renderNavigation(false);
   const firstName = (me?.name?.trim() || me?.email || "there").split(/\s+/)[0];
   show(
     "Dashboard",
@@ -1122,6 +1128,8 @@ async function dashboard() {
         <div class="row"><h2 class="m-0">Recent conversations</h2><button type="button" class="plain" id="dashAllChats">Open chat</button></div>
         <div id="dashRecChats"></div>
       </section>
+      <section class="panel"><h2>Recent activity</h2><div id="dashActivity"></div></section>
+      <section class="panel"><h2>Continue learning</h2><div id="dashStudy" role="status">Loading study progress…</div></section>
     </div>`;
   click("qaUpload", upload);
   click("qaChat", () => chat());
@@ -1172,6 +1180,47 @@ async function dashboard() {
       row.append(openBtn);
       chatsBox.append(row);
     }
+  }
+  const activity = $("dashActivity"), study = $("dashStudy");
+  const events = [
+    ...recDocs.map(d => [d.last_opened_at || d.created_at, (d.last_opened_at ? "Opened " : "Uploaded ") + d.filename]),
+    ...recChats.map(c => [c.updated_at, "Updated chat · " + (c.title || "Untitled chat")]),
+  ];
+  function drawActivity() {
+    activity.replaceChildren();
+    const recent = events.filter(([date]) => Number.isFinite(Date.parse(date)))
+      .sort(([a], [b]) => Date.parse(b) - Date.parse(a)).slice(0, 5);
+    if (!recent.length) activity.textContent = "Your reading, chats and study activity will appear here.";
+    for (const [date, label] of recent) {
+      const row = document.createElement("div");
+      row.className = "dash-list-item";
+      const item = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = label;
+      const time = document.createElement("small");
+      time.textContent = new Date(date).toLocaleString();
+      item.append(title, time);
+      row.append(item);
+      activity.append(row);
+    }
+  }
+  drawActivity();
+  try {
+    const overview = await api("study/overview");
+    if (active !== viewVersion || !study.isConnected) return;
+    const latest = overview.recent_materials?.[0];
+    for (const m of overview.recent_materials || []) events.push([m.created_at, "Saved " + m.title]);
+    drawActivity();
+    const label = document.createElement("p");
+    label.textContent = latest?.title || (overview.due_cards ? overview.due_cards + " flashcards due" : "Create your first study guide.");
+    const resume = document.createElement("button");
+    resume.id = "resumeStudy";
+    resume.type = "button";
+    resume.textContent = latest ? "Resume study" : overview.due_cards ? "Review flashcards" : "Create guide";
+    resume.onclick = () => run(() => studyCenter(latest ? "overview" : overview.due_cards ? "flashcards" : "notes", latest?.id), resume);
+    study.replaceChildren(label, resume);
+  } catch {
+    study.textContent = "Study progress is unavailable. Open Study Center to try again.";
   }
 }
 function stats(items) {
@@ -1497,7 +1546,21 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
     });
     return out;
   }
+  const previews = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      previews.unobserve(target);
+      api("documents/" + target.dataset.thumb + "/pages/1?format=thumbnail", "GET", null, true)
+        .then(response => response.blob()).then(blob => {
+          if (!target.isConnected) return;
+          const url = URL.createObjectURL(blob);
+          target.onload = target.onerror = () => URL.revokeObjectURL(url);
+          target.src = url;
+        }).catch(() => { target.hidden = true; });
+    }
+  });
   function draw() {
+    previews.disconnect();
     const matches = getMatches();
     const items = matches.slice(0, visible);
     list.className = libraryViewMode === "grid" && items.length ? "doc-grid" : "";
@@ -1523,6 +1586,8 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
           const star = !isTrash ? `<button type="button" class="star-btn ${d.is_favorite ? "is-fav" : ""}" id="fav${d.id}" aria-label="${d.is_favorite ? "Remove from favorites" : "Add to favorites"}" aria-pressed="${Boolean(d.is_favorite)}">${d.is_favorite ? "★" : "☆"}</button>` : "";
           return `<div class="item ${libraryViewMode === "grid" ? "" : "row"}">
             <div class="name">
+              ${libraryViewMode === "grid" && !isTrash && d.status === "ready" && (!d.source_format || d.source_format === "pdf")
+                ? `<img alt="" class="library-preview" data-thumb="${esc(d.id)}">` : ""}
               <div class="doc-card-head">
                 <div class="flex items-start gap-2 min-w-0">${chk}<strong>${esc(d.filename)}</strong></div>
                 ${star}
@@ -1533,7 +1598,7 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
               ${metaBadges ? `<div class="tag-row">${metaBadges}</div>` : ""}
               ${progress}${d.error ? "<p>" + esc(d.error) + "</p>" : ""}
             </div>
-            <div class="actions">${action}${isTrash ? "" : `<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button>`}</div>
+            <div class="actions">${!isTrash && d.needs_index ? `<button id="repair${d.id}">Index for chat</button>` : ""}${action}${isTrash ? "" : `<button id="r${d.id}">Rename</button><button class="danger" id="d${d.id}">Delete</button>`}</div>
           </div>`;
         })
         .join("") ||
@@ -1551,7 +1616,14 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
         firstNew?.querySelector("button")?.focus();
       });
     }
+    list.querySelectorAll("[data-thumb]").forEach(img => previews.observe(img));
     for (const d of items) {
+      if ($("repair" + d.id)) click("repair" + d.id, async () => {
+        await api("intelligence/reindex/" + encodeURIComponent(d.id), "POST");
+        invalidateLibrary();
+        notify("Document indexed for chat.");
+        if (list.isConnected) await reload();
+      });
       if ($("sel" + d.id)) {
         $("sel" + d.id).onchange = (e) => {
           if (e.target.checked) selectedIds.add(d.id);
@@ -1671,7 +1743,7 @@ async function upload() {
     "Library",
     `<div class="row"><h1>Upload PDFs</h1><button id="backToLib" type="button" class="plain">← Back to library</button></div>
      <form class="panel" id="fileform">
-       <p>${esc(u.name)} plan · up to ${u.max_pages} pages · ${u.max_mb} MB per upload</p>
+       <p>${esc(u.name)} plan · ${u.max_pages == null ? "Unlimited pages" : "up to " + u.max_pages + " pages"} · ${u.max_mb} MB per upload</p>
        <div id="dropZone" class="drop-zone">
          <p class="m-0"><strong>Drag &amp; drop one or more PDFs here</strong></p>
          <label for="upload" class="sub">Or choose files from your device (unlocked PDFs; English scans use OCR).</label>
@@ -1839,6 +1911,15 @@ function exports(text, name = "") {
     print();
   });
 }
+function showEvidence(node, status) {
+  const labels = {supported:"Supported by excerpts", partial:"Partial support", unsupported:"No matching evidence"};
+  if (!Object.hasOwn(labels,status)) return;
+  const badge = document.createElement("small");
+  badge.className = "badge";
+  badge.textContent = labels[status];
+  badge.title = "Estimated by comparing answer text with cited passages.";
+  node.append(badge);
+}
 function openCitation(ref) {
   openReader(
     { id: ref.document_id, filename: ref.document, page_count: ref.page },
@@ -1851,6 +1932,9 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
   const view = viewVersion;
   const docId = ref?.document_id || doc.id;
   const docName = ref?.document || doc.filename || "Document";
+  const format = ref?.source_format || doc.source_format;
+  const imported = format ? format !== "pdf" : /\.(docx|pptx|csv|xlsx|txt|md|png|jpe?g|html?)$/i.test(docName);
+  let textView = imported;
   const citedPage = ref?.page || null;
   let page = Math.max(1, Number(citedPage || startPage || doc.last_page || 1));
   let count = Math.max(page, Number(doc.page_count || page));
@@ -1887,6 +1971,7 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
          <div class="reader-body">
            <div role="status" id="page-state"></div>
            <img id="page-image" hidden alt="">
+           <article id="page-text" hidden tabindex="0" aria-label="Selectable page text"></article>
          </div>
          <div class="reader-bar reader-controls">
            <button id="prev" type="button" aria-label="Previous page">←</button>
@@ -1894,9 +1979,18 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
            <input id="jump-page" class="jump-input" type="number" min="1" aria-label="Jump to page" placeholder="#">
            <button id="next" type="button" aria-label="Next page">→</button>
            <button id="cited" type="button" ${citedPage ? "" : "hidden"}>Cited page</button>
+           <button id="text-mode" type="button" ${imported ? "hidden" : ""}>Select text</button>
            <button id="zoom" type="button" aria-pressed="false">Zoom</button>
            <button id="rotate" type="button" aria-label="Rotate page 90 degrees">Rotate 90°</button>
            <button id="save-page" type="button">Save PDF page</button>
+         </div>
+         <div id="passage-actions" class="actions" hidden>
+           <small>Select text above, then choose an action.</small>
+           <button type="button" data-excerpt="Explain">Explain</button>
+           <button type="button" data-excerpt="Summarize">Summarize</button>
+           <button type="button" data-excerpt="Translate">Translate</button>
+           <button type="button" data-excerpt="Ask">Ask</button>
+           <button type="button" data-excerpt="Save">Save passage</button>
          </div>
          ${ref?.snippet ? '<details><summary>Quoted passage</summary><span></span></details>' : ""}
        </div>
@@ -2013,7 +2107,45 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
     }
     return "documents/" + docId + "/pages/" + n + "?" + params;
   }
+  const pageText = dialog.querySelector("#page-text");
+  const textToggle = dialog.querySelector("#text-mode");
+  const passageActions = dialog.querySelector("#passage-actions");
+  let selection = "";
+  const capture = () => {
+    const sel = window.getSelection();
+    if (sel?.rangeCount && pageText.contains(sel.anchorNode) && pageText.contains(sel.focusNode)) {
+      selection = sel.toString().trim().slice(0, 1900);
+    }
+  };
+  pageText.onmouseup = pageText.onkeyup = capture;
+  for (const button of passageActions.querySelectorAll("button")) {
+    button.onpointerdown = capture;
+    button.onclick = () => {
+      if (!selection) { state.textContent = "Select a passage from this page first."; return; }
+      const action = button.dataset.excerpt;
+      const pane = action === "Save" ? "notes" : "chat";
+      dialog.querySelector('[data-mobile-pane="' + pane + '"]').click();
+      if (action === "Save") {
+        dialog.querySelector("#annKind").value = "saved_passage";
+        dialog.querySelector("#annContent").value = selection;
+        dialog.querySelector("#annContent").focus();
+      } else {
+        const input = dialog.querySelector("#readerAskInput");
+        const prefix = action === "Translate" ? "Translate into " + (me.preferences?.language || "English")
+          : action === "Ask" ? "What does this mean?" : action;
+        input.value = prefix + " (page " + page + '): "' + selection.slice(0,1050) + '"';
+        input.focus();
+        input.select();
+      }
+    };
+  }
+  textToggle.onclick = () => { textView = !textView; load(page); };
+  if (imported) {
+    dialog.querySelector('[data-mobile-pane="pdf"]').textContent = "Text";
+    for (const id of ["zoom","rotate","save-page"]) dialog.querySelector("#" + id).hidden = true;
+  }
   function buttons(busy) {
+    textToggle.disabled = busy;
     dialog.querySelector("#prev").disabled = busy || page <= 1;
     dialog.querySelector("#next").disabled = busy || page >= count;
     dialog.querySelector("#cited").disabled = busy || !citedPage || page === citedPage;
@@ -2027,7 +2159,40 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
   async function load(n) {
     n = Math.max(1, Math.min(count, Number(n) || 1));
     buttons(true);
+    selection = "";
+    pageText.hidden = true;
+    passageActions.hidden = true;
+    textToggle.textContent = textView ? "Show PDF" : "Select text";
     state.textContent = "Opening page " + n + "…";
+    if (textView) {
+      image.hidden = true;
+      try {
+        const result = await api("intelligence/pages/" + encodeURIComponent(docId) + "/" + n);
+        if (!dialog.open || view !== viewVersion) return;
+        const content = result.content || "";
+        const quote = ref?.page === n ? ref.snippet : "";
+        const pos = quote ? content.indexOf(quote) : -1;
+        pageText.textContent = content;
+        if (pos >= 0) {
+          const mark = document.createElement("mark");
+          mark.textContent = quote;
+          pageText.replaceChildren(content.slice(0,pos), mark, content.slice(pos+quote.length));
+        }
+        page = n;
+        count = Number(result.page_count) || count;
+        dialog.querySelector("#page-number").textContent = sourcePosition(result.source_format || format, page) + " / " + count;
+        dialog.querySelector("#jump-page").value = String(page);
+        dialog.querySelector("#jump-page").max = String(count);
+        dialog.querySelector("#annPage").value = String(page);
+        pageText.hidden = passageActions.hidden = false;
+        pageText.parentNode.scrollTo(0,0);
+        pageText.querySelector("mark")?.scrollIntoView({block:"center"});
+        state.textContent = content ? "" : "No extracted text on this page.";
+        persistOpen(page);
+      } catch (error) { state.textContent = error.message; }
+      finally { buttons(false); }
+      return;
+    }
     let settled = false;
     const isCited = Boolean(ref && n === ref.page);
     const preview = isCited && setTimeout(async () => {
@@ -2144,7 +2309,7 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
         page_number,
         kind,
         content,
-        quote: kind === "saved_passage" && ref?.snippet ? ref.snippet.slice(0, 1900) : "",
+        quote: kind === "saved_passage" ? content.slice(0, 1900) : "",
       });
       dialog.querySelector("#annContent").value = "";
       await loadAnnotations();
@@ -2190,9 +2355,12 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
     dialog.close();
     run(() => chat(docId, miniCid));
   };
+  let readerSending = false;
   async function askInReader(questionText) {
+    if (readerSending) return;
     const q = questionText.trim();
     if (!q) return;
+    readerSending = true;
     const log = dialog.querySelector("#readerChatLog");
     if (log.querySelector("p.sub")) log.replaceChildren();
     const userEl = document.createElement("div");
@@ -2231,17 +2399,23 @@ function openReader(doc, ref = null, startPage = 1, initialSideTab = "chat") {
             ansEl.textContent = text;
           }
           if (event.conversation_id) miniCid = event.conversation_id;
-          if (Array.isArray(event.citations) && text) renderMarkdownSafe(ansEl, text, event.citations);
+          if (Array.isArray(event.citations) && text) {
+            renderMarkdownSafe(ansEl, text, event.citations);
+            showEvidence(ansEl, event.evidence_status);
+          }
         }
       }
       if (!text) ansEl.textContent = "No answer returned.";
     } catch (err) {
       ansEl.textContent = err.message;
       limitPrompt(err);
+    } finally {
+      readerSending = false;
     }
   }
   dialog.querySelector("#readerAskForm").onsubmit = (e) => {
     e.preventDefault();
+    if (readerSending) return;
     const input = dialog.querySelector("#readerAskInput");
     const q = input.value.trim();
     if (!q) return;
@@ -2305,7 +2479,9 @@ function cite(ref, label) {
   button.className = "citation";
   button.setAttribute(
     "aria-label",
-    "View highlighted PDF page " + ref.page + " in " + ref.document,
+    ref.source_format && ref.source_format !== "pdf"
+      ? "View " + intelFormatCitation(ref)
+      : "View highlighted PDF page " + ref.page + " in " + ref.document,
   );
   button.textContent = label;
   button.onclick = () => openCitation(ref);
@@ -2404,11 +2580,37 @@ async function translateQuote(el, text, language, refs = []) {
   }
 }
 
+function appendFormula(parent, expression) {
+  const formula = document.createElement("span");
+  formula.setAttribute("role", "math");
+  formula.setAttribute("aria-label", expression);
+  formula.className = "font-serif";
+  const symbols = new Map(Object.entries({
+    alpha: "α", beta: "β", gamma: "γ", delta: "δ", pi: "π", theta: "θ", sigma: "σ",
+    sum: "∑", int: "∫", times: "×", div: "÷", cdot: "·", leq: "≤", geq: "≥", infty: "∞",
+  }));
+  const plain = expression.replace(/\\([a-z]+)\b/g, (raw, word) => symbols.get(word) || raw)
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)⁄($2)")
+    .replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+  let start = 0;
+  for (const match of plain.matchAll(/([\^_])(?:\{([^{}]+)\}|([a-zA-Z0-9]))/g)) {
+    const script = document.createElement(match[1] === "^" ? "sup" : "sub");
+    script.textContent = match[2] || match[3];
+    formula.append(plain.slice(start, match.index), script);
+    start = match.index + match[0].length;
+  }
+  formula.append(plain.slice(start));
+  parent.append(formula);
+}
 function appendInlineSafe(parent, text, refs = []) {
-  const tokens = String(text ?? "").split(/(\[\d{1,2}\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
+  // Require a tight closing delimiter so prices such as "$5 to $10" stay literal.
+  const tokens = String(text ?? "").split(/(\$\$[^$\n]+\$\$|(?<![\\$])\$(?!\s)[^$\n]+(?<!\s)\$(?![\d$])|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|\[\d{1,2}\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   for (const part of tokens) {
     if (!part) continue;
-    if (/^\[\d{1,2}\]$/.test(part)) {
+    if (/^(?:\$\$[^$\n]+\$\$|\$(?!\s)[^$\n]+(?<!\s)\$|\\\(.+\\\)|\\\[.+\\\])$/.test(part)) {
+      const edge = part.startsWith("$") && !part.startsWith("$$") ? 1 : 2;
+      appendFormula(parent, part.slice(edge, -edge));
+    } else if (/^\[\d{1,2}\]$/.test(part)) {
       const ref = refs.find((r) => "[" + r.number + "]" === part);
       parent.append(ref?.chunk_id ? cite(ref, part) : document.createTextNode(part));
     } else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) {
@@ -2526,7 +2728,7 @@ function renderMarkdownSafe(el, text, refs = []) {
   }
 }
 function draftKey(cid, did) {
-  return "documind-draft:" + (cid || "new") + ":" + (did || "all");
+  return "documind-draft:" + me.id + ":" + (cid || "new") + ":" + (did || "all");
 }
 async function chat(
   did = "",
@@ -2909,7 +3111,7 @@ async function chat(
           [selected || { id: next, document_id: did || null, title: committed.title || question.slice(0, 70) },
             ...cachedThreads.filter((t) => t.id !== next)],
           [...messages, { role: "user", content: question },
-            { id: committed.message_id || null, role: "assistant", content: text, citations: committed.citations, latency_ms: committed.latency_ms ?? latencyMs }],
+            { id: committed.message_id || null, role: "assistant", content: text, citations: committed.citations, evidence_status: committed.evidence_status, latency_ms: committed.latency_ms ?? latencyMs }],
         ] : null;
         await chat(did, next, suggestions, language, beginner, translateLatestFlag, questionLanguage, input, savedTurn);
       }
@@ -2935,18 +3137,19 @@ async function chat(
       md.className = "md-body";
       renderMarkdownSafe(md, m.content, refs);
       el.append(md);
+      showEvidence(el, m.evidence_status);
     } else {
       el.append(document.createElement("br"), document.createTextNode(m.content));
     }
     report += "## " + m.role + "\n\n" + m.content + "\n\n";
     for (const ref of refs) {
-      const label = "[" + ref.number + "] " + ref.document + " · p. " + ref.page;
+      const label = "[" + ref.number + "] " + intelFormatCitation(ref);
       const block = document.createElement("details");
       const heading = document.createElement("summary");
       heading.textContent = label;
       block.append(heading, document.createTextNode(ref.snippet));
       if (ref.chunk_id && ref.document_id) {
-        block.append(document.createElement("br"), cite(ref, "View highlighted page ↗"));
+        block.append(document.createElement("br"), cite(ref, ref.source_format && ref.source_format !== "pdf" ? "View source ↗" : "View highlighted page ↗"));
       }
       el.append(block);
       report += label + "\n" + ref.snippet + "\n\n";
@@ -3581,7 +3784,7 @@ async function billing() {
  <h2>Plans</h2>
  <div class="stats plan-cards">${plans.map((p) => `<div class="stat">
    <b>${esc(p.name === "Team" ? "Business" : p.name)}</b>
-   <small>${p.name === "Team" ? "₹20,000 / month · 1,000 PDFs per month · Unlimited pages. Need more? Contact team or request admin." : p.name === "Pro" ? "₹2,499 / month · " + p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${p.name === u.name ? " · Current plan" : ""}</small>
+   <small>${p.name === "Team" ? "₹20,000 / month · 1,000 PDFs per month · Unlimited pages. Need more? Contact team or request admin." : p.name === "Pro" ? "₹2,499 / month · " + p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : p.active ? p.monthly_documents + " PDFs per month · " + p.max_pages + " pages each" : "Coming soon"}${(p.name === "Team" ? "Business" : p.name) === u.name ? " · Current plan" : ""}</small>
    ${p.name === "Pro" && !s.status && !complimentary ? '<button id="choosePro" class="primary">Choose Pro</button>' : ""}
    ${p.name === "Team" ? '<button id="contactTeam">Choose Business</button>' : ""}
  </div>`).join("")}</div>
@@ -3608,7 +3811,7 @@ async function billing() {
     billing();
   });
   if (complimentary) {
-    $("billing").textContent = "Your administrator has granted you complimentary Pro access.";
+    $("billing").textContent = `Your administrator has granted you complimentary ${u.name === "Business" ? "Business" : "Pro"} access.`;
   } else if (!s.status && !billing_enabled) {
     $("billing").textContent = "";
   } else if (!s.status) {
@@ -4240,10 +4443,67 @@ function downloadCsv(filename, headers, rows) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-async function admin(section = "Overview") {
+function renderBusinessOverview(initial) {
+  const formEl = $("businessRange");
+  const box = $("businessMetrics");
+  const accounts = $("newAccounts");
+  const activity = $("recentActions");
+  const range = $("rangeDays");
+  const start = $("rangeStart"), end = $("rangeEnd");
+  const bar = (label, value, total) => `<div class="business-bar">
+    <span>${esc(label)}</span>
+    <progress aria-label="${esc(label)}" value="${Number(value)}" max="${Math.max(1,total)}"></progress>
+    <b>${Number(value)}</b></div>`;
+  function draw(data) {
+    if (!box.isConnected) return;
+    const growth = data.growth || [];
+    const peak = Math.max(1,...growth.map(row => Number(row.count)));
+    box.innerHTML = stats([["Registered users", data.users], ["Last active in period", data.active],
+      ["New registrations", data.new_users], ["Open inquiries", data.open_inquiries],
+      ["Open tickets", data.open_tickets]]) +
+      `<div class="business-grid">
+        <section class="panel"><h2>Registrations</h2>
+          <div class="business-trend">${growth.map(row => bar(row.date,row.count,peak)).join("") || "No registrations in this period."}</div>
+        </section>
+        <section class="panel"><h2>Current plans</h2>
+          ${bar("Free",data.free,data.users)}${bar("Pro",data.pro,data.users)}${bar("Business",data.business,data.users)}
+        </section>
+      </div>`;
+    accounts.replaceChildren();
+    for (const item of data.recent || []) {
+      const p = document.createElement("p");
+      p.textContent = (item.name || "Member") + " · " + new Date(item.created_at).toISOString().slice(0, 10);
+      accounts.append(p);
+    }
+    if (!accounts.childElementCount) accounts.textContent = "No new accounts in this period.";
+  }
+  draw(initial);
+  range.onchange = () => {
+    for (const input of [start,end]) input.disabled = input.parentElement.hidden = range.value !== "custom";
+  };
+  form("businessRange", async () => {
+    if (range.value === "custom" && end.value < start.value) return notify("Choose an end date on or after the start.");
+    const params = range.value === "custom" ? {start:start.value,end:end.value} : {days:range.value};
+    draw(await api("admin/overview?" + new URLSearchParams(params)));
+  });
+  run(async () => {
+    try {
+      const {items} = await api("admin/audit?offset=0");
+      if (!activity.isConnected) return;
+      for (const entry of items.slice(0,4)) {
+        const p = document.createElement("p");
+        p.textContent = entry.action.replaceAll(".", " ") + " · " + new Date(entry.created_at).toISOString().slice(0, 10);
+        activity.append(p);
+      }
+      if (!items.length) activity.textContent = "No activity yet.";
+    } catch { activity.textContent = "Could not load recent activity."; }
+  });
+}
+
+async function admin(section = "Dashboard") {
   if (me?.role !== "admin" || !adminSections.includes(section)) return;
   const view = ++viewVersion;
-  const data = await api("admin");
+  const data = section === "Dashboard" ? await api("admin/overview?days=30") : {};
   if (view !== viewVersion || me?.role !== "admin") return;
   if (!adminMode) renderNavigation(true);
   const openCount = Number(data.open_inquiries || 0);
@@ -4253,19 +4513,24 @@ async function admin(section = "Overview") {
   const onAuditRows = rows => { latestAudit = rows; };
   show(section, `<div class="row">
     <div><span class="eyebrow">Admin Panel</span><h1>${esc(section)}</h1></div>
-    <label><input type="checkbox" id="maskEmailsToggle" class="w-auto" ${maskEmails ? "checked" : ""}> Mask email fields</label>
+    <label ${["Dashboard", "Announcements", "Plans & Subscriptions"].includes(section) ? "hidden" : ""}><input type="checkbox" id="maskEmailsToggle" class="w-auto" ${maskEmails ? "checked" : ""}> Mask email fields</label>
     </div>
     <section id="adminOverview">
-      ${stats([["Registered users", Number(data.users || 0)], ["Open inquiries", openCount]])}
-      <div class="panel"><h2>Manage DocuMind</h2>
-      <div class="actions">
-        <button id="manageUsers">Manage users</button>
-        <button id="manageRequests">Review inquiries</button>
-        <button id="reviewHistory">View activity</button>
-        <button id="manageAnalytics">Analytics</button>
-        <button id="manageTickets">Support tickets</button>
-        <button id="managePlatform">Platform settings</button>
-      </div></div>
+      <form class="actions" id="businessRange">
+        <label>Reporting period (UTC)<select id="rangeDays">
+          <option value="1">Today</option><option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option>
+          <option value="custom">Custom dates</option></select></label>
+        <label hidden>From<input type="date" id="rangeStart" disabled required></label>
+        <label hidden>Through<input type="date" id="rangeEnd" disabled required></label>
+        <button type="submit">Apply</button>
+      </form>
+      <div id="businessMetrics" aria-live="polite"></div>
+      <div class="actions"><button id="manageUsers">Manage users</button>
+        <button id="manageRequests">Review inquiries</button><button id="manageTickets">Support tickets</button></div>
+      <div class="business-grid"><section class="panel"><h2>Recent registrations</h2><div id="newAccounts"></div></section>
+      <section class="panel"><h2>Recent activity</h2><div id="recentActions"></div>
+        <button id="reviewHistory" class="plain">View activity history</button></section></div>
     </section>
     <section id="adminUsers"><h2>User directory</h2>
         <form id="userSearch">
@@ -4274,42 +4539,59 @@ async function admin(section = "Overview") {
             <input type="search" id="userQuery" maxlength="320">
             <button type="submit">Search</button>
           </div>
+          <details><summary>Filter and sort</summary><div class="business-grid">
+            <label>Plan<select name="plan"><option value="">All plans</option><option>Free</option><option>Pro</option><option>Business</option></select></label>
+            <label>Status<select name="status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option></select></label>
+            <label>Email<select name="verified"><option value="">All</option><option value="true">Verified</option><option value="false">Unverified</option></select></label>
+            <label>Sort by<select name="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option><option value="last_active">Last active</option><option value="email">Email</option><option value="status">Status</option><option value="plan">Plan</option></select></label>
+            <label>Registered from<input type="date" name="registered_from"></label>
+            <label>Registered through<input type="date" name="registered_to"></label>
+            <button type="submit">Apply filters</button>
+          </div></details>
         </form>
         <div id="users" aria-live="polite"></div></section>
     <section id="adminInquiries"><h2>Team Plan Inquiries <span class="badge" id="openInquiryCount">${openCount} open</span></h2>
-        <div class="actions">
+        <form id="inquirySearch" class="actions">
+          <label>Search inquiries<input type="search" id="inquiryQuery" maxlength="320"></label>
           <label for="inquiryFilter">Show</label>
           <select id="inquiryFilter">
             <option value="open" selected>Open</option>
             <option value="handled">Handled</option>
             <option value="all">All</option>
+            ${inquiryStates.map(s => `<option>${s}</option>`).join("")}
           </select>
-        </div>
+          <button type="submit">Search</button>
+        </form>
         <div id="inquiries" aria-live="polite">Loading inquiries…</div></section>
-    <section id="adminAudit"><div class="row"><h2>Admin audit log</h2><button id="exportAuditCsv">Export Audit CSV ↓</button></div><div id="auditLog" aria-live="polite">Loading audit log…</div></section>
+    <section id="adminAudit"><div class="row"><h2>Admin audit log</h2><button id="exportAuditCsv">Export Audit CSV ↓</button></div><form class="actions" id="auditSearch">
+      <label>Search activity<input id="auditQ" type="search" maxlength="200" placeholder="Action, email or ID"></label>
+      <label>From (UTC)<input type="date" id="auditFrom"></label>
+      <label>Through (UTC)<input type="date" id="auditTo"></label>
+      <button type="submit">Filter activity</button>
+      </form><div id="auditLog" aria-live="polite">Loading audit log…</div></section>
     <section id="adminAnalytics">
-      <div class="row"><h2>Platform Analytics</h2><button id="exportAnalyticsCsv">Export Analytics CSV ↓</button></div>
+      <div class="row"><h2>Membership trends</h2><button id="exportAnalyticsCsv">Export Analytics CSV ↓</button></div>
       <div id="analyticsBody" aria-live="polite">Loading analytics…</div>
     </section>
     <section id="adminTickets">
-      <div class="row"><h2>Support Tickets</h2>
-        <div class="actions">
-          <label for="ticketStatusFilter" class="m-0">Status</label>
-          <select id="ticketStatusFilter" class="w-auto">
-            <option value="all">All</option>
-            <option value="open">Open</option>
-            <option value="in_progress">In progress</option>
-            <option value="resolved">Resolved</option>
-          </select>
-        </div>
-      </div>
+      <h2>Support Tickets</h2>
+      <form id="ticketSearch" class="actions panel">
+        <label>Search tickets<input name="q" type="search" placeholder="Subject, email or ticket ID" maxlength="200"></label>
+        <label>Status<select name="status" id="ticketStatusFilter"><option value="all">All statuses</option>${supportOptions(supportStatuses)}</select></label>
+        <label>Priority<select name="priority" id="ticketPriorityFilter"><option value="all">All priorities</option>${supportOptions(supportPriorities)}</select></label>
+        <button type="submit">Search tickets</button>
+      </form>
       <div id="ticketsList" aria-live="polite">Loading tickets…</div>
     </section>
     <section id="adminPlatform">
-      <div class="panel" id="platformSettingsPanel">
-        <h2>Platform Management</h2>
-        <div id="platformSettingsBody" aria-live="polite">Loading platform settings…</div>
-      </div>
+      <form class="panel" id="newsEditor"></form>
+      <h2>Announcement history</h2>
+      <div id="newsList" aria-live="polite"></div>
+      <details class="panel" id="platformSettingsPanel">
+        <summary>Site-wide banner</summary>
+        <div id="platformSettingsBody" aria-live="polite">Loading banner…</div>
+      </details>
+    </section><section id="adminPlans">
       <div class="panel" id="adminMatrixCard">
         <div class="row">
           <h2>Proposed Plan Matrix</h2>
@@ -4318,53 +4600,52 @@ async function admin(section = "Overview") {
         <div id="subscriptionMatrixBody" aria-live="polite">Loading plan matrix…</div>
       </div>
     </section>`);
-  const sectionIds = [
-    "adminOverview",
-    "adminUsers",
-    "adminInquiries",
-    "adminAudit",
-    "adminAnalytics",
-    "adminTickets",
-    "adminPlatform",
-  ];
-  sectionIds.forEach((id, index) => {
-    $(id).hidden = adminSections[index] !== section;
-  });
-  ["manageUsers", "manageRequests", "reviewHistory", "manageAnalytics", "manageTickets", "managePlatform"].forEach((id, index) =>
-    click(id, () => admin(adminSections[index + 1])));
+  for (const [id, title] of Object.entries({
+    adminOverview:"Dashboard", adminUsers:"Users", adminAudit:"Activity History",
+    adminInquiries:"Team Plan Inquiries", adminAnalytics:"Plans & Subscriptions",
+    adminPlans:"Plans & Subscriptions", adminTickets:"Support Tickets", adminPlatform:"Announcements"
+  })) $(id).hidden = title !== section;
+  click("manageUsers", () => admin("Users"));
+  click("manageRequests", () => admin("Team Plan Inquiries"));
+  click("manageTickets", () => admin("Support Tickets"));
+  click("reviewHistory", () => admin("Activity History"));
+  if (section === "Dashboard") renderBusinessOverview(data);
   const refresh = () => {
     if (section === "Users") return listUsers(0, $("userQuery").value.trim(), maskEmails, onAuditRows);
     if (section === "Team Plan Inquiries") return listInquiries(0, $("inquiryFilter").value, maskEmails);
     if (section === "Activity History") return listAudit(0, maskEmails, onAuditRows);
-    if (section === "Analytics") return loadAdminAnalytics(res => { latestAnalytics = res; });
-    if (section === "Support Tickets") return loadAdminTickets($("ticketStatusFilter").value, maskEmails);
-    if (section === "Platform") return Promise.all([loadPlatformSettings(), loadSubscriptionMatrix()]);
+    if (section === "Plans & Subscriptions") return Promise.all([loadAdminAnalytics(res => { latestAnalytics = res; }), loadSubscriptionMatrix(maskEmails)]);
+    if (section === "Support Tickets") return loadTickets(true, maskEmails);
+    if (section === "Announcements") {
+      editNews();
+      return Promise.all([listNews(),loadPlatformSettings()]);
+    }
   };
+  form("auditSearch", async () => {
+    if ($("auditFrom").value && $("auditTo").value && $("auditFrom").value > $("auditTo").value)
+      return notify("Choose an end date on or after the start date.");
+    await listAudit(0, maskEmails, onAuditRows);
+  });
   click("exportAuditCsv", () =>
     downloadCsv(
       "documind-admin-audit.csv",
-      ["Date", "Action", "Actor", "Target", "Reason"],
-      latestAudit.map((e) => [e.created_at, e.action, maskEmail(e.actor_email, maskEmails), maskEmail(e.details?.target_email, maskEmails), e.details?.reason || ""]),
+      ["Date", "Action", "Administrator", "Target", "Result"],
+      latestAudit.map((e) => [e.created_at, e.action, maskEmail(e.actor_email, maskEmails), e.details?.target_email ? maskEmail(e.details.target_email, maskEmails) : e.target || "—", e.result || "Completed"]),
     ),
   );
   click("exportAnalyticsCsv", () => {
     const a = latestAnalytics || {};
     const conv = a.conversions || a.conversion_breakdown || {};
-    const idx = a.indexing || {};
-    const lat = a.latency_ms || a.latency || {};
     downloadCsv(
       "documind-admin-analytics.csv",
       ["Metric", "Value"],
       [
-        ["DAU", a.dau ?? 0],
-        ["MAU", a.mau ?? 0],
+        ["DAU", a.active_users?.dau ?? a.dau ?? 0],
+        ["MAU", a.active_users?.mau ?? a.mau ?? 0],
         ["Conversions (simulated)", conv.simulated ?? a.simulated_conversions ?? 0],
         ["Conversions (complimentary)", conv.complimentary ?? a.complimentary_conversions ?? 0],
         ["Conversions (paid)", conv.paid ?? a.paid_conversions ?? 0],
-        ["Indexing succeeded", idx.success ?? idx.succeeded ?? a.indexing_success ?? 0],
-        ["Indexing failed", idx.failed ?? idx.fail ?? a.indexing_failed ?? 0],
-        ["Latency p50 (ms)", lat.p50 ?? a.latency_p50_ms ?? 0],
-        ["Latency p95 (ms)", lat.p95 ?? a.latency_p95_ms ?? 0],
+        ...Object.entries(a.features || {}),
       ],
     );
   });
@@ -4374,8 +4655,10 @@ async function admin(section = "Overview") {
     run(refresh);
   };
   form("userSearch", refresh);
+  form("inquirySearch", refresh);
   $("inquiryFilter").onchange = () => run(refresh);
-  $("ticketStatusFilter").onchange = () => run(refresh);
+  form("ticketSearch", refresh);
+  $("ticketPriorityFilter").onchange = $("ticketStatusFilter").onchange = () => run(refresh);
   await refresh();
 }
 async function listUsers(offset, query, mask = false, onAuditRows = null) {
@@ -4383,7 +4666,10 @@ async function listUsers(offset, query, mask = false, onAuditRows = null) {
   node.textContent = "Loading users…";
   $("userSearch").inert = true;
   try {
-    const params = new URLSearchParams({ offset, q: query });
+    const params = new URLSearchParams({ offset, q: query, details: true });
+    for (const [key, value] of new FormData($("userSearch"))) {
+      if (value) params.set(key, value);
+    }
     const { items, more } = await api("admin/users?" + params);
     if (!node.isConnected) return;
     if (offset && !items.length) return await listUsers(0, query, mask, onAuditRows);
@@ -4404,6 +4690,28 @@ async function listUsers(offset, query, mask = false, onAuditRows = null) {
         `${user.temp_pro_until ? " · Temp Pro until " + new Date(user.temp_pro_until).toLocaleDateString() : ""}` +
         ` · ${user.verified ? "Verified" : "Email unverified"}`;
       info.append(strong, emailDiv, meta);
+      const detail = document.createElement("details");
+      const date = v => v ? new Date(v).toLocaleDateString() : "—";
+      detail.innerHTML = `<summary>Account details</summary>
+        <p>Registered ${esc(date(user.created_at))} · Last active ${esc(date(user.last_active_at))}</p>
+        <p>This month · ${Number(user.documents || 0)} uploads · ${Number(user.questions || 0)} questions</p>
+        <p>Storage · ${esc(formatBytes(user.storage_bytes || 0))}</p>`;
+      const history = document.createElement("div");
+      detail.insertAdjacentHTML("beforeend", `<p>Access · ${!user.period_end ? "No expiry recorded" :
+        user.period_end.startsWith("9999") ? "Until revoked" : "Expires " + esc(date(user.period_end))}</p>
+        <button>Account activity</button>`);
+      detail.append(history);
+      const activity = detail.querySelector("button");
+      activity.onclick = () => run(async () => {
+        const {items} = await api("admin/audit?" + new URLSearchParams({q:user.id, offset:0}));
+        history.textContent = items.length ? "Recent administrative activity" : "No recorded account changes.";
+        for (const item of items) {
+          const line = document.createElement("div");
+          line.textContent = date(item.created_at) + " · " + item.action;
+          history.append(line);
+        }
+      }, activity);
+      info.append(detail);
       if (isSuspended) {
         const sBadge = document.createElement("span");
         sBadge.className = "badge failed ws-inline-badge";
@@ -4412,7 +4720,8 @@ async function listUsers(offset, query, mask = false, onAuditRows = null) {
       }
       const btnWrap = document.createElement("div");
       btnWrap.className = "actions";
-      if (user.complimentary || user.can_grant) {
+      const editable = user.role !== "admin" && user.id !== me.id && user.email !== me.email;
+      if (editable && user.plan !== "Business" && (user.complimentary || user.can_grant)) {
         const button = document.createElement("button");
         const action = user.complimentary ? "Revoke" : "Grant";
         button.textContent = action + " Pro";
@@ -4458,7 +4767,36 @@ async function listUsers(offset, query, mask = false, onAuditRows = null) {
         notify(`Granted ${days} day(s) of temporary Pro.`);
         if (card.isConnected) await listUsers(offset, query, mask, onAuditRows);
       }, tempBtn);
-      btnWrap.append(tempBtn);
+      if (editable && user.can_grant && !isSuspended) btnWrap.append(tempBtn);
+      if (editable && (user.can_grant || user.complimentary)) {
+        const controls = document.createElement("details");
+        controls.innerHTML = `<summary>Manage access</summary>
+          <form>
+            <label>Complimentary plan<select name="tier">
+              <option>Business</option><option ${user.plan === "Pro" ? "selected" : ""}>Pro</option>
+              ${user.complimentary ? '<option value="Free">Revoke premium access</option>' : ""}
+            </select></label>
+            <label>Access through (UTC)<input type="date" name="expires"></label>
+            <small>Leave blank for access until revoked. Choose a date within one year for a trial.</small>
+            <button type="submit">Apply access</button>
+          </form>`;
+        const editor = controls.querySelector("form");
+        editor.elements.tier.onchange = () => editor.elements.expires.disabled = editor.elements.tier.value === "Free";
+        editor.onsubmit = event => {
+          event.preventDefault();
+          const plan = editor.elements.tier.value;
+          const expires = plan === "Free" ? "" : editor.elements.expires.value;
+          const change = plan === "Free" ? "Revoke premium access" : `Grant ${plan} ${expires ? "through " + expires : "until revoked"}`;
+          if (!confirm(`${change} for ${shownEmail}? This replaces current complimentary access.`)) return;
+          run(async () => {
+            await api("admin/users/" + encodeURIComponent(user.id) + "/access", "PATCH",
+              {plan, expected:user.plan, expires:expires || null});
+            notify("Access updated.");
+            if (card.isConnected) await listUsers(offset, query, mask, onAuditRows);
+          },editor.querySelector("button"));
+        };
+        btnWrap.append(controls);
+      }
       const suspBtn = document.createElement("button");
       suspBtn.type = "button";
       suspBtn.className = isSuspended ? "" : "danger";
@@ -4475,7 +4813,24 @@ async function listUsers(offset, query, mask = false, onAuditRows = null) {
         notify(`Account ${isSuspended ? "reactivated" : "suspended"}.`);
         if (card.isConnected) await listUsers(offset, query, mask, onAuditRows);
       }, suspBtn);
-      btnWrap.append(suspBtn);
+      if (user.role && user.role !== "admin" && user.id !== me.id && user.email !== me.email) {
+        btnWrap.append(suspBtn);
+        for (const [action, label, question, success] of [
+          ["revoke-sessions", "Revoke sessions", "Sign " + shownEmail + " out on all devices?", "Sessions revoked."],
+          ["password-reset", "Send password reset", "Request a password reset email for " + shownEmail + "?", "Password reset requested."],
+        ]) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = label;
+          btn.setAttribute("aria-label", label + " for " + shownEmail);
+          btn.onclick = () => run(async () => {
+            if (!confirm(question)) return;
+            await api("admin/users/" + encodeURIComponent(user.id) + "/" + action, "POST");
+            notify(success);
+          }, btn);
+          btnWrap.append(btn);
+        }
+      }
       card.append(info, btnWrap);
       node.append(card);
     }
@@ -4512,21 +4867,11 @@ async function loadAdminAnalytics(onLoaded = null) {
     if (onLoaded) onLoaded(data);
     body.replaceChildren();
     const conv = data.conversions || data.conversion_breakdown || {};
-    const idx = data.indexing || {};
-    const lat = data.latency_ms || data.latency || {};
-    const idxOk = Number(idx.success ?? idx.succeeded ?? data.indexing_success ?? 0);
-    const idxFail = Number(idx.failed ?? idx.fail ?? data.indexing_failed ?? 0);
-    const idxTotal = idxOk + idxFail;
-    const idxRate = idxTotal > 0 ? Math.round((idxOk * 100) / idxTotal) + "% success" : "No jobs yet";
-
     const topGrid = document.createElement("div");
     topGrid.className = "stats admin-analytics-grid";
     topGrid.append(
-      adminMetricTile("DAU (Daily Active Users)", Number(data.dau ?? 0)),
-      adminMetricTile("MAU (Monthly Active Users)", Number(data.mau ?? 0)),
-      adminMetricTile("Indexing Success / Fail", `${idxOk} / ${idxFail}`, idxRate),
-      adminMetricTile("Latency p50", `${Number(lat.p50 ?? data.latency_p50_ms ?? 0)} ms`),
-      adminMetricTile("Latency p95", `${Number(lat.p95 ?? data.latency_p95_ms ?? 0)} ms`),
+      adminMetricTile("DAU (Daily Active Users)", Number(data.active_users?.dau ?? data.dau ?? 0)),
+      adminMetricTile("MAU (Monthly Active Users)", Number(data.active_users?.mau ?? data.mau ?? 0)),
     );
     const convPanel = document.createElement("div");
     convPanel.className = "panel";
@@ -4544,6 +4889,28 @@ async function loadAdminAnalytics(onLoaded = null) {
     );
     convPanel.append(convHeading, convNote, convGrid);
     body.append(topGrid, convPanel);
+    if (data.retention) {
+      const retained = document.createElement("p");
+      retained.textContent = data.retention.returning + " of " + data.retention.eligible +
+        " accounts older than 30 days were active in the last 30 days.";
+      body.append(retained);
+    }
+    if (data.features) {
+      const usage = document.createElement("section");
+      usage.className = "panel";
+      usage.innerHTML = "<h3>Feature use</h3>";
+      const entries = Object.entries(data.features).sort((a,b) => b[1]-a[1]);
+      for (const [name,count] of entries) {
+        const label = document.createElement("label");
+        label.textContent = name.replaceAll("_"," ") + " · " + count;
+        const bar = document.createElement("progress");
+        bar.max = Math.max(1, entries[0][1]);
+        bar.value = count;
+        label.append(bar);
+        usage.append(label);
+      }
+      body.append(usage);
+    }
   } catch (err) {
     if (!body.isConnected) return;
     body.replaceChildren();
@@ -4553,84 +4920,190 @@ async function loadAdminAnalytics(onLoaded = null) {
     body.append(p);
   }
 }
-async function loadAdminTickets(status = "all", mask = false) {
+const supportStatuses = {open:"Open", in_progress:"In progress", awaiting_user:"Awaiting user", resolved:"Resolved", closed:"Closed"};
+const supportPriorities = {low:"Low", normal:"Normal", high:"High", urgent:"Urgent"};
+const newsKinds = {general:"General announcement", feature:"New feature", maintenance:"Maintenance notice", important:"Important update", subscription:"Subscription update"};
+function supportOptions(labels, selected) {
+  return Object.entries(labels).map(([value, label]) =>
+    `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`).join("");
+}
+async function supportCenter() {
+  show("Help & Support", `<h1>Help &amp; Support</h1>
+    <form id="newTicket" class="panel">
+      <h2>Create a ticket</h2>
+      <label>Category<select name="category"><option>Account and login</option><option>PDF upload</option>
+        <option>AI answers</option><option>Subscription</option><option>Technical issue</option>
+        <option>Feature request</option><option>Other</option></select></label>
+      <label>Subject<input name="subject" required maxlength="200"></label>
+      <label>Describe the problem<textarea rows="4" name="message" required maxlength="4000"></textarea></label>
+      <p class="sub">Leave out passwords, payment details and private document contents.</p>
+      <button type="submit" class="primary">Submit ticket</button>
+    </form>
+    <div class="row"><h2>My tickets</h2><button id="refreshSupport">Refresh</button></div>
+    <div id="ticketsList" aria-live="polite"></div>`);
+  const editor = $("newTicket");
+  form("newTicket", async () => {
+    await api("tickets", "POST", Object.fromEntries(new FormData(editor)));
+    if (!editor.isConnected) return;
+    editor.reset();
+    notify("Ticket submitted.");
+    await loadTickets();
+  });
+  click("refreshSupport", () => loadTickets());
+  await loadTickets();
+}
+async function loadTickets(isAdmin = false, mask = false, offset = 0) {
   const node = $("ticketsList");
-  if (!node) return;
-  node.textContent = "Loading tickets…";
+  const params = new URLSearchParams(isAdmin ? new FormData($("ticketSearch")) : undefined);
+  params.set("offset", offset);
+  const draw = n => loadTickets(isAdmin, mask, n);
+  const loading = document.createElement("p");
+  loading.textContent = "Loading tickets…";
+  node.replaceChildren(loading);
   try {
-    const qs = status && status !== "all" ? "?status=" + encodeURIComponent(status) : "";
-    const res = await api("admin/tickets" + qs);
-    if (!node.isConnected) return;
-    const items = Array.isArray(res) ? res : (res?.items || []);
-    node.replaceChildren();
-    if (!items.length) {
-      const empty = document.createElement("p");
-      empty.className = "sub";
-      empty.textContent = "No support tickets match this filter.";
-      node.append(empty);
-      return;
-    }
-    for (const ticket of items) {
+    const {items,more} = await api((isAdmin ? "admin/" : "") + "tickets?" + params);
+    if (!loading.isConnected) return;
+    node.textContent = items.length ? "" : isAdmin ? "No support tickets match these filters." : "Your submitted tickets will appear here.";
+    for (const t of items) {
+      const path = "tickets/" + encodeURIComponent(t.id);
       const card = document.createElement("article");
-      card.className = "admin-ticket-card";
-      const head = document.createElement("div");
-      head.className = "row";
-      const left = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = ticket.subject || ticket.title || "Support ticket";
-      const who = document.createElement("div");
-      const whoSmall = document.createElement("small");
-      whoSmall.textContent = `${maskEmail(ticket.email || ticket.user_email || "", mask) || "User"} · ${ticket.created_at ? new Date(ticket.created_at).toLocaleString() : ""}`;
-      who.append(whoSmall);
-      left.append(title, who);
-      const badge = document.createElement("span");
-      const curStatus = String(ticket.status || "open");
-      badge.className = "badge admin-ticket-badge is-" + curStatus.replace(/[^a-z_]/g, "");
-      badge.textContent = curStatus.replace("_", " ");
-      head.append(left, badge);
-      const msg = document.createElement("p");
-      msg.textContent = ticket.message || ticket.description || "";
-      const controls = document.createElement("div");
-      controls.className = "admin-ticket-controls";
-      const sel = document.createElement("select");
-      sel.setAttribute("aria-label", "Ticket status");
-      for (const [val, lbl] of [["open", "Open"], ["in_progress", "In progress"], ["resolved", "Resolved"]]) {
-        const opt = document.createElement("option");
-        opt.value = val;
-        opt.textContent = lbl;
-        if (val === curStatus) opt.selected = true;
-        sel.append(opt);
-      }
-      const note = document.createElement("textarea");
-      note.rows = 2;
-      note.maxLength = 1000;
-      note.placeholder = "Add admin note (optional)…";
-      note.setAttribute("aria-label", "Admin note");
-      note.value = ticket.admin_note || "";
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "primary";
-      saveBtn.textContent = "Save update";
-      saveBtn.onclick = () => run(async () => {
-        await api("admin/tickets/" + encodeURIComponent(ticket.id), "PATCH", {
-          status: sel.value,
-          admin_note: note.value.trim(),
-        });
-        notify("Ticket updated.");
-        if (node.isConnected) await loadAdminTickets($("ticketStatusFilter")?.value || status, mask);
-      }, saveBtn);
-      controls.append(sel, note, saveBtn);
-      card.append(head, msg, controls);
+      card.className = "panel admin-ticket-card break-words";
+      card.innerHTML = `<div class="row"><strong>${esc(t.subject)}</strong>
+          <span class="badge admin-ticket-badge is-${esc(t.status)}">${esc(supportStatuses[t.status])}</span></div>
+        <small>${isAdmin ? esc(maskEmail(t.user_email, mask)) + " · " : ""}${esc(t.category)} · ${esc(supportPriorities[t.priority])} priority · ${new Date(t.created_at).toLocaleString()}</small>
+        <p class="whitespace-pre-wrap">${esc(t.message)}</p>
+        ${t.admin_note ? `<p class="whitespace-pre-wrap"><strong>Latest support reply</strong><br>${esc(t.admin_note)}</p>` : ""}
+        <details><summary>Conversation history</summary><div aria-live="polite"></div></details>
+        ${isAdmin || t.status !== "closed" ? `<form>
+          ${isAdmin ? `<div class="actions">
+            <label>Status<select name="status">${supportOptions(supportStatuses,t.status)}</select></label>
+            <label>Priority<select name="priority">${supportOptions(supportPriorities,t.priority)}</select></label></div>` : ""}
+          <label>${isAdmin ? "Reply to user (optional)" : "Reply"}<textarea name="message" maxlength="4000" rows="2" ${isAdmin ? "" : "required"}></textarea></label>
+          <div class="actions"><button class="primary" type="submit">${isAdmin ? "Update ticket" : "Send reply"}</button>
+          ${isAdmin ? "" : '<button type="button">Close ticket</button>'}</div></form>` : ""}`;
       node.append(card);
+      const details = card.querySelector("details");
+      const history = details.querySelector("div");
+      async function thread(before) {
+        const {items,more} = await api(path + "/replies" + (before ? "?before=" + before : ""));
+        history.querySelector("button")?.remove();
+        if (!before) history.textContent = items.length ? "" : "No further replies.";
+        for (const reply of items.reverse()) {
+          const p = document.createElement("p");
+          p.className = "whitespace-pre-wrap";
+          p.textContent = (reply.from_admin ? "Support" : isAdmin ? "User" : "You") +
+            " · " + new Date(reply.created_at).toLocaleString() + "\n" + reply.message;
+          history.prepend(p);
+        }
+        if (more) {
+          const older = document.createElement("button");
+          older.textContent = "Earlier replies";
+          older.onclick = () => run(() => thread(items.at(-1).id), older);
+          history.prepend(older);
+        }
+      }
+      details.ontoggle = () => {
+        if (details.open) {
+          history.textContent = "Loading…";
+          run(() => thread().catch(err => { history.textContent = err.message; }));
+        }
+      };
+      const editor = card.querySelector("form");
+      if (!editor) continue;
+      const close = editor.querySelector("button[type=button]");
+      if (close) close.onclick = () => run(async () => {
+        if (!confirm("Close this ticket? Only support can reopen it.")) return;
+        await api(path + "/close", "POST");
+        if (card.isConnected) await draw(0);
+      }, close);
+      editor.onsubmit = e => {
+        e.preventDefault();
+        const {message,status,priority} = Object.fromEntries(new FormData(editor));
+        run(async () => {
+          if (isAdmin) {
+            if (!confirm(message.trim() ? "Send this reply and update the ticket?" : "Update this ticket?")) return;
+            await api("admin/" + path, "PATCH", {status, priority, admin_note:message.trim() || null});
+          } else await api(path + "/replies", "POST", {message});
+          notify("Ticket updated.");
+          if (card.isConnected) await draw(0);
+        }, editor.querySelector("button[type=submit]"));
+      };
     }
-  } catch (err) {
-    if (!node.isConnected) return;
-    node.replaceChildren();
-    const p = document.createElement("p");
-    p.setAttribute("role", "alert");
-    p.textContent = err?.message || "Could not load support tickets.";
-    node.append(p);
+    pager(node, offset, 50, more, draw);
+  } catch (error) {
+    if (loading.isConnected) loading.textContent = error.message || "Could not load tickets.";
   }
+}
+function editNews(item = {}) {
+  const editor = $("newsEditor");
+  const local = value => {
+    if (!value) return "";
+    const date = new Date(value);
+    return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  };
+  editor.innerHTML = `<h2>${item.id ? "Edit announcement" : "New announcement"}</h2>
+    <div class="actions"><label>Type<select name="kind">${supportOptions(newsKinds,item.kind)}</select></label>
+      <label>Audience<select name="audience">${supportOptions({All:"All users",Free:"Free",Pro:"Pro",Business:"Business"},item.audience)}</select></label></div>
+    <label>Title<input name="title" maxlength="140" required value="${esc(item.title)}"></label>
+    <label>Message<textarea name="body" rows="4" maxlength="4000" required>${esc(item.body)}</textarea></label>
+    <div class="actions"><label>Publication<select name="action">${supportOptions({draft:"Save draft",publish:"Publish now",schedule:"Schedule"},item.status === "Scheduled" ? "schedule" : item.status === "Published" ? "publish" : "draft")}</select></label>
+      <label>Publish at<input name="publish_at" type="datetime-local" value="${local(item.publish_at)}"></label>
+      <label>Expires at (optional)<input name="expires_at" type="datetime-local" value="${local(item.expires_at)}"></label></div>
+    <p class="sub">Times use your local time zone. Saving a draft removes it from notification centers.</p>
+    <article class="item break-words"><small>Notification preview</small><p class="whitespace-pre-wrap"></p></article>
+    <div class="actions"><button type="submit" class="primary"></button>${item.id ? '<button type="button">Cancel edit</button>' : ""}</div>`;
+  const fields = editor.elements;
+  editor.oninput = () => {
+    const scheduled = fields.action.value === "schedule";
+    fields.publish_at.parentElement.hidden = !scheduled;
+    fields.publish_at.required = scheduled;
+    editor.querySelector("article p").textContent = fields.title.value + "\n" + fields.body.value;
+    editor.querySelector("button").textContent = fields.action.selectedOptions[0].textContent;
+  };
+  editor.oninput();
+  if (item.id) editor.querySelector("button[type=button]").onclick = () => editNews();
+  form("newsEditor", async () => {
+    const data = Object.fromEntries(new FormData(editor));
+    data.publish_at = data.action === "schedule" ? new Date(data.publish_at).toISOString() : null;
+    data.expires_at = data.expires_at ? new Date(data.expires_at).toISOString() : null;
+    if (!confirm(fields.action.selectedOptions[0].textContent + " · " + fields.audience.selectedOptions[0].textContent + "?")) return;
+    await api("admin/announcements" + (item.id ? "/" + encodeURIComponent(item.id) : ""), item.id ? "PATCH" : "POST", data);
+    if (!editor.isConnected) return;
+    notify("Announcement saved.");
+    editNews();
+    await Promise.all([listNews(),loadNotifications()]);
+  });
+}
+async function listNews(offset = 0) {
+  const list = $("newsList");
+  list.textContent = "Loading announcements…";
+  try {
+    const {items, more} = await api("admin/announcements?offset=" + offset);
+    if (!list.isConnected) return;
+    list.textContent = items.length ? "" : "No announcements yet.";
+    for (const n of items) {
+      const article = document.createElement("article");
+      article.className = "panel break-words";
+      article.innerHTML = `<div class="row"><strong>${esc(n.title)}</strong><span class="badge">${esc(n.status)}</span></div>
+        <small>${esc(newsKinds[n.kind])} · ${esc(n.audience)}${n.publish_at ? " · " + new Date(n.publish_at).toLocaleString() : ""}
+        ${n.expires_at ? " · Expires " + new Date(n.expires_at).toLocaleString() : ""}</small>
+        <p class="whitespace-pre-wrap">${esc(n.body)}</p>`;
+      if (!n.archived) {
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        actions.innerHTML = "<button>Edit</button><button>Archive</button>";
+        actions.firstChild.onclick = () => { editNews(n); $("newsEditor").elements.title.focus(); };
+        actions.lastChild.onclick = () => run(async () => {
+          if (!confirm("Archive this announcement and remove it from notification centers?")) return;
+          await api("admin/announcements/" + encodeURIComponent(n.id) + "/archive","POST");
+          if (list.isConnected) { editNews(); await Promise.all([listNews(offset),loadNotifications()]); }
+        }, actions.lastChild);
+        article.append(actions);
+      }
+      list.append(article);
+    }
+    pager(list,offset,20,more,listNews);
+  } catch (error) { list.textContent = error.message; }
 }
 async function loadPlatformSettings() {
   const body = $("platformSettingsBody");
@@ -4643,99 +5116,23 @@ async function loadPlatformSettings() {
     const frm = document.createElement("form");
     frm.id = "platformSettingsForm";
 
-    const maintLabel = document.createElement("label");
-    maintLabel.className = "pm-check-row";
-    const maintCb = document.createElement("input");
-    maintCb.type = "checkbox";
-    maintCb.id = "pmMaintenance";
-    maintCb.checked = Boolean(s?.maintenance_mode);
-    maintLabel.append(maintCb, document.createTextNode(" Maintenance mode (show maintenance notice to users)"));
-
-    const annLabel = document.createElement("label");
-    annLabel.htmlFor = "pmAnnouncement";
-    annLabel.textContent = "Global announcement banner";
-    const annInput = document.createElement("textarea");
-    annInput.id = "pmAnnouncement";
-    annInput.rows = 2;
-    annInput.maxLength = 500;
-    annInput.placeholder = "Leave empty to hide the global banner.";
-    annInput.value = s?.announcement || "";
-
-    const uploadLabel = document.createElement("label");
-    uploadLabel.htmlFor = "pmUploadLimit";
-    uploadLabel.textContent = "Safe upload limit override (1–100 MB)";
-    const uploadInput = document.createElement("input");
-    uploadInput.type = "number";
-    uploadInput.id = "pmUploadLimit";
-    uploadInput.min = "1";
-    uploadInput.max = "100";
-    uploadInput.step = "1";
-    uploadInput.required = true;
-    uploadInput.value = String(s?.max_upload_mb ?? s?.upload_limit_mb ?? 25);
-
-    const flagsTitle = document.createElement("h3");
-    flagsTitle.className = "pm-flags-heading";
-    flagsTitle.textContent = "Feature flags";
-    const flagsBox = document.createElement("div");
-    flagsBox.id = "pmFeatureFlags";
-    flagsBox.className = "pm-flags-grid";
-    const flagInputs = {};
-    const flags = (s?.feature_flags && typeof s.feature_flags === "object") ? s.feature_flags : {};
-    const flagKeys = Object.keys(flags);
-    if (!flagKeys.length) {
-      const none = document.createElement("small");
-      none.textContent = "No configurable feature flags reported.";
-      flagsBox.append(none);
-    } else {
-      for (const key of flagKeys) {
-        const lbl = document.createElement("label");
-        lbl.className = "pm-check-row";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = Boolean(flags[key]);
-        flagInputs[key] = cb;
-        lbl.append(cb, document.createTextNode(" " + key.replace(/_/g, " ")));
-        flagsBox.append(lbl);
-      }
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "actions pm-save-row";
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "submit";
-    saveBtn.className = "primary";
-    saveBtn.textContent = "Save platform settings";
-    const statusMsg = document.createElement("span");
-    statusMsg.id = "pmStatus";
-    statusMsg.className = "sub";
-    actions.append(saveBtn, statusMsg);
-
-    frm.append(maintLabel, annLabel, annInput, uploadLabel, uploadInput, flagsTitle, flagsBox, actions);
-    frm.onsubmit = (e) => {
-      e.preventDefault();
+    frm.innerHTML = `<label>Message<textarea maxlength="500" id="pmAnnouncement" rows="4"></textarea></label>
+      <p class="sub">Leave the message empty to remove the current announcement.</p>
+      <button type="submit" class="primary">Save announcement</button>
+      <p role="status" id="pmStatus"></p>`;
+    frm.querySelector("textarea").value = s.announcement || "";
+    frm.onsubmit = event => {
+      event.preventDefault();
+      const announcement = frm.querySelector("textarea").value.trim();
+      if (!confirm(announcement ? "Publish this announcement to all users?" : "Remove the announcement?")) return;
       run(async () => {
-        const limitVal = Number(uploadInput.value);
-        if (!Number.isInteger(limitVal) || limitVal < 1 || limitVal > 100) {
-          notify("Upload limit must be a whole number between 1 and 100 MB.");
-          return;
-        }
-        const nextFlags = {};
-        for (const key of Object.keys(flagInputs)) {
-          nextFlags[key] = flagInputs[key].checked;
-        }
-        const payload = {
-          maintenance_mode: maintCb.checked,
-          announcement: annInput.value.trim(),
-          feature_flags: nextFlags,
-          max_upload_mb: limitVal,
-        };
-        await api("admin/platform/settings", "PATCH", payload);
-        statusMsg.textContent = "Settings saved.";
-        platformBannerText = payload.announcement;
+        await api("admin/platform/settings", "PATCH", { announcement });
+        if (!frm.isConnected) return;
+        frm.querySelector("#pmStatus").textContent = "Announcement saved.";
+        platformBannerText = announcement;
         platformBannerDismissed = false;
         renderPlatformBanner();
-        notify("Platform settings saved.");
-      }, saveBtn);
+      }, frm.querySelector("button"));
     };
     body.append(frm);
   } catch (err) {
@@ -4747,64 +5144,60 @@ async function loadPlatformSettings() {
     body.append(p);
   }
 }
-async function loadSubscriptionMatrix() {
+const inquiryStates = ["New","Under review","Awaiting response","Approved","Rejected","Resolved"];
+
+async function loadSubscriptionMatrix(mask = false) {
   const body = $("subscriptionMatrixBody");
-  if (!body) return;
-  body.textContent = "Loading proposed plan matrix…";
   try {
-    const data = await api("admin/subscription-matrix");
+    const {items} = await api("admin/plans");
     if (!body.isConnected) return;
-    body.replaceChildren();
-    const note = document.createElement("p");
-    note.className = "sub";
-    note.textContent = data?.note || "Proposed pricing and limits for future review only. These values are not enforced in billing or quotas.";
-    const plans = Array.isArray(data) ? data : (data?.plans || data?.items || []);
-    if (!plans.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "No proposed plans available.";
-      body.append(note, empty);
-      return;
+    body.innerHTML = "<p>Review proposed prices, allowances and features. Saving a draft leaves customer access and billing unchanged.</p>";
+    for (const p of items) {
+      const row = document.createElement("details");
+      const features = ["multi_format_import","priority_indexing","branding","audit_exports"];
+      row.innerHTML = `<summary>${esc(p.plan)} · ₹${Number(p.price).toLocaleString("en-IN")}/month · ${Number(p.documents)} PDFs · ${p.pages == null ? "Unlimited" : Number(p.pages)} pages per PDF</summary>
+        <form><div class="business-grid">
+          <label>Monthly price (₹)<input required name="price" type="number" min="${p.plan === "Free" ? 0 : 1}" max="1000000" value="${Number(p.price)}" ${p.plan === "Free" ? "readonly" : ""}></label>
+          <label>PDFs per month<input required name="documents" type="number" min="1" max="1000" value="${Number(p.documents)}"></label>
+          ${p.pages == null ? "<small>Business retains its page policy and processing safeguards.</small>" : `<label>Pages per PDF<input required name="pages" type="number" min="1" max="300" value="${Number(p.pages)}"></label>`}
+          <label>Trial days<input required name="trial_days" type="number" min="1" max="365" value="${Number(p.trial_days)}"></label>
+          ${features.map(k=>`<label><input type="checkbox" name="features" value="${k}" ${p.features.includes(k)?"checked":""}> ${k.replaceAll("_"," ")}</label>`).join("")}
+        </div><button type="submit">Save ${esc(p.plan)} draft</button></form>`;
+      body.append(row);
+      const editor = row.querySelector("form");
+      editor.onsubmit = event => {
+        event.preventDefault();
+        if (!confirm("Save the " + p.plan + " proposal for review?")) return;
+        const data = new FormData(editor);
+        run(async () => {
+          await api("admin/plans/" + encodeURIComponent(p.plan), "PATCH", {
+            price:Number(data.get("price")), documents:Number(data.get("documents")),
+            pages:data.has("pages") ? Number(data.get("pages")) : null,
+            trial_days:Number(data.get("trial_days")), features:data.getAll("features")
+          });
+          notify("Draft saved. Live plans are unchanged.");
+          if (body.isConnected) await loadSubscriptionMatrix(mask);
+        },editor.querySelector("button"));
+      };
     }
-    const wrap = document.createElement("div");
-    wrap.className = "grid-scroll";
-    const tbl = document.createElement("table");
-    const thead = document.createElement("thead");
-    const hrow = document.createElement("tr");
-    const cols = ["Plan", "Monthly Price", "Docs / mo", "Questions / mo", "Max MB", "Highlights"];
-    for (const c of cols) {
-      const th = document.createElement("th");
-      th.textContent = c;
-      hrow.append(th);
-    }
-    thead.append(hrow);
-    const tbody = document.createElement("tbody");
-    for (const p of plans) {
-      const tr = document.createElement("tr");
-      const vals = [
-        p.name || p.plan || "—",
-        p.price_display || (p.monthly_price != null ? String(p.monthly_price) : "—"),
-        p.monthly_documents ?? p.docs_per_month ?? "—",
-        p.monthly_questions ?? p.questions_per_month ?? "—",
-        p.max_mb ?? p.max_upload_mb ?? "—",
-        Array.isArray(p.features || p.highlights) ? (p.features || p.highlights).join(", ") : (p.notes || "—"),
-      ];
-      for (const v of vals) {
-        const td = document.createElement("td");
-        td.textContent = String(v);
-        tr.append(td);
+    body.insertAdjacentHTML("beforeend",'<h3>Subscription history</h3><button>Manage complimentary access</button><div id="subscriptionHistory"></div>');
+    body.querySelector(":scope > button").onclick = () => run(() => admin("Users"));
+    const history = body.querySelector("#subscriptionHistory");
+    async function page(offset) {
+      const {items,more} = await api("admin/subscriptions?offset=" + offset);
+      history.textContent = items.length ? "" : "No subscription history yet.";
+      for (const entry of items) {
+        const line = document.createElement("div");
+        line.className = "item";
+        const expiry = entry.expires?.startsWith("9999") ? "until revoked" : entry.expires ? new Date(entry.expires).toLocaleString() : "no expiry recorded";
+        line.textContent = [maskEmail(entry.email,mask),entry.plan,entry.complimentary ? "Complimentary" : "Standard",entry.status,new Date(entry.started).toLocaleString() + " – " + expiry].join(" · ");
+        history.append(line);
       }
-      tbody.append(tr);
+      pager(history,offset,20,more,page);
     }
-    tbl.append(thead, tbody);
-    wrap.append(tbl);
-    body.append(note, wrap);
-  } catch (err) {
-    if (!body.isConnected) return;
-    body.replaceChildren();
-    const p = document.createElement("p");
-    p.setAttribute("role", "alert");
-    p.textContent = err?.message || "Could not load proposed plan matrix.";
-    body.append(p);
+    await page(0);
+  } catch {
+    if (body.isConnected) body.insertAdjacentHTML("beforeend",'<p role="alert">Unable to load all plan details. Reopen Plans to retry.</p>');
   }
 }
 async function listInquiries(offset, status = "open", mask = false) {
@@ -4812,7 +5205,7 @@ async function listInquiries(offset, status = "open", mask = false) {
   node.inert = true;
   node.setAttribute("aria-busy", "true");
   try {
-    const params = new URLSearchParams({ offset, status });
+    const params = new URLSearchParams({ offset, status, details:true, q:$("inquiryQuery").value.trim() });
     const { items, more, open_count } = await api("admin/inquiries?" + params);
     if (!node.isConnected) return;
     if ($("openInquiryCount") && typeof open_count === "number") {
@@ -4827,19 +5220,38 @@ async function listInquiries(offset, status = "open", mask = false) {
         <small>${esc(new Date(item.created_at).toLocaleString())}</small>
       </div>
       <small>${item.organization ? esc(item.organization) + " · " : ""}Team size ${esc(item.team_size)}</small>
+      <div>${esc(item.name || "Applicant")} · Request ${esc(item.id)}</div>
       <p>${esc(item.message)}</p>
-      <div class="actions">
-        <span class="badge">${item.handled ? "Handled" : "Open"}</span>
-        <button>${item.handled ? "Reopen" : "Mark handled"}</button>
-      </div>`;
-      const button = card.querySelector("button");
-      button.onclick = () => run(async () => {
-        await api("admin/inquiries/" + encodeURIComponent(item.id), "PATCH", {
-          handled: !item.handled,
-        });
-        if (!card.isConnected) return;
-        await listInquiries(offset, status, mask);
-      }, button);
+      <span class="badge">${esc(item.status)}</span>
+      <details><summary>Review inquiry</summary>
+        ${item.response ? `<div>Last response · ${esc(item.response)}</div>` : ""}
+        <form>
+          <label>Status<select name="status">${inquiryStates.map(s=>`<option ${s === item.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+          <label>In-app reply<textarea name="response" maxlength="1500"></textarea></label>
+          <small>Choose Awaiting response to request more information. Approval leaves access unchanged.</small>
+          <button type="submit">Notify applicant</button>
+        </form>
+        <button type="button">Grant Business separately</button>
+      </details>`;
+      const editor = card.querySelector("form");
+      editor.onsubmit = event => {
+        event.preventDefault();
+        const response = editor.elements.response.value.trim();
+        const next = editor.elements.status.value;
+        if (next === "Awaiting response" && !response) return notify("Include a question for the applicant.");
+        if (next === item.status && !response) return notify("Change status or enter a reply.");
+        if (!confirm(`Send the ${next} update to ${maskEmail(item.email,mask)}?`)) return;
+        run(async () => {
+          await api("admin/inquiries/" + encodeURIComponent(item.id),"PATCH",{status:next,response});
+          if (card.isConnected) await listInquiries(offset,status,mask);
+        },editor.querySelector("button"));
+      };
+      const grant = card.querySelector('button[type="button"]');
+      grant.onclick = () => run(async () => {
+        if (!confirm(`Grant complimentary Business until revoked for ${maskEmail(item.email,mask)}? Only Free accounts qualify here.`)) return;
+        await api("admin/users/" + encodeURIComponent(item.user_id) + "/access","PATCH",{plan:"Business",expected:"Free"});
+        notify("Business granted. Inquiry status is unchanged.");
+      },grant);
       node.append(card);
     }
     pager(node, offset, 20, more, (next) => listInquiries(next, status, mask));
@@ -4855,7 +5267,14 @@ async function listAudit(offset, mask = false, onRows = null) {
   const node = $("auditLog");
   if (!node) return;
   try {
-    const { items, more } = await api("admin/audit?offset=" + offset);
+    const params = new URLSearchParams({offset});
+    for (const [key,id] of [["q","auditQ"],["start","auditFrom"],["end","auditTo"]]) {
+      if ($(id)?.value) params.set(key, $(id).value.trim());
+    }
+    const revision = node.dataset.revision = String(Number(node.dataset.revision || 0) + 1);
+    if (onRows) onRows([]);
+    const { items, more } = await api("admin/audit?" + params);
+    if (node.dataset.revision !== revision) return;
     if (!node.isConnected) return;
     if (onRows) onRows(items);
     if (offset && !items.length) return await listAudit(0, mask, onRows);
@@ -4867,8 +5286,9 @@ async function listAudit(offset, mask = false, onRows = null) {
       card.className = "item row";
       card.innerHTML = `<div>
         <strong>${esc(label)}</strong> · <small>${esc(new Date(entry.created_at).toLocaleString())}</small>
-        <div><small>Actor: ${esc(maskEmail(entry.actor_email, mask))} · Target: ${esc(maskEmail(details.target_email, mask) || details.target_user_id || "—")}</small></div>
-        ${details.reason ? `<small>Reason: ${esc(details.reason)}</small>` : ""}
+        <div><small>Actor: ${esc(maskEmail(entry.actor_email, mask))} · Target: ${esc(details.target_email ? maskEmail(details.target_email, mask) : entry.target || details.target_user_id || "—")}</small></div>
+        <small>${esc(entry.result || "Completed")}</small>
+        ${details.reason && !mask ? `<small>Reason: ${esc(details.reason)}</small>` : ""}
       </div>`;
       node.append(card);
     }
@@ -4941,13 +5361,23 @@ async function workspace(id) {
   const path = "workspaces/" + id, w = await api(path);
   if (view !== viewVersion) return;
   const canManage = Boolean(w.owned || w.role === "admin");
-  const deptLabel = w.department || w.brand_name || "";
+  const deptLabel = [w.brand_name,w.department].filter(Boolean).join(" · ");
   show("Workspaces", `<button id="spacesBack" class="plain">← Workspaces</button>
     <div class="row ws-header-row">
       <h1>${esc(w.name)}</h1>
       <div class="actions" id="wsHeaderBadges"></div>
     </div>
     <div id="management"></div>
+    <div id="wsSettings"></div>
+    <section class="panel">
+      <h2>Workspace knowledge</h2>
+      <form id="wsSearch" class="actions">
+        <input id="wsQuestion" aria-label="Search shared documents" placeholder="Search shared documents" required minlength="2" maxlength="300">
+        <select id="wsCollection" aria-label="Department"></select>
+        <button type="submit">Find passages</button>
+      </form>
+      <div id="wsHits" aria-live="polite"></div>
+    </section>
     <h2>Shared documents</h2>
     <div id="sharedDocs"></div>
     <section id="readerText" hidden class="panel"></section>
@@ -4958,6 +5388,9 @@ async function workspace(id) {
         <textarea id="wsCommentBody" rows="2" maxlength="2000" required placeholder="Share feedback or @mention a teammate…"></textarea>
         <div class="actions ws-comment-actions">
           <select id="wsCommentDoc" aria-label="Related document" class="w-auto"></select>
+          <select id="wsKind" aria-label="Post type"><option value="comment">Comment</option></select>
+          <label id="wsPageLabel" hidden>Page <input type="number" id="wsPage" min="1" max="300" value="1"></label>
+          <select id="wsThread" aria-label="Reply to"><option value="">New conversation</option></select>
           <button type="submit" class="primary">Post comment</button>
         </div>
       </form>
@@ -4968,11 +5401,55 @@ async function workspace(id) {
       <div id="wsActivityList" aria-live="polite">Loading activity…</div>
     </section>`);
   click("spacesBack", spaces);
+  const collection = $("wsCollection");
+  collection.add(new Option("All departments",""));
+  for (const dept of new Set(w.documents.map(d => d.department).filter(Boolean))) collection.add(new Option(dept,dept));
+  const hits = $("wsHits");
+  form("wsSearch", async () => {
+    const query = new URLSearchParams({q:$("wsQuestion").value.trim(), department:collection.value});
+    const result = await api(path + "/knowledge?" + query);
+    if (!hits.isConnected) return;
+    hits.replaceChildren();
+    for (const hit of result.items) {
+      const doc = w.documents.find(d => d.id === hit.document_id);
+      if (!doc) continue;
+      const excerpt = document.createElement("p");
+      excerpt.textContent = hit.excerpt.replace(/<\/?b>/gi,"");
+      const open = document.createElement("button");
+      open.textContent = doc.filename + " · Page " + hit.page_number;
+      open.onclick = () => read(doc,hit.page_number);
+      hits.append(open,excerpt);
+    }
+    if (!hits.children.length) hits.textContent = "No matching passages in accessible documents.";
+  });
+  if (canManage) {
+    const settings = $("wsSettings");
+    settings.innerHTML = `<details class="panel"><summary>Team settings and usage</summary>
+      <form class="actions" id="wsBrand">
+        <label>Team name <input id="wsBrandName" maxlength="120"></label>
+        <label>Department <input id="wsDept" maxlength="120"></label>
+        <label>Accent <input id="wsColor" type="color"></label>
+        <button type="submit">Save branding</button>
+      </form><p id="wsUsage"></p></details>`;
+    $("wsBrandName").value = w.brand_name || "";
+    $("wsDept").value = w.department || "";
+    $("wsColor").value = w.brand_color || "#3866cc";
+    form("wsBrand",async () => {
+      await api(path + "/settings","PATCH",{brand_name:$("wsBrandName").value, department:$("wsDept").value, brand_color:$("wsColor").value});
+      await workspace(id);
+    });
+    const usage = $("wsUsage");
+    run(async () => {
+      const stats = await api(path + "/usage");
+      usage.textContent = "Last 30 days · " + stats.active_members + " active members · " + stats.reads + " page reads · " + stats.searches + " searches · " + stats.posts + " posts";
+    });
+  }
   const badgeWrap = $("wsHeaderBadges");
   if (deptLabel) {
     const deptBadge = document.createElement("span");
     deptBadge.className = "badge ws-brand-badge";
     deptBadge.textContent = deptLabel;
+    if (w.brand_color) deptBadge.style.borderLeft = "6px solid " + w.brand_color;
     badgeWrap.append(deptBadge);
   }
   const myRoleBadge = document.createElement("span");
@@ -5006,7 +5483,7 @@ async function workspace(id) {
     title.textContent = d.filename;
     const br = document.createElement("br");
     const detail = document.createElement("small");
-    detail.textContent = d.page_count + " pages";
+    detail.textContent = [d.page_count + " pages", d.department, d.minimum_role && d.minimum_role + " and above"].filter(Boolean).join(" · ");
     info.append(title, br, detail);
     if (d.approval_status) {
       const apStatus = String(d.approval_status).toLowerCase();
@@ -5043,10 +5520,27 @@ async function workspace(id) {
       actionsWrap.append(approveBtn, rejectBtn);
     }
     if (w.owned) {
+      const access = document.createElement("select");
+      access.setAttribute("aria-label","Minimum role for " + d.filename);
+      for (const role of ["viewer","editor","admin"]) access.add(new Option(role,role));
+      access.value = d.minimum_role || "viewer";
+      const dept = document.createElement("input");
+      dept.setAttribute("aria-label","Department for " + d.filename);
+      dept.maxLength = 120;
+      dept.placeholder = "Department";
+      dept.value = d.department || "";
+      const save = document.createElement("button");
+      save.textContent = "Save access";
+      save.onclick = () => run(async () => {
+        await api(path + "/documents/" + d.id + "/permissions","PATCH",{minimum_role:access.value,department:dept.value.trim()});
+        await workspace(id);
+      },save);
+      actionsWrap.append(access,dept,save);
       const stopBtn = document.createElement("button");
       stopBtn.type = "button";
       stopBtn.textContent = "Stop sharing";
       stopBtn.onclick = () => run(async () => {
+        if (!confirm("Stop sharing and delete this document’s workspace discussion?")) return;
         await api(path + "/documents/" + d.id, "DELETE");
         await workspace(id);
       }, stopBtn);
@@ -5072,6 +5566,16 @@ async function workspace(id) {
     }
   }
 
+  const thread = $("wsThread"), kind = $("wsKind");
+  if (canManage || w.role === "editor") {
+    kind.add(new Option("Shared note","note"));
+    kind.add(new Option("Page annotation","annotation"));
+  }
+  kind.onchange = () => { $("wsPageLabel").hidden = kind.value !== "annotation"; };
+  thread.onchange = () => {
+    docSel.disabled = Boolean(thread.value);
+    if (thread.value) docSel.value = thread.selectedOptions[0].dataset.doc || "";
+  };
   async function loadComments() {
     const cList = $("wsCommentsList");
     if (!cList) return;
@@ -5080,6 +5584,14 @@ async function workspace(id) {
       if (!cList.isConnected) return;
       const items = Array.isArray(res) ? res : (res?.items || []);
       cList.replaceChildren();
+      thread.length = 1;
+      thread.onchange();
+      for (const root of items.filter(c => !c.parent_id)) {
+        const opt = new Option("Reply to " + root.body.slice(0,40),root.id);
+        opt.dataset.doc = root.document_id || "";
+        thread.add(opt);
+      }
+      const cards = new Map();
       if (!items.length) {
         const empty = document.createElement("small");
         empty.textContent = "No comments yet. Start the discussion above.";
@@ -5100,14 +5612,23 @@ async function workspace(id) {
         bodyP.className = "ws-comment-body";
         appendMentionText(bodyP, c.body || c.content || "");
         card.append(head);
-        if (c.document_name) {
+        const context = document.createElement("small");
+        context.textContent = c.parent_id ? "Reply" : (c.kind || "comment");
+        if (c.page_number) context.textContent += " · Page " + c.page_number;
+        card.append(context);
+        const documentName = (w.documents || []).find(d => d.id === c.document_id)?.filename;
+        if (documentName) {
           const dbadge = document.createElement("span");
           dbadge.className = "badge ws-inline-badge";
-          dbadge.textContent = c.document_name;
+          dbadge.textContent = documentName;
           card.append(dbadge);
         }
         card.append(bodyP);
-        cList.append(card);
+        cards.set(c.id,card);
+        if (!c.parent_id) cList.append(card);
+      }
+      for (const c of items.filter(c => c.parent_id).reverse()) {
+        (cards.get(c.parent_id) || cList).append(cards.get(c.id));
       }
     } catch {
       if (!cList.isConnected) return;
@@ -5154,7 +5675,7 @@ async function workspace(id) {
     const textVal = $("wsCommentBody").value.trim();
     if (!textVal) return;
     const docId = $("wsCommentDoc").value || null;
-    await api(path + "/comments", "POST", { body: textVal, document_id: docId });
+    await api(path + "/comments", "POST", { body: textVal, document_id: docId, kind:kind.value, parent_id:thread.value || null, page_number:kind.value === "annotation" ? Number($("wsPage").value) : null });
     $("wsCommentBody").value = "";
     notify("Comment posted.");
     await Promise.all([loadComments(), loadActivity()]);
@@ -5167,11 +5688,15 @@ async function workspace(id) {
   const available = (await libraryDocuments()).filter(d => d.status === "ready" && !w.documents.some(x => x.id === d.id));
   if (!list.isConnected) return;
   $("management").innerHTML = `<form class="actions panel" id="invite"><label for="readerEmail">Reader email</label><input id="readerEmail" type="email" required><button type="submit">Invite in app</button></form>
-    <p>Invitations appear under Workspaces. Accepted readers can read every PDF you add to this workspace.</p>
+    <p>Invitations appear under Workspaces. Invitations expire in seven days. You can remove a pending invitation at any time.</p>
     <div id="readers"></div>
-    <form class="actions panel" id="shareDoc"><label for="sharedId">Ready PDF</label><select id="sharedId">${options(available.map(d => [d.id, d.filename]))}</select><button type="submit" ${available.length ? "" : "disabled"}>Share with readers</button></form>
+    <form class="actions panel" id="shareDoc"><label for="sharedId">Ready PDF</label><select id="sharedId">${options(available.map(d => [d.id, d.filename]))}</select>
+      <label>Minimum role <select id="wsMinimum"><option>viewer</option><option>editor</option><option>admin</option></select></label>
+      <label>Department <input id="wsDepartment" maxlength="120"></label>
+      <label><input id="wsPending" type="checkbox"> Require approval</label>
+      <button type="submit" ${available.length ? "" : "disabled"}>Share with readers</button></form>
     <section id="wsTransferPanel" class="panel">
-      <h3>Transfer Ownership</h3>
+      <h3>Transfer Ownership</h3><p>Stop sharing all documents first. Your files stay private and you become a workspace administrator.</p>
       <form id="wsTransferForm" class="actions ws-transfer-form">
         <label for="wsTransferTarget">New owner (accepted member)</label>
         <select id="wsTransferTarget"></select>
@@ -5192,7 +5717,7 @@ async function workspace(id) {
     strong.textContent = m.email;
     const br = document.createElement("br");
     const detail = document.createElement("small");
-    detail.textContent = (m.accepted ? "Accepted" : "Pending") + (m.role ? " · " + m.role : "");
+    detail.textContent = (m.accepted ? "Accepted" : "Pending") + (m.role ? " · " + m.role : "") + (m.expires_at ? " · Expires " + new Date(m.expires_at).toLocaleString() : "");
     info.append(strong, br, detail);
     const acts = document.createElement("div");
     acts.className = "actions";
@@ -5260,7 +5785,7 @@ async function workspace(id) {
     await workspace(id);
   });
   form("shareDoc", async () => {
-    await api(path + "/documents/" + $("sharedId").value, "POST");
+    await api(path + "/documents/" + $("sharedId").value, "POST", {minimum_role:$("wsMinimum").value,department:$("wsDepartment").value.trim(),approval_status:$("wsPending").checked ? "pending" : "approved"});
     await workspace(id);
   });
   click("removeSpace", async () => {
@@ -5289,6 +5814,40 @@ function downloadMarkdownFile(filename, markdown) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = safeName.endsWith(".md") ? safeName : safeName + ".md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function downloadRevisionCalendar(plan, time) {
+  const escape = text => String(text).replace(/\\/g, "\\\\").replace(/[\r\n]+/g, "\\n").replace(/[,;]/g, "\\$&");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//DocuMind//Study Planner//EN"];
+  for (const day of plan.schedule) {
+    const date = day.date.replaceAll("-", "");
+    lines.push("BEGIN:VEVENT", "UID:" + plan.id + "-" + date + "@documind",
+      "DTSTAMP:" + stamp, "DTSTART:" + date + "T" + time.replace(":", "") + "00",
+      "DURATION:PT" + plan.daily_goal_minutes + "M", "SUMMARY:Revise " + escape(plan.subject),
+      "DESCRIPTION:" + escape(day.topics.join(", ")), "BEGIN:VALARM", "TRIGGER:-PT10M",
+      "ACTION:DISPLAY", "DESCRIPTION:Revision in 10 minutes", "END:VALARM", "END:VEVENT");
+  }
+  lines.push("END:VCALENDAR", "");
+  // Calendar lines wrap at 75 bytes without splitting Unicode characters.
+  const encoder = new TextEncoder();
+  const calendar = lines.map(line => {
+    let folded = "", bytes = 0;
+    for (const char of line) {
+      const size = encoder.encode(char).length;
+      if (bytes + size > 75) {
+        folded += "\r\n ";
+        bytes = 1;
+      }
+      folded += char;
+      bytes += size;
+    }
+    return folded;
+  }).join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([calendar], { type: "text/calendar;charset=utf-8" }));
+  link.download = "revision.ics";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -5360,6 +5919,14 @@ function renderStudyMarkdownFromData(material) {
     if (p.plain_tip) line(p.plain_tip);
     if (p.keywords?.length) line("Keywords: " + p.keywords.join(", "));
   }
+  if (content.important_questions?.length) {
+    parts.push("## Important questions for exam practice");
+    if (content.priority_basis) parts.push(content.priority_basis);
+    for (const q of content.important_questions) {
+      line(q.question + (q.frequency ? " · " + q.frequency + " matching passages" : ""), q.page_number);
+      line("Evidence: " + q.evidence, q.page_number);
+    }
+  }
   for (const branch of content.children || []) {
     parts.push("## " + branch.label + page(branch.page));
     for (const leaf of branch.children || []) line(leaf.label, leaf.page);
@@ -5368,7 +5935,10 @@ function renderStudyMarkdownFromData(material) {
     const sources = t.matches?.map(m => m.filename + page(m.page_number)).join(", ");
     line(t.topic + " — " + (t.status || t.frequency + " appearances, " + t.priority + " priority") + (sources ? " — " + sources : ""));
   }
-  for (const c of content.clusters || []) line(c.question + " (" + c.frequency + " appearances)");
+  for (const c of content.clusters || []) {
+    line(c.question + " (" + c.frequency + " appearances)");
+    for (const o of c.occurrences || []) line(o.filename, o.page_number);
+  }
   if (parts.length === 1) parts.push("No matching material found. Try a different topic or document.");
   if (content.disclaimer) parts.push("", content.disclaimer);
   return parts.join("\n");
@@ -5432,9 +6002,11 @@ function selectedCheckValues(container) {
   return [...container.querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value);
 }
 
-async function studyCenter(initialTab = "overview") {
+async function studyCenter(initialTab = "overview", resumeId = null) {
   clearStudyExamTimer();
+  const previousView = viewVersion;
   const allDocs = await libraryDocuments().catch(() => []);
+  if (previousView !== viewVersion) return;
   const readyDocs = allDocs.filter((d) => d.status === "ready" && !d.deleted_at);
   docs = readyDocs;
   const docChoices = readyDocs.map((d) => [d.id, d.filename]);
@@ -5474,6 +6046,7 @@ async function studyCenter(initialTab = "overview") {
       btn.textContent = label;
       btn.onclick = () => {
         if (key === activeTab) return;
+        if ($("examActiveForm") && !confirm("Leave the exam? Unsubmitted answers will be lost.")) return;
         clearStudyExamTimer();
         activeTab = key;
         drawTabStrip();
@@ -5482,7 +6055,10 @@ async function studyCenter(initialTab = "overview") {
       tabsEl.append(btn);
     }
   }
-  click("studyRefresh", () => renderActiveTab());
+  click("studyRefresh", () => {
+    if ($("examActiveForm") && !confirm("Refresh and discard this exam?")) return;
+    return renderActiveTab();
+  });
 
   async function renderActiveTab() {
     if (myView !== viewVersion || !bodyEl.isConnected) return;
@@ -5543,14 +6119,55 @@ async function studyCenter(initialTab = "overview") {
           <h2 class="m-0">Saved study materials</h2>
           <button type="button" class="plain" id="ovNewNotes">＋ New guide</button>
         </div>
+        <article id="studyPreview" tabindex="-1" hidden></article>
         <div id="ovMaterials"></div>
       </section>`;
-    click("ovRecBtn", () => jumpTab(rec?.action === "take_mock_exam" ? "exams" : dueCount > 0 ? "flashcards" : "notes"));
+    click("ovRecBtn", () => {
+      jumpTab(rec?.action === "take_mock_exam" ? "exams" : rec?.action === "review_flashcards" ? "flashcards" : "notes");
+      if (rec?.action === "practice_weak_topic" && $("studyTopic")) {
+        $("studyMode").value = "revision";
+        $("studyTopic").value = weakTopics[0] || "";
+      }
+    });
+    const daily = (ov.active_plans || []).filter(p => p.schedule?.length);
+    if (daily.length) {
+      const reminders = document.createElement("section");
+      reminders.className = "panel";
+      reminders.innerHTML = '<h2>Revision reminders</h2>';
+      for (const p of daily) {
+        const day = p.schedule[0];
+        const reminder = document.createElement("p");
+        reminder.textContent = day.date + " · " + p.subject + " · " + p.daily_goal_minutes + " min — " + day.topics.join(", ");
+        reminders.append(reminder);
+      }
+      const open = document.createElement("button");
+      open.textContent = "Open planner";
+      open.onclick = () => jumpTab("flashcards");
+      reminders.append(open);
+      $("ovRec").after(reminders);
+    }
     click("ovNewNotes", () => jumpTab("notes"));
     renderStudyChips($("ovWeak"), weakTopics, "weak");
     const badgeList = [...(streak > 0 ? ["🔥 " + streak + "-day streak"] : []), ...badges];
     renderStudyChips($("ovBadges"), badgeList, "badge-chip");
     const matBox = $("ovMaterials");
+    function preview(m) {
+      const pane = $("studyPreview");
+      if (m.kind === "mindmap" && m.content.children?.length) {
+        pane.replaceChildren(renderMindmapNodeEl(m.content));
+      } else {
+        renderMarkdownSafe(pane, renderStudyMarkdownFromData(m));
+      }
+      pane.hidden = false;
+      pane.focus();
+      pane.scrollIntoView({block: "start"});
+    }
+    if (resumeId) {
+      const material = materials.find(m => m.id === resumeId);
+      resumeId = null;
+      if (material) preview(material);
+      else notify("That study material is no longer available.");
+    }
     if (!materials.length) {
       const empty = document.createElement("p");
       empty.className = "sub mt-3 mb-0";
@@ -5582,7 +6199,11 @@ async function studyCenter(initialTab = "overview") {
           notify("Study material deleted.");
           await renderStudyOverview();
         }, del);
-        actions.append(dl, del);
+        const read = document.createElement("button");
+        read.type = "button";
+        read.textContent = "Read";
+        read.onclick = () => preview(m);
+        actions.append(read, dl, del);
         row.append(meta, actions);
         matBox.append(row);
       }
@@ -5599,6 +6220,7 @@ async function studyCenter(initialTab = "overview") {
     bodyEl.innerHTML = `
       <form class="panel" id="studyGenForm">
         <h2>Generate notes &amp; study guides</h2>
+        <p class="sub">Guides use passages from your document. Exam prep highlights practice questions, without predicting future exam questions.</p>
         <div class="study-form-grid">
           <div>
             <label for="studyDocId">Source PDF</label>
@@ -5612,10 +6234,10 @@ async function studyCenter(initialTab = "overview") {
               <option value="definitions">Definitions Glossary</option>
               <option value="formulas">Formulas &amp; Equations</option>
               <option value="mindmap">Interactive Mind Map</option>
-              <option value="revision">Rapid Revision Sheet</option>
+              <option value="revision">Exam prep · Revision sheet &amp; important questions</option>
               <option value="beginner">Beginner Explanation</option>
               <option value="advanced">Advanced Deep Dive</option>
-              <option value="marks">Exam Marks Answer</option>
+              <option value="marks">Marks-based answer outline</option>
             </select>
           </div>
           <div id="studyMarksWrap" hidden>
@@ -5629,7 +6251,7 @@ async function studyCenter(initialTab = "overview") {
           </div>
           <div>
             <label for="studyTopic">Topic focus (optional)</label>
-            <input id="studyTopic" type="text" placeholder="e.g., Thermodynamics laws" />
+            <input id="studyTopic" maxlength="120" type="text" placeholder="e.g., Thermodynamics laws" />
           </div>
         </div>
         <div class="actions mt-4">
@@ -5710,12 +6332,13 @@ async function studyCenter(initialTab = "overview") {
   /* ---------- TAB 3: Syllabus & PYQ ---------- */
   async function renderStudySyllabus() {
     if (!readyDocs.length) {
-      bodyEl.innerHTML = `<div class="panel"><h2>No ready PDFs yet</h2><p class="sub">Upload syllabus PDFs, notes, and past question papers to map coverage and analyze PYQs.</p></div>`;
+      bodyEl.innerHTML = `<div class="panel"><h2>No ready PDFs yet</h2><p class="sub">Upload syllabus PDFs, notes, and past question papers to map coverage and analyze PYQs.</p><button id="studyUpload">Upload PDFs</button></div>`;
+      click("studyUpload", upload);
       return;
     }
     bodyEl.innerHTML = `
       <form class="panel" id="syllabusMapForm">
-        <h2>Syllabus Mapper</h2>
+        <div class="study-output-head"><h2>Syllabus Mapper</h2><button type="button" class="plain" id="studyUpload">Upload PDFs</button></div>
         <p class="sub">Compare your syllabus PDF against reference notes to identify Covered, Partial, and Missing topics with page citations.</p>
         <label for="syllabusDocId">Syllabus PDF</label>
         <select id="syllabusDocId">${options(docChoices)}</select>
@@ -5734,12 +6357,21 @@ async function studyCenter(initialTab = "overview") {
         <button type="submit" class="primary" id="pyqAnalyzeBtn">Analyze past papers</button>
         <div id="pyqOut" class="mt-4" aria-live="polite"></div>
       </form>`;
-    buildDocCheckList($("syllabusRefs"), readyDocs, "sylref", readyDocs.slice(0, 1).map((d) => d.id));
+    click("studyUpload", upload);
+    function updateReferences() {
+      const refs = readyDocs.filter(d => d.id !== $("syllabusDocId").value);
+      $("syllabusMapBtn").disabled = !refs.length;
+      if (refs.length) buildDocCheckList($("syllabusRefs"), refs, "sylref", [refs[0].id]);
+      else $("syllabusRefs").textContent = "Upload a separate reference document to check coverage.";
+      $("syllabusMapOut").replaceChildren();
+    }
+    $("syllabusDocId").onchange = updateReferences;
+    updateReferences();
     buildDocCheckList($("pyqDocs"), readyDocs, "pyqdoc", readyDocs.slice(0, 1).map((d) => d.id));
 
     form("syllabusMapForm", async () => {
       const refIds = selectedCheckValues($("syllabusRefs"));
-      if (!refIds.length) return notify("Select at least one reference PDF.");
+      if (!refIds.length || refIds.length > 10) return notify("Select 1–10 reference PDFs.");
       const out = $("syllabusMapOut");
       out.innerHTML = `<p class="sub">Mapping syllabus topics…</p>`;
       const res = await api("study/syllabus-map", "POST", {
@@ -5793,7 +6425,7 @@ async function studyCenter(initialTab = "overview") {
 
     form("pyqForm", async () => {
       const ids = selectedCheckValues($("pyqDocs"));
-      if (!ids.length) return notify("Select at least one past paper PDF.");
+      if (!ids.length || ids.length > 10) return notify("Select 1–10 past papers.");
       const out = $("pyqOut");
       out.innerHTML = `<p class="sub">Analyzing past question papers…</p>`;
       const { content: res } = await api("study/pyq-analyze", "POST", { paper_document_ids: ids });
@@ -5848,10 +6480,15 @@ async function studyCenter(initialTab = "overview") {
           const li = document.createElement("li");
           const txt = typeof rq === "string" ? rq : (rq.question || rq.text || "");
           const count = " (" + rq.frequency + "×)";
-          li.textContent = txt + count;
+          const sources = (rq.occurrences || []).map(o => o.filename + " p. " + o.page_number);
+          li.textContent = txt + count + (sources.length ? " — " + sources.join(", ") : "");
           ul.append(li);
         }
         out.append(ul);
+      } else {
+        const empty = document.createElement("p");
+        empty.textContent = freqs.length ? "No repeated questions found." : "No questions detected in the selected papers.";
+        out.append(empty);
       }
     });
   }
@@ -5865,6 +6502,7 @@ async function studyCenter(initialTab = "overview") {
     bodyEl.innerHTML = `
       <form class="panel" id="examSetupForm">
         <h2>Mock Exam &amp; Viva Simulator</h2>
+        <p class="sub">Written answers are checked for keyword overlap with the source. Viva practice uses typed responses. Stay on this tab until submission.</p>
         <div class="study-form-grid">
           <div>
             <label for="examDocId">Source PDF</label>
@@ -5927,13 +6565,14 @@ async function studyCenter(initialTab = "overview") {
         const table = document.createElement("table");
         const thead = document.createElement("thead");
         const hr = document.createElement("tr");
-        for (const h of ["Date", "Mode", "Score", "Weak topics"]) {
+        for (const h of ["Date", "Source", "Mode", "Score", "Weak topics"]) {
           const th = document.createElement("th");
           th.textContent = h;
           hr.append(th);
         }
         thead.append(hr);
         const tbody = document.createElement("tbody");
+        const byDocument = new Map();
         for (const e of items) {
           const tr = document.createElement("tr");
           const td1 = document.createElement("td");
@@ -5945,11 +6584,24 @@ async function studyCenter(initialTab = "overview") {
           td3.textContent = (e.score !== undefined && e.total ? e.score + "/" + e.total + " (" + pctVal + "%)" : pctVal + "%");
           const td4 = document.createElement("td");
           td4.textContent = Array.isArray(e.weak_topics) && e.weak_topics.length ? e.weak_topics.join(", ") : "—";
-          tr.append(td1, td2, td3, td4);
+          const source = document.createElement("td");
+          source.textContent = readyDocs.find(d => d.id === e.document_id)?.filename || e.title;
+          if (e.document_id && e.total) {
+            const stats = byDocument.get(e.document_id) || { name: source.textContent, scores: [] };
+            stats.scores.push(100 * e.score / e.total);
+            byDocument.set(e.document_id, stats);
+          }
+          tr.append(td1, source, td2, td3, td4);
           tbody.append(tr);
         }
         table.append(thead, tbody);
         wrap.append(table);
+        for (const { name, scores } of byDocument.values()) {
+          const summary = document.createElement("p");
+          const average = Math.round(scores.reduce((sum, n) => sum + n, 0) / scores.length);
+          summary.textContent = name + " · " + scores.length + " recent attempts · Average " + average + "% · Best " + Math.round(Math.max(...scores)) + "%";
+          box.append(summary);
+        }
         box.append(wrap);
       } catch {
         if (box.isConnected) box.innerHTML = `<p class="sub m-0">Attempt history is unavailable right now.</p>`;
@@ -5968,13 +6620,21 @@ async function studyCenter(initialTab = "overview") {
         time_limit_minutes: Math.max(1, Math.min(180, Number($("examMins").value) || 15)),
       };
       stage.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Preparing exam questions…</p></div>`;
-      const exam = await api("study/exams/generate", "POST", payload);
+      let exam;
+      try {
+        exam = await api("study/exams/generate", "POST", payload);
+      } catch (error) {
+        stage.textContent = error.message;
+        return;
+      }
       if (myView !== viewVersion || activeTab !== "exams" || !stage.isConnected) return;
       const questions = Array.isArray(exam.questions) ? exam.questions : (Array.isArray(exam.items) ? exam.items : []);
       if (!questions.length) {
         stage.textContent = "No exam questions could be generated. Try another document.";
         return;
       }
+      const setup = $("examSetupForm");
+      setup.hidden = true;
       const duration = exam.time_limit_minutes * 60;
       const started = Date.now();
       const elapsed = () => Math.max(0, Math.floor((Date.now() - started) / 1000));
@@ -5993,6 +6653,11 @@ async function studyCenter(initialTab = "overview") {
       timerBar.append(info, clock);
       stage.append(timerBar);
 
+      if (questions.length < payload.count) {
+        const note = document.createElement("p");
+        note.textContent = "The source supported " + questions.length + " of the " + payload.count + " questions requested.";
+        stage.append(note);
+      }
       const qForm = document.createElement("form");
       qForm.id = "examActiveForm";
       questions.forEach((q, idx) => {
@@ -6033,6 +6698,8 @@ async function studyCenter(initialTab = "overview") {
           const ta = document.createElement("textarea");
           ta.rows = 3;
           ta.id = "ans-" + qId;
+          ta.setAttribute("aria-label", "Answer to question " + (idx + 1));
+          ta.maxLength = 4000;
           ta.placeholder = "Type your answer here…";
           ta.oninput = () => { answers[qId] = ta.value; };
           card.append(ta);
@@ -6052,18 +6719,16 @@ async function studyCenter(initialTab = "overview") {
       async function submitExamNow() {
         if (submitted) return;
         submitted = true;
+        qForm.querySelectorAll("input, textarea").forEach(el => { el.disabled = true; });
         clearStudyExamTimer();
         submitBtn.disabled = true;
         try {
           const result = await api("study/exams/submit", "POST", {
-            title: exam.title.slice(0, 160),
-            document_id: payload.document_id,
-            mode: payload.mode,
-            duration_seconds: Math.min(duration, elapsed()),
-            questions,
+            exam_id: exam.exam_id,
             answers,
           });
           if (myView !== viewVersion || activeTab !== "exams" || !stage.isConnected) return;
+          setup.hidden = false;
           const scoreCard = document.createElement("div");
           scoreCard.className = "exam-score-card";
           scoreCard.id = "examScoreCard";
@@ -6092,6 +6757,16 @@ async function studyCenter(initialTab = "overview") {
             ansLine.className = "sub m-0 mt-1";
             ansLine.textContent = "Your answer: " + (b.given || "—") + " · Expected: " + b.expected;
             item.append(title, ansLine);
+            if (b.rubric) {
+              const detail = document.createElement("p");
+              detail.textContent = b.score + "/1 · " + b.rubric;
+              item.append(detail);
+            }
+            if (b.explanation && b.evidence && b.evidence !== b.expected) {
+              const quote = document.createElement("p");
+              quote.textContent = "Source: " + b.evidence;
+              item.append(quote);
+            }
             if (b.explanation || b.evidence) {
               const exp = document.createElement("small");
               exp.textContent = (b.explanation || b.evidence) + (b.page_number ? " (p. " + b.page_number + ")" : "");
@@ -6102,7 +6777,15 @@ async function studyCenter(initialTab = "overview") {
           stage.replaceChildren(wrap);
           loadExamHistory();
         } catch (err) {
+          if (!stage.isConnected) return;
+          if (err.status === 410 || err.status === 404 || err.status === 409) {
+            setup.hidden = false;
+            stage.textContent = err.status === 410 ? "Time expired before submission reached the server. Start a new exam." : err.message;
+            loadExamHistory();
+            return;
+          }
           submitted = false;
+          submitBtn.textContent = "Retry submission";
           submitBtn.disabled = false;
           notify(err.message);
         }
@@ -6156,7 +6839,7 @@ async function studyCenter(initialTab = "overview") {
           <div class="study-form-grid">
             <div>
               <label for="planSubject">Subject</label>
-              <input id="planSubject" type="text" required placeholder="e.g., Operating Systems" />
+              <input id="planSubject" type="text" maxlength="120" required placeholder="e.g., Operating Systems" />
             </div>
             <div>
               <label for="planDate">Exam date</label>
@@ -6174,14 +6857,15 @@ async function studyCenter(initialTab = "overview") {
         <div id="planList" class="mt-4"></div>
       </section>`;
 
+    const deckStage = $("fcStage");
     let deck = [];
     let cardIdx = 0;
     let flipped = false;
 
     function renderFlashcard() {
-      const stage = $("fcStage");
+      const stage = deckStage;
+      if (!stage.isConnected) return;
       const dueLbl = $("fcDueLabel");
-      if (!stage) return;
       if (dueLbl) dueLbl.textContent = deck.length + " card" + (deck.length === 1 ? "" : "s") + " in deck";
       stage.replaceChildren();
       if (!deck.length) {
@@ -6254,7 +6938,15 @@ async function studyCenter(initialTab = "overview") {
           btn.dataset.sm2Rating = String(score);
           btn.innerHTML = `<strong>${esc(score)} · ${esc(name)}</strong>`;
           btn.onclick = () => run(async () => {
-            const res = await api("study/flashcards/" + encodeURIComponent(c.id) + "/review", "POST", { rating: score });
+            const buttons = ratings.querySelectorAll("button");
+            buttons.forEach(b => { b.disabled = true; });
+            let res;
+            try {
+              res = await api("study/flashcards/" + encodeURIComponent(c.id) + "/review", "POST", { rating: score });
+            } finally {
+              buttons.forEach(b => { b.disabled = false; });
+            }
+            if (!box.isConnected) return;
             const nextDue = res.due_at || res.next_due || res.next_review_at || "";
             if (nextDue) {
               c.due_at = nextDue;
@@ -6282,8 +6974,7 @@ async function studyCenter(initialTab = "overview") {
         flipped = false;
         renderFlashcard();
       } catch {
-        deck = [];
-        renderFlashcard();
+        deckStage.textContent = "Could not load due flashcards. Refresh to try again.";
       }
     }
 
@@ -6293,7 +6984,9 @@ async function studyCenter(initialTab = "overview") {
         count: Math.max(3, Math.min(20, Number($("fcCount").value) || 8)),
       });
       const created = Array.isArray(res) ? res : (res.items || res.cards || []);
-      deck = created.length ? created : deck;
+      if (!deckStage.isConnected) return;
+      if (!created.length) return notify("No new cards. Existing cards keep their review dates.");
+      deck = [...created, ...deck.filter(c => !created.some(item => item.id === c.id))];
       cardIdx = 0;
       flipped = false;
       notify("Generated " + created.length + " flashcards.");
@@ -6385,7 +7078,7 @@ async function studyCenter(initialTab = "overview") {
             sh.textContent = "Daily schedule";
             const grid = document.createElement("div");
             grid.className = "plan-schedule-grid";
-            for (const day of p.schedule.slice(0, 7)) {
+            for (const day of p.schedule) {
               const dCard = document.createElement("div");
               dCard.className = "plan-day-card";
               const st = document.createElement("strong");
@@ -6395,7 +7088,14 @@ async function studyCenter(initialTab = "overview") {
               dCard.append(st, body);
               grid.append(dCard);
             }
-            card.append(sh, grid);
+            const calendar = document.createElement("form");
+            calendar.className = "plan-reminder";
+            calendar.innerHTML = '<label>Local start time<input type="time" value="18:00" required></label><button type="submit">Download reminders (.ics)</button><small>Import into your calendar for a 10-minute alert before each session. Download again if the schedule changes.</small>';
+            calendar.onsubmit = event => {
+              event.preventDefault();
+              downloadRevisionCalendar(p, calendar.querySelector("input").value);
+            };
+            card.append(sh, grid, calendar);
           }
           list.append(card);
         }
@@ -6409,13 +7109,16 @@ async function studyCenter(initialTab = "overview") {
         .split(/[\n,]+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      if (!rawTopics.length) return notify("Enter at least one topic.");
+      if (!rawTopics.length || new Set(rawTopics).size > 60 || rawTopics.some(t => t.length > 120)) {
+        return notify("Enter 1–60 topics of up to 120 characters each.");
+      }
       await api("study/plans", "POST", {
         subject: $("planSubject").value.trim(),
         exam_date: $("planDate").value,
         daily_goal_minutes: Math.max(10, Number($("planMinutes").value) || 60),
         topics: [...new Set(rawTopics)],
       });
+      if (!deckStage.isConnected) return;
       $("planCreateForm").reset();
       notify("Study plan created.");
       await loadPlans();
@@ -6431,12 +7134,21 @@ async function studyCenter(initialTab = "overview") {
 /* ============================================================
    Phase 8: Multi-Format & Intelligence Hub
    ============================================================ */
+function sourcePosition(format, page) {
+  const units = {
+    pptx: "Slide", xlsx: "Sheet", csv: "CSV section", url: "Web section", html: "Web section",
+    md: "Markdown section", txt: "Text section", docx: "Word section",
+    png: "OCR section", jpg: "OCR section", jpeg: "OCR section",
+  };
+  return (units[format] || "p.") + " " + page;
+}
+
 function intelFormatCitation(item) {
   if (!item || typeof item !== "object") return "";
   const doc = item.document || item.filename || item.doc || "";
   const p = item.page ?? item.page_number;
-  if (doc && p) return doc + " · p. " + p;
-  if (p) return "p. " + p;
+  const format = item.source_format || doc.split(".").pop().toLowerCase();
+  if (p) return (doc ? doc + " · " : "") + sourcePosition(format, p);
   return doc;
 }
 
@@ -6448,7 +7160,13 @@ function intelRenderCitations(parent, cites) {
   for (const c of list) {
     const label = typeof c === "string" ? c : intelFormatCitation(c);
     if (!label) continue;
-    const chip = document.createElement("span");
+    const page = c.page_number || c.page;
+    const linked = c.document_id && page;
+    const chip = document.createElement(linked ? "button" : "span");
+    if (linked) {
+      chip.type = "button";
+      chip.onclick = () => openReader({id: c.document_id, filename: c.filename || c.document, source_format: c.source_format, page_count: page}, null, page);
+    }
     chip.className = "intel-cite-chip";
     chip.textContent = label;
     row.append(chip);
@@ -6461,7 +7179,8 @@ function intelNormalizeValue(val) {
   if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
   if (Array.isArray(val)) return val.map(intelNormalizeValue).join(", ");
   if (typeof val === "object") {
-    return val.text || val.value || val.name || val.term || val.equation || val.label || JSON.stringify(val);
+    if (val.term && val.definition) return val.term + " — " + val.definition;
+    return val.line || val.expression || val.text || val.value || val.name || val.term || val.equation || val.label || JSON.stringify(val);
   }
   return String(val);
 }
@@ -6515,7 +7234,7 @@ async function intelligence(initialTab = "formats") {
       tabsEl.append(btn);
     }
   }
-  click("intelRefresh", () => renderActiveTab());
+  click("intelRefresh", () => intelligence(activeTab));
 
   async function renderActiveTab() {
     if (myView !== viewVersion || !bodyEl.isConnected) return;
@@ -6551,9 +7270,10 @@ async function intelligence(initialTab = "formats") {
       <div class="study-grid-2">
         <form class="panel m-0" id="intelFormatForm">
           <h2>Upload a document</h2>
-          <p class="sub">Import Word, PowerPoint, Markdown, spreadsheets, text, PDFs, or images for OCR indexing.</p>
+          <p class="sub">Import Word, PowerPoint, Markdown, spreadsheets, text or images. Upload PDFs from the Library.</p>
           <label for="intelFile">Choose file</label>
-          <input id="intelFile" type="file" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg" required />
+          <input id="intelFile" type="file" accept=".docx,.pptx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg" required />
+          <label id="ocrChoice" hidden>OCR language<select id="ocrLang"><option value="eng">English</option></select></label>
           <div class="actions mt-4">
             <button type="submit" class="primary" id="intelUploadBtn">Upload &amp; index</button>
           </div>
@@ -6589,20 +7309,33 @@ async function intelligence(initialTab = "formats") {
       const card = document.createElement("div");
       card.className = "intel-result-card";
       const h = document.createElement("strong");
-      h.textContent = heading;
+      h.textContent = res.duplicate ? "Already in your library. No new import." : heading;
       const meta = document.createElement("p");
       meta.className = "sub m-0 mt-1";
       const docName = res.filename || res.title || res.url || "Document";
       const parts = [docName];
-      if (res.format || res.file_type) parts.push("Format: " + (res.format || res.file_type));
+      if (res.source_format || res.format || res.file_type) parts.push("Format: " + (res.source_format || res.format || res.file_type));
       if (res.page_count !== undefined) parts.push(res.page_count + " page(s)");
       if (res.chunk_count !== undefined || res.chunks !== undefined) parts.push((res.chunk_count ?? res.chunks) + " chunk(s)");
       if (res.status) parts.push("Status: " + res.status);
       meta.textContent = parts.join(" · ");
       card.append(h, meta);
       container.append(card);
+      if (res.id && res.status === "ready" && !readyDocs.some(d => d.id === res.id)) {
+        readyDocs.push(res);
+        docChoices.push([res.id, docName]);
+      }
     }
 
+    $("intelFile").onchange = async (event) => {
+      const choice = $("ocrChoice"), languages = $("ocrLang");
+      choice.hidden = !/\.(png|jpe?g)$/i.test(event.target.files?.[0]?.name || "");
+      if (choice.hidden || languages.options.length > 1) return;
+      try {
+        const {ocr_languages: available} = await api("intelligence/formats");
+        if (available?.length) languages.replaceChildren(...available.map(code => new Option(code === "eng" ? "English" : code, code)));
+      } catch { if (choice.isConnected) notify("Could not load OCR languages. Using English."); }
+    };
     form("intelFormatForm", async () => {
       const fileInput = $("intelFile");
       const file = fileInput.files?.[0];
@@ -6611,12 +7344,14 @@ async function intelligence(initialTab = "formats") {
       out.innerHTML = `<p class="sub m-0">Uploading and parsing ${esc(file.name)}…</p>`;
       const fd = new FormData();
       fd.append("file", file);
+      if (!$("ocrChoice").hidden) fd.append("ocr_language", $("ocrLang").value || "eng");
       const res = await api("intelligence/import-format", "POST", fd);
       invalidateLibrary();
       if (myView !== viewVersion || activeTab !== "formats" || !out.isConnected) return;
       renderImportResult(out, res, "Imported successfully");
       fileInput.value = "";
-      notify("Imported " + (res.filename || file.name) + ".");
+      $("ocrChoice").hidden = true;
+      if (!res.duplicate) notify("Imported " + (res.filename || file.name) + ".");
     });
 
     form("intelUrlForm", async () => {
@@ -6631,7 +7366,7 @@ async function intelligence(initialTab = "formats") {
       if (myView !== viewVersion || activeTab !== "formats" || !out.isConnected) return;
       renderImportResult(out, res, "Webpage imported");
       $("intelUrl").value = "";
-      notify("Webpage imported into your library.");
+      if (!res.duplicate) notify("Webpage imported into your library.");
     });
   }
 
@@ -6670,7 +7405,7 @@ async function intelligence(initialTab = "formats") {
       box.innerHTML = `<p class="sub m-0">Loading suggested prompts…</p>`;
       try {
         const res = await api("intelligence/prompts/" + encodeURIComponent(docId));
-        if (myView !== viewVersion || activeTab !== "entities" || !box.isConnected) return;
+        if (myView !== viewVersion || activeTab !== "entities" || !box.isConnected || docId !== docSel.value) return;
         const prompts = Array.isArray(res) ? res : (res.prompts || res.items || []);
         box.replaceChildren();
         if (!prompts.length) {
@@ -6687,16 +7422,23 @@ async function intelligence(initialTab = "formats") {
           btn.type = "button";
           btn.className = "intel-prompt-chip";
           btn.textContent = text;
-          btn.onclick = () => chat(docId);
+          btn.onclick = () => {
+            const existing = sessionStorage.getItem(draftKey("", docId));
+            const value = existing ? existing + "\n" + text : text;
+            return run(() => chat(docId, "", [], null, null, false, "Original", {value}), btn);
+          };
           box.append(btn);
         }
       } catch {
-        if (box.isConnected) box.innerHTML = `<p class="sub m-0">Suggested prompts are unavailable right now.</p>`;
+        if (box.isConnected && docId === docSel.value) box.innerHTML = `<p class="sub m-0">Suggested prompts are unavailable right now.</p>`;
       }
     }
 
     const docSel = $("intelEntityDoc");
-    docSel.onchange = () => loadPrompts(docSel.value);
+    docSel.onchange = () => {
+      $("intelEntitiesOut").replaceChildren();
+      loadPrompts(docSel.value);
+    };
     click("intelLoadPromptsBtn", () => loadPrompts(docSel.value));
     loadPrompts(docSel.value);
 
@@ -6726,8 +7468,8 @@ async function intelligence(initialTab = "formats") {
         li.className = "intel-item-row";
         const mainText = document.createElement("span");
         if (entry && typeof entry === "object") {
-          const headTxt = entry.term || entry.name || entry.equation || entry.value || entry.text || "";
-          const tailTxt = entry.definition || entry.context || entry.description || entry.label || "";
+          const headTxt = entry.field || entry.term || entry.name || entry.expression || entry.equation || entry.value || entry.text || "";
+          const tailTxt = entry.field ? entry.value : entry.definition || entry.context || entry.description || entry.label || "";
           if (headTxt && tailTxt) {
             const strong = document.createElement("strong");
             strong.textContent = headTxt;
@@ -6737,13 +7479,8 @@ async function intelligence(initialTab = "formats") {
             mainText.textContent = headTxt || tailTxt || intelNormalizeValue(entry);
           }
           li.append(mainText);
-          const cite = intelFormatCitation(entry);
-          if (cite) {
-            const chip = document.createElement("span");
-            chip.className = "intel-cite-chip";
-            chip.textContent = cite;
-            li.append(chip);
-          }
+          const doc = readyDocs.find(d => d.id === docSel.value);
+          if (entry.page_number || entry.page) intelRenderCitations(li, [{...entry, document_id: doc.id, filename: doc.filename, source_format: doc.source_format}]);
         } else {
           mainText.textContent = String(entry);
           li.append(mainText);
@@ -6759,17 +7496,21 @@ async function intelligence(initialTab = "formats") {
       const out = $("intelEntitiesOut");
       out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Extracting structured entities &amp; equations…</p></div>`;
       const res = await api("intelligence/entities", "POST", { document_id: docId });
-      if (myView !== viewVersion || activeTab !== "entities" || !out.isConnected) return;
+      if (myView !== viewVersion || activeTab !== "entities" || !out.isConnected || docId !== docSel.value) return;
       const grid = document.createElement("div");
       grid.className = "intel-entity-grid";
+      if (res.fields?.length) grid.append(renderEntityBucket("Structured fields", res.fields));
       grid.append(
         renderEntityBucket("Dates", Array.isArray(res.dates) ? res.dates : []),
-        renderEntityBucket("Numbers", Array.isArray(res.numbers) ? res.numbers : []),
+        renderEntityBucket("Numbers", res.figures || res.numbers || []),
+        renderEntityBucket("Emails", res.emails || []),
+        renderEntityBucket("Codes", res.codes || []),
         renderEntityBucket("Entities", Array.isArray(res.entities) ? res.entities : []),
         renderEntityBucket("Definitions", Array.isArray(res.definitions) ? res.definitions : []),
         renderEntityBucket("Equations", Array.isArray(res.equations) ? res.equations : []),
       );
       out.replaceChildren(grid);
+      if (res.truncated) out.prepend("Only part of the document was analyzed.");
     });
   }
 
@@ -6815,7 +7556,7 @@ async function intelligence(initialTab = "formats") {
       h2.textContent = "Comparison Matrix";
       panel.append(h2);
       const cols = Array.isArray(res.columns) ? res.columns : (Array.isArray(res.documents) ? res.documents : []);
-      const rows = Array.isArray(res.rows) ? res.rows : (Array.isArray(res.matrix) ? res.matrix : []);
+      const rows = Array.isArray(res.rows) ? res.rows : (Array.isArray(res.matrix) ? res.matrix : res.fields || []);
       if (!rows.length) {
         const p = document.createElement("p");
         p.className = "sub m-0";
@@ -6839,14 +7580,16 @@ async function intelligence(initialTab = "formats") {
           const tr = document.createElement("tr");
           const tdAspect = document.createElement("td");
           const aspectStrong = document.createElement("strong");
-          aspectStrong.textContent = r.aspect || r.topic || r.dimension || "Aspect";
+          aspectStrong.textContent = r.field || r.aspect || r.topic || r.dimension || "Aspect";
           tdAspect.append(aspectStrong);
+          if (r.status) tdAspect.append(document.createTextNode(" · " + r.status));
           tr.append(tdAspect);
           const vals = r.values || r.cells;
           if (Array.isArray(vals)) {
             for (const v of vals) {
               const td = document.createElement("td");
-              td.textContent = intelNormalizeValue(v);
+              td.textContent = v?.present === false ? "—" : intelNormalizeValue(v);
+              if (v?.page_number && !v.citations) intelRenderCitations(td, [v]);
               if (v && typeof v === "object" && v.citations) intelRenderCitations(td, v.citations);
               tr.append(td);
             }
@@ -6900,12 +7643,12 @@ async function intelligence(initialTab = "formats") {
           const row = document.createElement("div");
           row.className = "intel-finding-item";
           const st = document.createElement("strong");
-          st.textContent = item.topic || item.claim || item.title || "Finding";
+          st.textContent = item.field || item.topic || item.claim || item.title || "Finding";
           const body = document.createElement("p");
           body.className = "m-0 mt-1";
-          body.textContent = item.detail || item.description || item.summary || intelNormalizeValue(item);
+          body.textContent = item.detail || item.description || item.summary || (Array.isArray(item.values) ? item.values.map(v => v.filename + ' · ' + v.value).join(' / ') : intelNormalizeValue(item));
           row.append(st, body);
-          intelRenderCitations(row, item.citations || item.sources);
+          intelRenderCitations(row, item.citations || item.sources || item.values);
           card.append(row);
         }
         return card;
@@ -6935,6 +7678,12 @@ async function intelligence(initialTab = "formats") {
       renderMarkdownSafe(mdBox, res.summary || res.text || res.markdown || "", res.citations || []);
       panel.append(mdBox);
       intelRenderCitations(panel, res.citations || res.sources);
+      for (const point of res.summary_points || []) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = point.text;
+        panel.append(paragraph);
+        intelRenderCitations(panel, point.citations);
+      }
       out.replaceChildren(panel);
     });
   }
@@ -6972,8 +7721,8 @@ async function intelligence(initialTab = "formats") {
       const out = $("intelDiffOut");
       out.innerHTML = `<div class="panel" role="status"><p class="sub m-0">Computing document version diff…</p></div>`;
       const res = await api("intelligence/version-diff", "POST", {
-        left_document_id: leftId,
-        right_document_id: rightId,
+        left_id: leftId,
+        right_id: rightId,
       });
       if (myView !== viewVersion || activeTab !== "diff" || !out.isConnected) return;
       const added = Array.isArray(res.added) ? res.added : (Array.isArray(res.added_lines) ? res.added_lines : []);
@@ -6991,10 +7740,10 @@ async function intelligence(initialTab = "formats") {
       ratioBadge.textContent = "Change ratio: " + ratioPct + "%";
       const addBadge = document.createElement("span");
       addBadge.className = "intel-diff-badge intel-diff-add";
-      addBadge.textContent = "+" + added.length + " added";
+      addBadge.textContent = "+" + (res.added_count ?? added.length) + " added";
       const remBadge = document.createElement("span");
       remBadge.className = "intel-diff-badge intel-diff-del";
-      remBadge.textContent = "−" + removed.length + " removed";
+      remBadge.textContent = "−" + (res.removed_count ?? removed.length) + " removed";
       const unchBadge = document.createElement("span");
       unchBadge.className = "intel-diff-badge";
       unchBadge.textContent = unchangedCount + " unchanged";
@@ -7022,6 +7771,7 @@ async function intelligence(initialTab = "formats") {
           const row = document.createElement("div");
           row.className = "intel-diff-line " + cls;
           row.textContent = prefix + " " + intelNormalizeValue(line);
+          if (line.page_number) intelRenderCitations(row, [{...(prefix === "+" ? res.right : res.left), ...line}]);
           pre.append(row);
         }
         box.append(pre);
@@ -7049,26 +7799,40 @@ async function intelligence(initialTab = "formats") {
       return;
     }
     if (myView !== viewVersion || activeTab !== "evaluation" || !bodyEl.isConnected) return;
-    const fb = data.feedback || data.feedback_trends || {};
+    const fb = data.live_feedback || data.feedback || data.feedback_trends || {};
     const up = Number(fb.up ?? fb.thumbs_up ?? fb.positive ?? 0);
     const down = Number(fb.down ?? fb.thumbs_down ?? fb.negative ?? 0);
     const lat = data.latency || data.latency_ms || {};
     const p50 = lat.p50 ?? lat.p50_ms ?? null;
     const p95 = lat.p95 ?? lat.p95_ms ?? null;
-    const cache = data.cache || data.query_cache || {};
-    const benchmarks = Array.isArray(data.historical_benchmarks)
-      ? data.historical_benchmarks
-      : (Array.isArray(data.benchmarks) ? data.benchmarks : []);
+    const cache = me?.role === "admin" ? (data.cache || data.query_cache || {}) : {};
+    const history = data.historical_benchmarks;
+    const benchmarks = Array.isArray(history) ? history : [];
+    if (history && !Array.isArray(history)) {
+      const labels = {
+        hit_at_1: "Rank-1 retrieval", citation_accuracy: "Citation accuracy",
+        citation_coverage: "Citation coverage", answer_evidence_match: "Answer evidence",
+        not_found_accuracy: "Missing evidence", original_checks: "Original PDF checks",
+        additional_layout_checks: "Additional layout checks",
+      };
+      for (const [key, split] of [["full_104", "Full 104"], ["holdout_56", "Holdout 56"], ["real_pdf_checks", "Real PDFs"]]) {
+        for (const [metric, score] of Object.entries(history[key] || {})) {
+          benchmarks.push({suite: labels[metric] || metric, split, score, notes: "Offline baseline"});
+        }
+      }
+    } else if (!history && Array.isArray(data.benchmarks)) {
+      benchmarks.push(...data.benchmarks);
+    }
 
     bodyEl.replaceChildren();
 
     const stats = document.createElement("div");
     stats.className = "study-stats-grid";
     const statCards = [
-      ["Feedback Trends", "👍 " + up + "  ·  👎 " + down],
-      ["Latency p50", p50 !== null ? p50 + " ms" : "—"],
-      ["Latency p95", p95 !== null ? p95 + " ms" : "—"],
-      ["Cache hits / misses", (cache.hits ?? 0) + " / " + (cache.misses ?? 0)],
+      ["Your feedback", "👍 " + up + "  ·  👎 " + down],
+      ["Your latency p50", p50 !== null ? p50 + " ms" : "—"],
+      ["Your latency p95", p95 !== null ? p95 + " ms" : "—"],
+      ...(cache.hits != null ? [["Cache hits / misses", cache.hits + " / " + cache.misses]] : []),
     ];
     for (const [label, value] of statCards) {
       const card = document.createElement("div");
@@ -7081,6 +7845,43 @@ async function intelligence(initialTab = "formats") {
       stats.append(card);
     }
     bodyEl.append(stats);
+
+    function metricTable(title, columns, rows, note) {
+      if (!rows?.length) return;
+      const panel = document.createElement("section");
+      panel.className = "panel";
+      const heading = document.createElement("h2");
+      heading.textContent = title;
+      const wrap = document.createElement("div");
+      wrap.className = "grid-scroll";
+      const table = document.createElement("table");
+      table.setAttribute("aria-label", title);
+      const head = table.createTHead().insertRow();
+      for (const label of Object.values(columns)) {
+        const th = document.createElement("th");
+        th.textContent = label;
+        head.append(th);
+      }
+      const body = table.createTBody();
+      for (const row of rows) {
+        const tr = body.insertRow();
+        for (const key of Object.keys(columns)) tr.insertCell().textContent = row[key] ?? "—";
+      }
+      wrap.append(table);
+      panel.append(heading, wrap);
+      if (note) {
+        const caption = document.createElement("p");
+        caption.className = "sub";
+        caption.textContent = note;
+        panel.append(caption);
+      }
+      bodyEl.append(panel);
+    }
+    metricTable("Feedback by message date (UTC)", {date: "Date", up: "Helpful", down: "Needs work"}, data.feedback_trend);
+    metricTable("Library resources", {documents: "Documents", pages: "Pages", chunks: "Chunks", source_bytes: "Source bytes"}, data.resources && [data.resources]);
+    metricTable("Historical retrieval comparison · 48 questions", {
+      pipeline: "Pipeline", hit_at_1: "Rank-1 retrieval", citation_accuracy: "Citation accuracy", not_found_accuracy: "Missing evidence accuracy",
+    }, data.comparison, data.model_note);
 
     const benchPanel = document.createElement("section");
     benchPanel.className = "panel";
@@ -7097,7 +7898,7 @@ async function intelligence(initialTab = "formats") {
 
     const note = document.createElement("p");
     note.className = "sub mt-2";
-    note.textContent = "Verified historical evaluation runs (Full 104 / Holdout 56). No invented confidence percentages are displayed.";
+    note.textContent = "These scores come from earlier test runs (Full 104 / Holdout 56).";
     benchPanel.append(note);
 
     const wrap = document.createElement("div");
@@ -7135,6 +7936,7 @@ async function intelligence(initialTab = "formats") {
     benchPanel.append(wrap);
     bodyEl.append(benchPanel);
 
+    if (cache.hits == null) return;
     const cachePanel = document.createElement("section");
     cachePanel.className = "panel";
     const ch2 = document.createElement("h2");
