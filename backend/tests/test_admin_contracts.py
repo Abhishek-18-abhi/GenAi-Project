@@ -305,24 +305,38 @@ def _format_path(template: str, params: dict[str, Any]) -> str:
 def test_admin_contract_has_all_expected_endpoints():
     contract = _load_contract()
     endpoints = contract["endpoints"]
-    assert len(endpoints) == 15
+    assert len(endpoints) == 29
     keys = {(e["method"].upper(), e["path"]) for e in endpoints}
     expected = {
         ("POST", "/api/v1/admin/step-up"),
         ("PATCH", "/api/v1/admin/team/{uid}/role"),
+        ("DELETE", "/api/v1/admin/team/sessions/{sid}"),
+        ("POST", "/api/v1/admin/mfa/enroll"),
         ("POST", "/api/v1/admin/mfa/verify"),
         ("POST", "/api/v1/admin/mfa/disable"),
         ("POST", "/api/v1/admin/users/{uid}/notes"),
+        ("PATCH", "/api/v1/admin/users/{uid}/status"),
+        ("PATCH", "/api/v1/admin/users/{uid}/pro-temp"),
+        ("POST", "/api/v1/admin/users/{uid}/revoke-sessions"),
+        ("POST", "/api/v1/admin/users/{uid}/password-reset"),
+        ("POST", "/api/v1/admin/users/{uid}/reveal-email"),
         ("POST", "/api/v1/admin/users/bulk/export"),
         ("POST", "/api/v1/admin/users/bulk/temp-pro"),
         ("PUT", "/api/v1/admin/plans/{plan}/draft"),
         ("POST", "/api/v1/admin/plans/{plan}/preview"),
         ("POST", "/api/v1/admin/plans/{plan}/publish"),
+        ("POST", "/api/v1/admin/plans/{plan}/rollback/{version}"),
+        ("POST", "/api/v1/admin/subscriptions/{uid}/extend"),
+        ("POST", "/api/v1/admin/subscriptions/{uid}/revoke"),
         ("PATCH", "/api/v1/admin/inquiries/{iid}/workflow"),
         ("POST", "/api/v1/admin/inquiries/{iid}/approve-grant"),
         ("PATCH", "/api/v1/admin/tickets/{tid}/workflow"),
         ("POST", "/api/v1/admin/canned-responses"),
+        ("PATCH", "/api/v1/admin/canned-responses/{cid}"),
+        ("DELETE", "/api/v1/admin/canned-responses/{cid}"),
         ("POST", "/api/v1/admin/announcements/v2"),
+        ("PATCH", "/api/v1/admin/announcements/v2/{aid}"),
+        ("POST", "/api/v1/admin/announcements/v2/{aid}/archive"),
     }
     assert keys == expected
 

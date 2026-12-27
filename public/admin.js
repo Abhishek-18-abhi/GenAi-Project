@@ -2003,13 +2003,17 @@
             notify("Enter a whole number of days between 1 and 365.");
             return;
           }
-          const reason = prompt("Optional reason (saved to audit log):", "");
+          const reason = prompt("Reason (required, saved to audit log):", "Pilot trial extension");
           if (reason === null) return;
+          const cleanReason = reason.trim().slice(0, 240);
+          if (!cleanReason) {
+            notify("A reason is required for bulk temporary Pro grants.");
+            return;
+          }
           if (!confirm(`Grant ${days} day(s) of temporary Pro to ${ids.length} selected user(s)?`)) {
             return;
           }
-          const payload = { user_ids: ids, days };
-          if (reason.trim()) payload.reason = reason.trim().slice(0, 240);
+          const payload = { user_ids: ids, days, reason: cleanReason };
           const res = await adminApi("admin/users/bulk/temp-pro", "POST", payload);
           const updated = res?.updated ?? res?.count ?? ids.length;
           const skipped = res?.skipped ? ` (${res.skipped} skipped)` : "";
@@ -2430,7 +2434,7 @@
             const saved = await adminApi(
               "admin/users/" + encodeURIComponent(uid) + "/notes",
               "POST",
-              { note: text },
+              { body: text },
             );
             noteInput.value = "";
             if (Array.isArray(saved?.notes)) {
@@ -3309,8 +3313,8 @@
               const workflowPayload = {
                 status,
                 priority,
-                assignee,
-                admin_note: message || null,
+                assigned_to: assignee,
+                reply: message || null,
                 internal_note: internalNote,
               };
               try {
@@ -3589,12 +3593,14 @@
       const startsIso = action === "schedule" ? draft.starts_at : null;
       const endsIso = draft.ends_at;
       const v2Payload = {
-        ...draft,
-        action,
+        title: draft.title,
+        body: draft.body,
+        severity: draft.severity,
+        delivery: draft.delivery,
+        audience: draft.audience,
+        pinned: draft.pinned,
         starts_at: startsIso,
         ends_at: endsIso,
-        publish_at: startsIso,
-        expires_at: endsIso,
       };
       if (
         !confirm(
@@ -4135,6 +4141,7 @@
       pages,
       pages_per_pdf: pages,
       max_size_mb: maxSizeMb,
+      max_file_mb: maxSizeMb,
       questions,
       questions_per_month: questions,
       storage_mb: storageMb,
@@ -4361,7 +4368,7 @@
           const res = await adminApi(
             "admin/plans/" + encodeURIComponent(live.name) + "/preview",
             "POST",
-            payload,
+            { config: payload },
           );
           if (impactBox.isConnected) renderImpactPreview(impactBox, live.name, res);
         }, previewBtn);
@@ -4396,7 +4403,10 @@
             await adminApi(
               "admin/plans/" + encodeURIComponent(live.name) + "/publish",
               "POST",
-              payload,
+              {
+                confirm: "PUBLISH " + String(live.name).toUpperCase(),
+                config: payload,
+              },
             );
             notify(live.name + " plan published.");
             if (typeof onChanged === "function") await onChanged();
@@ -4412,7 +4422,7 @@
           await adminApi(
             "admin/plans/" + encodeURIComponent(live.name) + "/draft",
             "PUT",
-            payload,
+            { config: payload },
           );
           notify(live.name + " draft saved.");
           if (typeof onChanged === "function") await onChanged();
@@ -4542,7 +4552,7 @@
                     encodeURIComponent(grantId) +
                     "/extend",
                   "POST",
-                  { days },
+                  { days, expected: g.plan },
                 );
                 notify("Access extended by " + days + " day(s).");
                 if (body.isConnected) await loadSubscriptionsOverview(mask);
@@ -4566,6 +4576,7 @@
                     encodeURIComponent(grantId) +
                     "/revoke",
                   "POST",
+                  { expected: g.plan },
                 );
                 notify("Access revoked.");
                 if (body.isConnected) await loadSubscriptionsOverview(mask);
@@ -4992,20 +5003,19 @@
       errBox.hidden = true;
       const seats = Number.parseInt(seatsInput.value, 10);
       const rawDays = daysInput.value.trim();
-      const expiry_days = rawDays ? Number.parseInt(rawDays, 10) : null;
+      const days = rawDays ? Number.parseInt(rawDays, 10) : 30;
       if (!Number.isFinite(seats) || seats < 1) {
         errBox.textContent = "Enter a valid number of seats (at least 1).";
         errBox.hidden = false;
         return;
       }
-      if (expiry_days !== null && (!Number.isFinite(expiry_days) || expiry_days < 1)) {
-        errBox.textContent = "Enter a valid expiry duration in days or leave blank.";
+      if (!Number.isFinite(days) || days < 1 || days > 365) {
+        errBox.textContent = "Enter a valid duration in days (1–365).";
         errBox.hidden = false;
         return;
       }
       submitBtn.disabled = true;
-      const payload = { seats };
-      if (expiry_days !== null) payload.expiry_days = expiry_days;
+      const payload = { seats, days };
       adminApi(
         "admin/inquiries/" + encodeURIComponent(item.id) + "/approve-grant",
         "POST",
@@ -5261,12 +5271,12 @@
               return;
             run(async () => {
               await adminApi(
-                "admin/inquiries/" + encodeURIComponent(item.id),
+                "admin/inquiries/" + encodeURIComponent(item.id) + "/workflow",
                 "PATCH",
                 {
-                  status: next,
-                  response,
-                  assignee,
+                  workflow_status: next,
+                  response: response || null,
+                  assigned_to: assignee,
                   internal_note: internalNote,
                 },
               );

@@ -214,6 +214,153 @@
         "starts_at": "2026-12-28T00:00:00Z",
         "ends_at": "2026-12-29T00:00:00Z"
       }
+    },
+    {
+      "name": "revoke_admin_session",
+      "method": "DELETE",
+      "path": "/api/v1/admin/team/sessions/{sid}",
+      "sample_path_params": {
+        "sid": "55555555-5555-4555-8555-555555555555"
+      },
+      "body": null
+    },
+    {
+      "name": "admin_mfa_enroll",
+      "method": "POST",
+      "path": "/api/v1/admin/mfa/enroll",
+      "sample_path_params": {},
+      "body": null
+    },
+    {
+      "name": "update_user_status",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/{uid}/status",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": {
+        "suspended": true,
+        "reason": "Policy review"
+      }
+    },
+    {
+      "name": "grant_user_temp_pro",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/{uid}/pro-temp",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": {
+        "days": 7,
+        "reason": "Support extension"
+      }
+    },
+    {
+      "name": "revoke_user_sessions",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{uid}/revoke-sessions",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": null
+    },
+    {
+      "name": "send_user_password_reset",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{uid}/password-reset",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": null
+    },
+    {
+      "name": "reveal_user_email",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{uid}/reveal-email",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": null
+    },
+    {
+      "name": "rollback_plan",
+      "method": "POST",
+      "path": "/api/v1/admin/plans/{plan}/rollback/{version}",
+      "sample_path_params": {
+        "plan": "Pro",
+        "version": 1
+      },
+      "body": {
+        "reason": "Rollback after review"
+      }
+    },
+    {
+      "name": "extend_subscription",
+      "method": "POST",
+      "path": "/api/v1/admin/subscriptions/{uid}/extend",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": {
+        "days": 30,
+        "expected": "Pro",
+        "reason": "Courtesy extension"
+      }
+    },
+    {
+      "name": "revoke_subscription",
+      "method": "POST",
+      "path": "/api/v1/admin/subscriptions/{uid}/revoke",
+      "sample_path_params": {
+        "uid": "22222222-2222-4222-8222-222222222222"
+      },
+      "body": {
+        "expected": "Pro",
+        "reason": "Grant expired"
+      }
+    },
+    {
+      "name": "update_canned_response",
+      "method": "PATCH",
+      "path": "/api/v1/admin/canned-responses/{cid}",
+      "sample_path_params": {
+        "cid": "66666666-6666-4666-8666-666666666666"
+      },
+      "body": {
+        "title": "Updated upload guidance",
+        "category": "uploads",
+        "body": "Please ensure your PDF is under your plan size limit."
+      }
+    },
+    {
+      "name": "delete_canned_response",
+      "method": "DELETE",
+      "path": "/api/v1/admin/canned-responses/{cid}",
+      "sample_path_params": {
+        "cid": "66666666-6666-4666-8666-666666666666"
+      },
+      "body": null
+    },
+    {
+      "name": "update_announcement_v2",
+      "method": "PATCH",
+      "path": "/api/v1/admin/announcements/v2/{aid}",
+      "sample_path_params": {
+        "aid": "77777777-7777-4777-8777-777777777777"
+      },
+      "body": {
+        "title": "Updated maintenance notice",
+        "severity": "warning"
+      }
+    },
+    {
+      "name": "archive_announcement_v2",
+      "method": "POST",
+      "path": "/api/v1/admin/announcements/v2/{aid}/archive",
+      "sample_path_params": {
+        "aid": "77777777-7777-4777-8777-777777777777"
+      },
+      "body": null
     }
   ]
 }
