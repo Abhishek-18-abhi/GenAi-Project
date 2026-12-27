@@ -759,7 +759,22 @@ async def list_announcements_v2(
         )
     now = datetime.now(UTC)
     items = [
-        {**r, "active": announcement_is_active(r, now=now)} for r in rows
+        {
+            "id": str(r["id"]) if r.get("id") is not None else None,
+            "title": r.get("title"),
+            "body": r.get("body"),
+            "severity": r.get("severity"),
+            "delivery": r.get("delivery"),
+            "audience": r.get("audience"),
+            "pinned": bool(r.get("pinned")),
+            "starts_at": r.get("starts_at"),
+            "ends_at": r.get("ends_at"),
+            "archived_at": r.get("archived_at"),
+            "created_by": str(r["created_by"]) if r.get("created_by") is not None else None,
+            "created_at": r.get("created_at"),
+            "active": announcement_is_active(r, now=now),
+        }
+        for r in rows
     ]
     return {"items": items}
 
