@@ -4352,3 +4352,149 @@ html[data-theme="dark"] .admin-plan-draft-details {
 html[data-theme="dark"] .admin-impact-warn {
   color: #f4dca0;
 }
+
+/* Phase 4 Admin: SLA badges, internal notes, canned responses, announcement preview */
+.admin-sla-badge.is-ok {
+  background: #e4f5df;
+  color: #1f5432;
+}
+.admin-sla-badge.is-due_soon {
+  background: #fff4d6;
+  color: #7c5206;
+}
+.admin-sla-badge.is-overdue {
+  background: #feeae1;
+  color: #a03224;
+  font-weight: 700;
+}
+.admin-internal-note-box {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed #c79a2b;
+  background: #fffbeb;
+}
+.admin-internal-note-label {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #7c5206;
+  margin-bottom: 6px;
+}
+.admin-canned-bar {
+  margin: 12px 0;
+}
+.admin-canned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+.admin-canned-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafcf9;
+}
+.admin-canned-item p {
+  margin: 4px 0 0;
+}
+.admin-canned-picker {
+  margin-top: 10px;
+}
+.admin-canned-picker select {
+  flex: 1;
+  min-width: 180px;
+}
+.admin-modal-dialog {
+  width: min(520px, 94vw);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 24px;
+  color: inherit;
+  background: white;
+}
+.admin-modal-dialog::backdrop {
+  background: #102e2780;
+}
+.admin-ann-severity.is-info {
+  background: #e3f0fb;
+  color: #164e7a;
+}
+.admin-ann-severity.is-warning {
+  background: #fff4d6;
+  color: #7c5206;
+}
+.admin-ann-severity.is-critical {
+  background: #feeae1;
+  color: #a03224;
+  font-weight: 700;
+}
+.admin-ann-pin-badge {
+  background: #e7e5f9;
+  color: #3f3382;
+}
+.admin-ann-preview-card {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border-left: 4px solid #2b7bb9;
+  background: #f4f9fd;
+}
+.admin-ann-preview-card.is-warning {
+  border-left-color: #c78b18;
+  background: #fffaf0;
+}
+.admin-ann-preview-card.is-critical {
+  border-left-color: #b83a2d;
+  background: #fff4f2;
+}
+html[data-theme="dark"] .admin-sla-badge.is-ok {
+  background: #173a2a;
+  color: #86efac;
+}
+html[data-theme="dark"] .admin-sla-badge.is-due_soon,
+html[data-theme="dark"] .admin-ann-severity.is-warning {
+  background: #3d3119;
+  color: #f4dca0;
+}
+html[data-theme="dark"] .admin-sla-badge.is-overdue,
+html[data-theme="dark"] .admin-ann-severity.is-critical {
+  background: #442320;
+  color: #ffb8ac;
+}
+html[data-theme="dark"] .admin-internal-note-box {
+  background: #2f2814;
+  border-color: #9e7a22;
+}
+html[data-theme="dark"] .admin-internal-note-label {
+  color: #f4dca0;
+}
+html[data-theme="dark"] .admin-canned-item,
+html[data-theme="dark"] .admin-modal-dialog {
+  background: #1a2a24;
+  border-color: #3b5048;
+}
+html[data-theme="dark"] .admin-ann-severity.is-info {
+  background: #183247;
+  color: #9dd1fa;
+}
+html[data-theme="dark"] .admin-ann-pin-badge {
+  background: #2d264d;
+  color: #c8beff;
+}
+html[data-theme="dark"] .admin-ann-preview-card {
+  background: #182a38;
+}
+html[data-theme="dark"] .admin-ann-preview-card.is-warning {
+  background: #2f2814;
+}
+html[data-theme="dark"] .admin-ann-preview-card.is-critical {
+  background: #361e1c;
+}

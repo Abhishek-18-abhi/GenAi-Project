@@ -9,6 +9,52 @@
     "Rejected",
     "Resolved",
   ];
+  const inquiryWorkflowLabels = {
+    new: "New",
+    in_review: "In review",
+    need_info: "Need info",
+    approved: "Approved",
+    rejected: "Rejected",
+    converted: "Converted",
+  };
+  const inquiryWorkflowMap = {
+    New: "new",
+    "Under review": "in_review",
+    "Awaiting response": "need_info",
+    Approved: "approved",
+    Rejected: "rejected",
+    Resolved: "converted",
+    new: "new",
+    in_review: "in_review",
+    need_info: "need_info",
+    approved: "approved",
+    rejected: "rejected",
+    converted: "converted",
+  };
+  const ticketAllowedTransitions = {
+    open: ["open", "in_progress", "awaiting_user", "resolved", "closed"],
+    in_progress: ["in_progress", "open", "awaiting_user", "resolved", "closed"],
+    awaiting_user: ["awaiting_user", "open", "in_progress", "resolved", "closed"],
+    resolved: ["resolved", "closed", "open"],
+    closed: ["closed", "open"],
+  };
+  const announcementAudiences = {
+    all: "All users",
+    free: "Free",
+    pro: "Pro",
+    business: "Business",
+    new_users: "New users",
+  };
+  const announcementSeverities = {
+    info: "Info",
+    warning: "Warning",
+    critical: "Critical",
+  };
+  const announcementDeliveries = {
+    banner: "Banner",
+    notification: "Notification",
+    both: "Banner & notification",
+  };
   const newsKinds = {
     general: "General announcement",
     feature: "New feature",
@@ -29,6 +75,122 @@
 
   let notifPollTimer = null;
   let mfaEnabledCache = null;
+  let inquiryTemplatesCache = null;
+  let cannedResponsesCache = null;
+  let teamAssigneesCache = null;
+
+  function normalizeInquiryStatus(raw) {
+    if (!raw) return "new";
+    return inquiryWorkflowMap[raw] || inquiryWorkflowMap[String(raw).toLowerCase()] || "new";
+  }
+
+  function formatSlaAge(createdAt) {
+    const ts = new Date(createdAt).getTime();
+    if (!Number.isFinite(ts)) return "";
+    const hours = Math.max(0, Math.floor((Date.now() - ts) / 3600000));
+    if (hours < 1) return "<1h";
+    if (hours < 48) return hours + "h";
+    return Math.floor(hours / 24) + "d";
+  }
+
+  function buildSlaBadge(record, createdAt, isClosed = false) {
+    const rawState = String(record?.sla_status || record?.sla?.status || "").toLowerCase();
+    const ageLabel = record?.sla_age || record?.sla?.age || formatSlaAge(createdAt);
+    let state = "ok";
+    if (["ok", "due_soon", "overdue"].includes(rawState)) {
+      state = rawState;
+    } else if (!isClosed && createdAt) {
+      const ts = new Date(createdAt).getTime();
+      const hours = Number.isFinite(ts) ? (Date.now() - ts) / 3600000 : 0;
+      if (hours >= 72) state = "overdue";
+      else if (hours >= 24) state = "due_soon";
+      else state = "ok";
+    }
+    const textMap = { ok: "SLA OK", due_soon: "Due soon", overdue: "Overdue" };
+    const badge = document.createElement("span");
+    badge.className = "badge admin-sla-badge is-" + state;
+    badge.textContent = ageLabel ? `${textMap[state]} · ${ageLabel}` : textMap[state];
+    return badge;
+  }
+
+  function toLocalInputValue(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return "";
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+  }
+
+  function createAssigneeDatalist(id, emails) {
+    let dl = document.getElementById(id);
+    if (!dl) {
+      dl = document.createElement("datalist");
+      dl.id = id;
+      document.body.append(dl);
+    }
+    dl.replaceChildren();
+    for (const email of emails || []) {
+      const opt = document.createElement("option");
+      opt.value = email;
+      dl.append(opt);
+    }
+    return dl;
+  }
+
+  async function ensureTeamAssignees() {
+    if (Array.isArray(teamAssigneesCache)) return teamAssigneesCache;
+    try {
+      const res = await adminApi("admin/team");
+      const items = res?.items || res?.members || (Array.isArray(res) ? res : []);
+      teamAssigneesCache = items
+        .map((m) => m.email || m.user_email)
+        .filter(Boolean);
+    } catch {
+      teamAssigneesCache = [];
+    }
+    return teamAssigneesCache;
+  }
+
+  async function ensureInquiryTemplates(force = false) {
+    if (!force && Array.isArray(inquiryTemplatesCache)) return inquiryTemplatesCache;
+    try {
+      const res = await adminApi("admin/inquiries/templates");
+      const list = res?.items || res?.templates || (Array.isArray(res) ? res : []);
+      inquiryTemplatesCache = list.filter((t) => t && (t.body || t.content || t.text));
+    } catch {
+      inquiryTemplatesCache = [];
+    }
+    return inquiryTemplatesCache;
+  }
+
+  async function ensureCannedResponses(force = false) {
+    if (!force && Array.isArray(cannedResponsesCache)) return cannedResponsesCache;
+    try {
+      const res = await adminApi("admin/canned-responses");
+      const list = res?.items || res?.responses || (Array.isArray(res) ? res : []);
+      cannedResponsesCache = list;
+    } catch {
+      cannedResponsesCache = [];
+    }
+    return cannedResponsesCache;
+  }
+
+  function createInternalNoteBox(labelText, existingText = "") {
+    const box = document.createElement("div");
+    box.className = "admin-internal-note-box";
+    const lbl = document.createElement("span");
+    lbl.className = "admin-internal-note-label";
+    lbl.textContent = labelText || "Internal only — never shown to user";
+    box.append(lbl);
+    if (existingText) {
+      const p = document.createElement("p");
+      p.className = "whitespace-pre-wrap";
+      p.textContent = existingText;
+      box.append(p);
+    }
+    return box;
+  }
 
   function currentAdminRole() {
     return typeof me?.admin_role === "string" ? me.admin_role : "";
@@ -1203,7 +1365,7 @@
               <option value="open" selected>Open</option>
               <option value="handled">Handled</option>
               <option value="all">All</option>
-              ${inquiryStates.map((s) => `<option>${s}</option>`).join("")}
+              ${Object.entries(inquiryWorkflowLabels).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}
             </select>
             <button type="submit">Search</button>
           </form>
@@ -1226,6 +1388,7 @@
             <label>Priority<select name="priority" id="ticketPriorityFilter"><option value="all">All priorities</option>${supportOptions(supportPriorities)}</select></label>
             <button type="submit">Search tickets</button>
           </form>
+          <div id="cannedResponsesBar" class="admin-canned-bar" ${canManageTickets() ? "" : "hidden"}></div>
           <div id="ticketsList" aria-live="polite"></div>
         </section>
         <section id="adminPlatform">
@@ -2495,6 +2658,147 @@
     }
   }
 
+  function renderCannedResponsesBar(onChanged) {
+    const bar = $("cannedResponsesBar");
+    if (!bar || !canManageTickets()) return;
+    bar.replaceChildren();
+    const details = document.createElement("details");
+    details.className = "panel admin-canned-manager";
+    const summary = document.createElement("summary");
+    const list = Array.isArray(cannedResponsesCache) ? cannedResponsesCache : [];
+    summary.textContent = `Canned responses (${list.length})`;
+    details.append(summary);
+
+    const formEl = document.createElement("form");
+    formEl.className = "admin-canned-form";
+    const titleLabel = document.createElement("label");
+    titleLabel.textContent = "Title";
+    const titleInput = document.createElement("input");
+    titleInput.name = "title";
+    titleInput.maxLength = 120;
+    titleInput.required = true;
+    titleInput.placeholder = "e.g. Reset instructions";
+    titleLabel.append(titleInput);
+
+    const bodyLabel = document.createElement("label");
+    bodyLabel.textContent = "Response text";
+    const bodyInput = document.createElement("textarea");
+    bodyInput.name = "body";
+    bodyInput.rows = 2;
+    bodyInput.maxLength = 4000;
+    bodyInput.required = true;
+    bodyLabel.append(bodyInput);
+
+    const formActions = document.createElement("div");
+    formActions.className = "actions";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "submit";
+    saveBtn.className = "primary";
+    saveBtn.textContent = "Add canned response";
+    const cancelEditBtn = document.createElement("button");
+    cancelEditBtn.type = "button";
+    cancelEditBtn.textContent = "Cancel edit";
+    cancelEditBtn.hidden = true;
+    formActions.append(saveBtn, cancelEditBtn);
+    formEl.append(titleLabel, bodyLabel, formActions);
+
+    let editingId = null;
+    const resetForm = () => {
+      editingId = null;
+      titleInput.value = "";
+      bodyInput.value = "";
+      saveBtn.textContent = "Add canned response";
+      cancelEditBtn.hidden = true;
+    };
+    cancelEditBtn.onclick = resetForm;
+
+    formEl.onsubmit = (e) => {
+      e.preventDefault();
+      const title = titleInput.value.trim();
+      const body = bodyInput.value.trim();
+      if (!title || !body) return notify("Enter both title and response text.");
+      run(async () => {
+        if (editingId) {
+          await adminApi(
+            "admin/canned-responses/" + encodeURIComponent(editingId),
+            "PATCH",
+            { title, body },
+          );
+          notify("Canned response updated.");
+        } else {
+          await adminApi("admin/canned-responses", "POST", { title, body });
+          notify("Canned response created.");
+        }
+        resetForm();
+        await ensureCannedResponses(true);
+        if (bar.isConnected) {
+          renderCannedResponsesBar(onChanged);
+          if (typeof onChanged === "function") onChanged();
+        }
+      }, saveBtn);
+    };
+
+    const itemsWrap = document.createElement("div");
+    itemsWrap.className = "admin-canned-list";
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "sub";
+      empty.textContent = "No canned responses saved yet.";
+      itemsWrap.append(empty);
+    } else {
+      for (const cr of list) {
+        const row = document.createElement("div");
+        row.className = "admin-canned-item";
+        const info = document.createElement("div");
+        const st = document.createElement("strong");
+        st.textContent = cr.title || "Untitled";
+        const preview = document.createElement("p");
+        preview.className = "sub whitespace-pre-wrap";
+        preview.textContent = cr.body || cr.content || cr.text || "";
+        info.append(st, preview);
+        const btns = document.createElement("div");
+        btns.className = "actions";
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => {
+          editingId = cr.id;
+          titleInput.value = cr.title || "";
+          bodyInput.value = cr.body || cr.content || cr.text || "";
+          saveBtn.textContent = "Save changes";
+          cancelEditBtn.hidden = false;
+          details.open = true;
+          titleInput.focus();
+        };
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = () => {
+          if (!confirm(`Delete canned response "${cr.title || "Untitled"}"?`)) return;
+          run(async () => {
+            await adminApi(
+              "admin/canned-responses/" + encodeURIComponent(cr.id),
+              "DELETE",
+            );
+            notify("Canned response deleted.");
+            await ensureCannedResponses(true);
+            if (bar.isConnected) {
+              renderCannedResponsesBar(onChanged);
+              if (typeof onChanged === "function") onChanged();
+            }
+          }, delBtn);
+        };
+        btns.append(editBtn, delBtn);
+        row.append(info, btns);
+        itemsWrap.append(row);
+      }
+    }
+
+    details.append(itemsWrap, formEl);
+    bar.append(details);
+  }
+
   async function loadAdminTickets(mask = false, offset = 0) {
     const node = $("ticketsList");
     const params = new URLSearchParams(new FormData($("ticketSearch")));
@@ -2502,8 +2806,16 @@
     const draw = (n) => loadAdminTickets(mask, n);
     setLoading(node, "Loading tickets…");
     try {
-      const { items, more } = await adminApi("admin/tickets?" + params);
+      const [{ items, more }, canned, assignees] = await Promise.all([
+        adminApi("admin/tickets?" + params),
+        canManageTickets() ? ensureCannedResponses() : Promise.resolve([]),
+        canManageTickets() ? ensureTeamAssignees() : Promise.resolve([]),
+      ]);
       if (!node.isConnected) return;
+      if (canManageTickets()) {
+        createAssigneeDatalist("adminTicketAssignees", assignees);
+        renderCannedResponsesBar(() => draw(offset));
+      }
       if (!items.length) {
         setEmpty(node, "No support tickets match these filters.");
         return;
@@ -2514,44 +2826,100 @@
         const path = "tickets/" + encodeURIComponent(t.id);
         const card = document.createElement("article");
         card.className = "panel admin-ticket-card break-words";
-        card.innerHTML = `<div class="row"><strong>${esc(t.subject)}</strong>
-            <span class="badge admin-ticket-badge is-${esc(t.status)}">${esc(supportStatuses[t.status])}</span></div>
-          <small>${esc(maskEmail(t.user_email, mask))} · ${esc(t.category)} · ${esc(supportPriorities[t.priority])} priority · ${new Date(t.created_at).toLocaleString()}</small>
-          <p class="whitespace-pre-wrap">${esc(t.message)}</p>
-          ${t.admin_note ? `<p class="whitespace-pre-wrap"><strong>Latest support reply</strong><br>${esc(t.admin_note)}</p>` : ""}
-          <details><summary>Conversation history</summary><div aria-live="polite"></div></details>
-          ${allowReply ? `<form>
-            <div class="actions">
-              <label>Status<select name="status">${supportOptions(supportStatuses, t.status)}</select></label>
-              <label>Priority<select name="priority">${supportOptions(supportPriorities, t.priority)}</select></label></div>
-            <label>Reply to user (optional)<textarea name="message" maxlength="4000" rows="2"></textarea></label>
-            <div class="actions"><button class="primary" type="submit">Update ticket</button></div></form>` : ""}`;
-        node.append(card);
-        const details = card.querySelector("details");
-        const history = details.querySelector("div");
+
+        const headerRow = document.createElement("div");
+        headerRow.className = "row";
+        const titleEl = document.createElement("strong");
+        titleEl.textContent = t.subject || "Untitled ticket";
+        const badgeWrap = document.createElement("div");
+        badgeWrap.className = "actions";
+        const statusBadge = document.createElement("span");
+        statusBadge.className = "badge admin-ticket-badge is-" + (t.status || "open");
+        statusBadge.textContent = supportStatuses[t.status] || t.status || "Open";
+        const isClosed = t.status === "resolved" || t.status === "closed";
+        badgeWrap.append(statusBadge, buildSlaBadge(t, t.created_at, isClosed));
+        headerRow.append(titleEl, badgeWrap);
+        card.append(headerRow);
+
+        const meta = document.createElement("small");
+        const metaParts = [
+          maskEmail(t.user_email, mask),
+          t.category,
+          (supportPriorities[t.priority] || t.priority || "Normal") + " priority",
+          t.assignee ? "Assigned: " + t.assignee : "",
+          new Date(t.created_at).toLocaleString(),
+        ].filter(Boolean);
+        meta.textContent = metaParts.join(" · ");
+        card.append(meta);
+
+        const msgP = document.createElement("p");
+        msgP.className = "whitespace-pre-wrap";
+        msgP.textContent = t.message || "";
+        card.append(msgP);
+
+        if (t.admin_note) {
+          const replyP = document.createElement("p");
+          replyP.className = "whitespace-pre-wrap";
+          const replyStrong = document.createElement("strong");
+          replyStrong.textContent = "Latest support reply";
+          replyP.append(replyStrong, document.createElement("br"), document.createTextNode(t.admin_note));
+          card.append(replyP);
+        }
+
+        const existingInternal = t.internal_note || t.internal_notes || "";
+        if (existingInternal) {
+          card.append(
+            createInternalNoteBox(
+              "Internal only — never shown to user",
+              typeof existingInternal === "string"
+                ? existingInternal
+                : JSON.stringify(existingInternal),
+            ),
+          );
+        }
+
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Conversation history";
+        const history = document.createElement("div");
+        history.setAttribute("aria-live", "polite");
+        details.append(summary, history);
+        card.append(details);
+
         async function thread(before) {
-          const { items, more } = await adminApi(
+          const { items: rItems, more: rMore } = await adminApi(
             path + "/replies" + (before ? "?before=" + before : ""),
           );
           history.querySelector("button")?.remove();
           if (!before) {
-            history.textContent = items.length ? "" : "No further replies.";
+            history.textContent = rItems.length ? "" : "No further replies.";
           }
-          for (const reply of items.reverse()) {
-            const p = document.createElement("p");
-            p.className = "whitespace-pre-wrap";
-            p.textContent =
-              (reply.from_admin ? "Support" : "User") +
-              " · " +
-              new Date(reply.created_at).toLocaleString() +
-              "\n" +
-              reply.message;
-            history.prepend(p);
+          for (const reply of rItems.reverse()) {
+            const isInternal = Boolean(reply.is_internal || reply.internal);
+            if (isInternal) {
+              const box = createInternalNoteBox(
+                "Internal only — never shown to user · " +
+                  new Date(reply.created_at).toLocaleString(),
+                reply.message || "",
+              );
+              history.prepend(box);
+            } else {
+              const p = document.createElement("p");
+              p.className = "whitespace-pre-wrap";
+              p.textContent =
+                (reply.from_admin ? "Support" : "User") +
+                " · " +
+                new Date(reply.created_at).toLocaleString() +
+                "\n" +
+                (reply.message || "");
+              history.prepend(p);
+            }
           }
-          if (more) {
+          if (rMore) {
             const older = document.createElement("button");
+            older.type = "button";
             older.textContent = "Earlier replies";
-            older.onclick = () => run(() => thread(items.at(-1).id), older);
+            older.onclick = () => run(() => thread(rItems.at(-1).id), older);
             history.prepend(older);
           }
         }
@@ -2565,31 +2933,189 @@
             );
           }
         };
-        const editor = card.querySelector("form");
-        if (!editor) continue;
-        editor.onsubmit = (e) => {
-          e.preventDefault();
-          const { message, status, priority } = Object.fromEntries(
-            new FormData(editor),
-          );
-          run(async () => {
-            if (
-              !confirm(
-                message.trim()
-                  ? "Send this reply and update the ticket?"
-                  : "Update this ticket?",
+
+        if (allowReply) {
+          if (isClosed) {
+            const reopenRow = document.createElement("div");
+            reopenRow.className = "actions";
+            const reopenBtn = document.createElement("button");
+            reopenBtn.type = "button";
+            reopenBtn.textContent = "Reopen ticket";
+            reopenBtn.onclick = () =>
+              run(async () => {
+                if (!confirm("Reopen this support ticket?")) return;
+                try {
+                  await adminApi("admin/" + path + "/workflow", "PATCH", {
+                    status: "open",
+                  });
+                } catch (err) {
+                  if (err?.status === 404) {
+                    await adminApi("admin/" + path, "PATCH", {
+                      status: "open",
+                      priority: t.priority,
+                      admin_note: null,
+                    });
+                  } else {
+                    throw err;
+                  }
+                }
+                notify("Ticket reopened.");
+                if (card.isConnected) await draw(offset);
+              }, reopenBtn);
+            reopenRow.append(reopenBtn);
+            card.append(reopenRow);
+          }
+
+          const editor = document.createElement("form");
+          const fieldsRow = document.createElement("div");
+          fieldsRow.className = "actions";
+
+          const statusLabel = document.createElement("label");
+          statusLabel.textContent = "Status";
+          const statusSelect = document.createElement("select");
+          statusSelect.name = "status";
+          const allowed = ticketAllowedTransitions[t.status] || Object.keys(supportStatuses);
+          for (const [val, label] of Object.entries(supportStatuses)) {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.textContent = label;
+            if (val === t.status) opt.selected = true;
+            if (!allowed.includes(val)) opt.disabled = true;
+            statusSelect.append(opt);
+          }
+          statusLabel.append(statusSelect);
+
+          const priorityLabel = document.createElement("label");
+          priorityLabel.textContent = "Priority";
+          const prioritySelect = document.createElement("select");
+          prioritySelect.name = "priority";
+          for (const [val, label] of Object.entries(supportPriorities)) {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.textContent = label;
+            if (val === t.priority) opt.selected = true;
+            prioritySelect.append(opt);
+          }
+          priorityLabel.append(prioritySelect);
+
+          const assigneeLabel = document.createElement("label");
+          assigneeLabel.textContent = "Assignee";
+          const assigneeInput = document.createElement("input");
+          assigneeInput.type = "text";
+          assigneeInput.name = "assignee";
+          assigneeInput.setAttribute("list", "adminTicketAssignees");
+          assigneeInput.maxLength = 200;
+          assigneeInput.placeholder = "Unassigned";
+          assigneeInput.value = t.assignee || "";
+          assigneeLabel.append(assigneeInput);
+
+          fieldsRow.append(statusLabel, priorityLabel, assigneeLabel);
+          editor.append(fieldsRow);
+
+          const replyLabel = document.createElement("label");
+          replyLabel.textContent = "Reply to user (optional)";
+          const replyArea = document.createElement("textarea");
+          replyArea.name = "message";
+          replyArea.maxLength = 4000;
+          replyArea.rows = 2;
+          replyLabel.append(replyArea);
+
+          if (canned.length) {
+            const cannedRow = document.createElement("div");
+            cannedRow.className = "actions admin-canned-picker";
+            const cannedSelect = document.createElement("select");
+            cannedSelect.setAttribute("aria-label", "Insert canned response");
+            const placeholderOpt = document.createElement("option");
+            placeholderOpt.value = "";
+            placeholderOpt.textContent = "Select canned response…";
+            cannedSelect.append(placeholderOpt);
+            for (const cr of canned) {
+              const opt = document.createElement("option");
+              opt.value = cr.body || cr.content || cr.text || "";
+              opt.textContent = cr.title || "Untitled";
+              cannedSelect.append(opt);
+            }
+            const insertBtn = document.createElement("button");
+            insertBtn.type = "button";
+            insertBtn.textContent = "Insert";
+            insertBtn.onclick = () => {
+              if (!cannedSelect.value) return;
+              replyArea.value = replyArea.value
+                ? replyArea.value + "\n\n" + cannedSelect.value
+                : cannedSelect.value;
+              replyArea.focus();
+            };
+            cannedRow.append(cannedSelect, insertBtn);
+            editor.append(cannedRow);
+          }
+
+          editor.append(replyLabel);
+
+          const internalWrap = createInternalNoteBox("Internal only — never shown to user");
+          const internalArea = document.createElement("textarea");
+          internalArea.name = "internal_note";
+          internalArea.maxLength = 4000;
+          internalArea.rows = 2;
+          internalArea.placeholder = "Add internal note for admins/support only…";
+          internalWrap.append(internalArea);
+          editor.append(internalWrap);
+
+          const submitRow = document.createElement("div");
+          submitRow.className = "actions";
+          const submitBtn = document.createElement("button");
+          submitBtn.type = "submit";
+          submitBtn.className = "primary";
+          submitBtn.textContent = "Update ticket";
+          submitRow.append(submitBtn);
+          editor.append(submitRow);
+
+          editor.onsubmit = (e) => {
+            e.preventDefault();
+            const status = statusSelect.value;
+            const priority = prioritySelect.value;
+            const assignee = assigneeInput.value.trim() || null;
+            const message = replyArea.value.trim();
+            const internalNote = internalArea.value.trim() || null;
+            if (!allowed.includes(status)) {
+              return notify("That status transition is not allowed.");
+            }
+            run(async () => {
+              if (
+                !confirm(
+                  message
+                    ? "Send this reply and update the ticket?"
+                    : "Update this ticket?",
+                )
               )
-            )
-              return;
-            await adminApi("admin/" + path, "PATCH", {
-              status,
-              priority,
-              admin_note: message.trim() || null,
-            });
-            notify("Ticket updated.");
-            if (card.isConnected) await draw(0);
-          }, editor.querySelector("button[type=submit]"));
-        };
+                return;
+              const workflowPayload = {
+                status,
+                priority,
+                assignee,
+                admin_note: message || null,
+                internal_note: internalNote,
+              };
+              try {
+                await adminApi("admin/" + path + "/workflow", "PATCH", workflowPayload);
+              } catch (err) {
+                if (err?.status === 404) {
+                  await adminApi("admin/" + path, "PATCH", {
+                    status,
+                    priority,
+                    admin_note: message || null,
+                  });
+                } else {
+                  throw err;
+                }
+              }
+              notify("Ticket updated.");
+              if (card.isConnected) await draw(offset);
+            }, submitBtn);
+          };
+          card.append(editor);
+        }
+
+        node.append(card);
       }
       pager(node, offset, 50, more, draw);
     } catch (error) {
@@ -2599,46 +3125,259 @@
     }
   }
 
+  function openAnnouncementPreviewModal(draft) {
+    const existing = document.getElementById("adminAnnPreviewDialog");
+    if (existing) existing.remove();
+
+    const dialog = document.createElement("dialog");
+    dialog.id = "adminAnnPreviewDialog";
+    dialog.className = "admin-modal-dialog";
+    dialog.setAttribute("aria-labelledby", "annPreviewHeading");
+
+    const heading = document.createElement("h2");
+    heading.id = "annPreviewHeading";
+    heading.textContent = "Preview as user";
+
+    const sev = announcementSeverities[draft.severity] ? draft.severity : "info";
+    const card = document.createElement("article");
+    card.className = "admin-ann-preview-card is-" + sev;
+
+    const topRow = document.createElement("div");
+    topRow.className = "row";
+    const sevBadge = document.createElement("span");
+    sevBadge.className = "badge admin-ann-severity is-" + sev;
+    sevBadge.textContent = announcementSeverities[sev] || "Info";
+    const metaBadges = document.createElement("div");
+    metaBadges.className = "actions";
+    metaBadges.append(sevBadge);
+    if (draft.pinned) {
+      const pinBadge = document.createElement("span");
+      pinBadge.className = "badge admin-ann-pin-badge";
+      pinBadge.textContent = "Pinned";
+      metaBadges.append(pinBadge);
+    }
+    const delivBadge = document.createElement("span");
+    delivBadge.className = "badge";
+    delivBadge.textContent = announcementDeliveries[draft.delivery] || "Notification";
+    metaBadges.append(delivBadge);
+    topRow.append(metaBadges);
+
+    const aud = document.createElement("small");
+    aud.textContent =
+      "Audience: " + (announcementAudiences[draft.audience] || draft.audience || "All users");
+    topRow.append(aud);
+
+    const title = document.createElement("h3");
+    title.textContent = draft.title || "(Untitled announcement)";
+    const body = document.createElement("p");
+    body.className = "whitespace-pre-wrap";
+    body.textContent = draft.body || "";
+
+    card.append(topRow, title, body);
+    if (draft.starts_at || draft.ends_at) {
+      const sched = document.createElement("small");
+      const parts = [];
+      if (draft.starts_at) parts.push("Starts " + new Date(draft.starts_at).toLocaleString());
+      if (draft.ends_at) parts.push("Ends " + new Date(draft.ends_at).toLocaleString());
+      sched.textContent = parts.join(" · ");
+      card.append(sched);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "primary";
+    closeBtn.textContent = "Close preview";
+    closeBtn.onclick = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    actions.append(closeBtn);
+
+    dialog.append(heading, card, actions);
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      dialog.close();
+      dialog.remove();
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   function editNews(item = {}) {
     const editor = $("newsEditor");
     if (!editor || !canManageAnnouncements()) return;
-    const local = (value) => {
-      if (!value) return "";
-      const date = new Date(value);
-      return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
+    editor.replaceChildren();
+
+    const normAud = String(item.audience || "all").toLowerCase();
+    const initialAud = announcementAudiences[normAud] ? normAud : "all";
+    const initialSev = announcementSeverities[item.severity] ? item.severity : "info";
+    const initialDeliv = announcementDeliveries[item.delivery] ? item.delivery : "both";
+    const initialAction =
+      item.status === "Scheduled" || item.status === "scheduled"
+        ? "schedule"
+        : item.status === "Published" || item.status === "published"
+          ? "publish"
+          : "draft";
+
+    const h2 = document.createElement("h2");
+    h2.textContent = item.id ? "Edit announcement" : "New announcement";
+    editor.append(h2);
+
+    const row1 = document.createElement("div");
+    row1.className = "actions";
+    const makeSelectField = (labelText, name, optionsMap, currentVal) => {
+      const lbl = document.createElement("label");
+      lbl.textContent = labelText;
+      const sel = document.createElement("select");
+      sel.name = name;
+      for (const [v, t] of Object.entries(optionsMap)) {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = t;
+        if (v === currentVal) opt.selected = true;
+        sel.append(opt);
+      }
+      lbl.append(sel);
+      return lbl;
     };
-    editor.innerHTML = `<h2>${item.id ? "Edit announcement" : "New announcement"}</h2>
-      <div class="actions"><label>Type<select name="kind">${supportOptions(newsKinds, item.kind)}</select></label>
-        <label>Audience<select name="audience">${supportOptions({ All: "All users", Free: "Free", Pro: "Pro", Business: "Business" }, item.audience)}</select></label></div>
-      <label>Title<input name="title" maxlength="140" required value="${esc(item.title)}"></label>
-      <label>Message<textarea name="body" rows="4" maxlength="4000" required>${esc(item.body)}</textarea></label>
-      <div class="actions"><label>Publication<select name="action">${supportOptions({ draft: "Save draft", publish: "Publish now", schedule: "Schedule" }, item.status === "Scheduled" ? "schedule" : item.status === "Published" ? "publish" : "draft")}</select></label>
-        <label>Publish at<input name="publish_at" type="datetime-local" value="${local(item.publish_at)}"></label>
-        <label>Expires at (optional)<input name="expires_at" type="datetime-local" value="${local(item.expires_at)}"></label></div>
-      <p class="sub">Times use your local time zone. Saving a draft removes it from notification centers.</p>
-      <article class="item break-words"><small>Notification preview</small><p class="whitespace-pre-wrap"></p></article>
-      <div class="actions"><button type="submit" class="primary"></button>${item.id ? '<button type="button">Cancel edit</button>' : ""}</div>`;
+    row1.append(
+      makeSelectField("Type", "kind", newsKinds, item.kind || "general"),
+      makeSelectField("Audience", "audience", announcementAudiences, initialAud),
+      makeSelectField("Severity", "severity", announcementSeverities, initialSev),
+      makeSelectField("Delivery", "delivery", announcementDeliveries, initialDeliv),
+    );
+    editor.append(row1);
+
+    const titleLbl = document.createElement("label");
+    titleLbl.textContent = "Title";
+    const titleInput = document.createElement("input");
+    titleInput.name = "title";
+    titleInput.maxLength = 140;
+    titleInput.required = true;
+    titleInput.value = item.title || "";
+    titleLbl.append(titleInput);
+    editor.append(titleLbl);
+
+    const bodyLbl = document.createElement("label");
+    bodyLbl.textContent = "Message";
+    const bodyInput = document.createElement("textarea");
+    bodyInput.name = "body";
+    bodyInput.rows = 4;
+    bodyInput.maxLength = 4000;
+    bodyInput.required = true;
+    bodyInput.value = item.body || "";
+    bodyLbl.append(bodyInput);
+    editor.append(bodyLbl);
+
+    const row2 = document.createElement("div");
+    row2.className = "actions";
+    const actionLbl = makeSelectField(
+      "Publication",
+      "action",
+      { draft: "Save draft", publish: "Publish now", schedule: "Schedule" },
+      initialAction,
+    );
+    const startsLbl = document.createElement("label");
+    startsLbl.textContent = "Starts at";
+    const startsInput = document.createElement("input");
+    startsInput.name = "starts_at";
+    startsInput.type = "datetime-local";
+    startsInput.value = toLocalInputValue(item.starts_at || item.publish_at);
+    startsLbl.append(startsInput);
+
+    const endsLbl = document.createElement("label");
+    endsLbl.textContent = "Ends at (optional)";
+    const endsInput = document.createElement("input");
+    endsInput.name = "ends_at";
+    endsInput.type = "datetime-local";
+    endsInput.value = toLocalInputValue(item.ends_at || item.expires_at);
+    endsLbl.append(endsInput);
+
+    const pinLbl = document.createElement("label");
+    pinLbl.className = "admin-draft-checkbox";
+    const pinInput = document.createElement("input");
+    pinInput.type = "checkbox";
+    pinInput.name = "pinned";
+    pinInput.checked = Boolean(item.pinned || item.is_pinned);
+    pinLbl.append(pinInput, document.createTextNode(" Pin announcement"));
+
+    row2.append(actionLbl, startsLbl, endsLbl, pinLbl);
+    editor.append(row2);
+
+    const hint = document.createElement("p");
+    hint.className = "sub";
+    hint.textContent =
+      "Times use your local time zone. Saving a draft removes it from active banners and notification centers.";
+    editor.append(hint);
+
+    const previewBox = document.createElement("article");
+    previewBox.className = "item break-words admin-ann-preview-card is-" + initialSev;
+    const previewLabel = document.createElement("small");
+    previewLabel.textContent = "Live preview";
+    const previewText = document.createElement("p");
+    previewText.className = "whitespace-pre-wrap";
+    previewBox.append(previewLabel, previewText);
+    editor.append(previewBox);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const submitBtn = document.createElement("button");
+    submitBtn.type = "submit";
+    submitBtn.className = "primary";
+    const previewBtn = document.createElement("button");
+    previewBtn.type = "button";
+    previewBtn.textContent = "Preview as user";
+    actions.append(submitBtn, previewBtn);
+    if (item.id) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.textContent = "Cancel edit";
+      cancelBtn.onclick = () => editNews();
+      actions.append(cancelBtn);
+    }
+    editor.append(actions);
+
     const fields = editor.elements;
+    const currentDraft = () => ({
+      kind: fields.kind.value,
+      audience: fields.audience.value,
+      severity: fields.severity.value,
+      delivery: fields.delivery.value,
+      title: fields.title.value.trim(),
+      body: fields.body.value.trim(),
+      pinned: Boolean(pinInput.checked),
+      starts_at: fields.starts_at.value ? new Date(fields.starts_at.value).toISOString() : null,
+      ends_at: fields.ends_at.value ? new Date(fields.ends_at.value).toISOString() : null,
+    });
+
+    previewBtn.onclick = () => openAnnouncementPreviewModal(currentDraft());
+
     editor.oninput = () => {
       const scheduled = fields.action.value === "schedule";
-      fields.publish_at.parentElement.hidden = !scheduled;
-      fields.publish_at.required = scheduled;
-      editor.querySelector("article p").textContent =
-        fields.title.value + "\n" + fields.body.value;
-      editor.querySelector("button").textContent =
-        fields.action.selectedOptions[0].textContent;
+      startsLbl.hidden = !scheduled;
+      startsInput.required = scheduled;
+      const sev = announcementSeverities[fields.severity.value] ? fields.severity.value : "info";
+      previewBox.className = "item break-words admin-ann-preview-card is-" + sev;
+      previewText.textContent = (fields.title.value || "") + "\n" + (fields.body.value || "");
+      submitBtn.textContent = fields.action.selectedOptions[0].textContent;
     };
     editor.oninput();
-    if (item.id) editor.querySelector("button[type=button]").onclick = () => editNews();
+
     form("newsEditor", async () => {
-      const data = Object.fromEntries(new FormData(editor));
-      data.publish_at =
-        data.action === "schedule" ? new Date(data.publish_at).toISOString() : null;
-      data.expires_at = data.expires_at
-        ? new Date(data.expires_at).toISOString()
-        : null;
+      const draft = currentDraft();
+      const action = fields.action.value;
+      const startsIso = action === "schedule" ? draft.starts_at : null;
+      const endsIso = draft.ends_at;
+      const v2Payload = {
+        ...draft,
+        action,
+        starts_at: startsIso,
+        ends_at: endsIso,
+        publish_at: startsIso,
+        expires_at: endsIso,
+      };
       if (
         !confirm(
           fields.action.selectedOptions[0].textContent +
@@ -2648,11 +3387,32 @@
         )
       )
         return;
-      await adminApi(
-        "admin/announcements" + (item.id ? "/" + encodeURIComponent(item.id) : ""),
-        item.id ? "PATCH" : "POST",
-        data,
-      );
+      const suffix = item.id ? "/" + encodeURIComponent(item.id) : "";
+      const method = item.id ? "PATCH" : "POST";
+      try {
+        await adminApi("admin/announcements/v2" + suffix, method, v2Payload);
+      } catch (err) {
+        if (err?.status === 404) {
+          const legacyAudienceMap = {
+            all: "All",
+            free: "Free",
+            pro: "Pro",
+            business: "Business",
+            new_users: "All",
+          };
+          await adminApi("admin/announcements" + suffix, method, {
+            kind: draft.kind,
+            audience: legacyAudienceMap[draft.audience] || "All",
+            title: draft.title,
+            body: draft.body,
+            action,
+            publish_at: startsIso,
+            expires_at: endsIso,
+          });
+        } else {
+          throw err;
+        }
+      }
       if (!editor.isConnected) return;
       notify("Announcement saved.");
       editNews();
@@ -2664,7 +3424,19 @@
     const list = $("newsList");
     setLoading(list, "Loading announcements…");
     try {
-      const { items, more } = await adminApi("admin/announcements?offset=" + offset);
+      let res;
+      let usingV2 = true;
+      try {
+        res = await adminApi("admin/announcements/v2?offset=" + offset);
+      } catch (err) {
+        if (err?.status === 404) {
+          usingV2 = false;
+          res = await adminApi("admin/announcements?offset=" + offset);
+        } else {
+          throw err;
+        }
+      }
+      const { items = [], more = false } = res || {};
       if (!list.isConnected) return;
       if (!items.length) {
         setEmpty(list, "No announcements yet.");
@@ -2673,21 +3445,81 @@
       list.replaceChildren();
       const allowEdit = canManageAnnouncements();
       for (const n of items) {
+        const sev = announcementSeverities[n.severity] ? n.severity : "info";
         const article = document.createElement("article");
         article.className = "panel break-words";
-        article.innerHTML = `<div class="row"><strong>${esc(n.title)}</strong><span class="badge">${esc(n.status)}</span></div>
-          <small>${esc(newsKinds[n.kind])} · ${esc(n.audience)}${n.publish_at ? " · " + new Date(n.publish_at).toLocaleString() : ""}
-          ${n.expires_at ? " · Expires " + new Date(n.expires_at).toLocaleString() : ""}</small>
-          <p class="whitespace-pre-wrap">${esc(n.body)}</p>`;
+
+        const headerRow = document.createElement("div");
+        headerRow.className = "row";
+        const titleEl = document.createElement("strong");
+        titleEl.textContent = n.title || "(Untitled)";
+        const badges = document.createElement("div");
+        badges.className = "actions";
+        if (n.pinned || n.is_pinned) {
+          const pin = document.createElement("span");
+          pin.className = "badge admin-ann-pin-badge";
+          pin.textContent = "Pinned";
+          badges.append(pin);
+        }
+        const sevBadge = document.createElement("span");
+        sevBadge.className = "badge admin-ann-severity is-" + sev;
+        sevBadge.textContent = announcementSeverities[sev] || "Info";
+        const statusBadge = document.createElement("span");
+        statusBadge.className = "badge";
+        statusBadge.textContent = n.status || (n.archived ? "Archived" : "Draft");
+        badges.append(sevBadge, statusBadge);
+        headerRow.append(titleEl, badges);
+        article.append(headerRow);
+
+        const meta = document.createElement("small");
+        const startVal = n.starts_at || n.publish_at;
+        const endVal = n.ends_at || n.expires_at;
+        const audKey = String(n.audience || "all").toLowerCase();
+        const metaParts = [
+          newsKinds[n.kind] || n.kind || "Announcement",
+          announcementAudiences[audKey] || n.audience || "All",
+          announcementDeliveries[n.delivery] || "",
+          startVal ? "Starts " + new Date(startVal).toLocaleString() : "",
+          endVal ? "Ends " + new Date(endVal).toLocaleString() : "",
+        ].filter(Boolean);
+        meta.textContent = metaParts.join(" · ");
+        article.append(meta);
+
+        const bodyP = document.createElement("p");
+        bodyP.className = "whitespace-pre-wrap";
+        bodyP.textContent = n.body || "";
+        article.append(bodyP);
+
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.textContent = "Preview as user";
+        prevBtn.onclick = () =>
+          openAnnouncementPreviewModal({
+            title: n.title,
+            body: n.body,
+            severity: sev,
+            audience: audKey,
+            delivery: n.delivery || "both",
+            pinned: Boolean(n.pinned || n.is_pinned),
+            starts_at: startVal,
+            ends_at: endVal,
+          });
+        actions.append(prevBtn);
+
         if (!n.archived && allowEdit) {
-          const actions = document.createElement("div");
-          actions.className = "actions";
-          actions.innerHTML = "<button>Edit</button><button>Archive</button>";
-          actions.firstChild.onclick = () => {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.textContent = "Edit";
+          editBtn.onclick = () => {
             editNews(n);
             $("newsEditor").elements.title.focus();
           };
-          actions.lastChild.onclick = () =>
+          const archiveBtn = document.createElement("button");
+          archiveBtn.type = "button";
+          archiveBtn.textContent = "Archive";
+          archiveBtn.onclick = () =>
             run(async () => {
               if (
                 !confirm(
@@ -2695,17 +3527,29 @@
                 )
               )
                 return;
-              await adminApi(
-                "admin/announcements/" + encodeURIComponent(n.id) + "/archive",
-                "POST",
-              );
+              const pathV2 = "admin/announcements/v2/" + encodeURIComponent(n.id) + "/archive";
+              const pathLegacy = "admin/announcements/" + encodeURIComponent(n.id) + "/archive";
+              if (usingV2) {
+                try {
+                  await adminApi(pathV2, "POST");
+                } catch (err) {
+                  if (err?.status === 404) {
+                    await adminApi(pathLegacy, "POST");
+                  } else {
+                    throw err;
+                  }
+                }
+              } else {
+                await adminApi(pathLegacy, "POST");
+              }
               if (list.isConnected) {
                 editNews();
                 await Promise.all([listNews(offset), loadAdminNotifications()]);
               }
-            }, actions.lastChild);
-          article.append(actions);
+            }, archiveBtn);
+          actions.append(editBtn, archiveBtn);
         }
+        article.append(actions);
         list.append(article);
       }
       pager(list, offset, 20, more, listNews);
@@ -3855,6 +4699,117 @@
     }
   }
 
+  function openApproveGrantModal(item, mask, onDone) {
+    const existing = document.getElementById("adminApproveGrantDialog");
+    if (existing) existing.remove();
+
+    const dialog = document.createElement("dialog");
+    dialog.id = "adminApproveGrantDialog";
+    dialog.className = "admin-modal-dialog";
+    dialog.setAttribute("aria-labelledby", "approveGrantHeading");
+
+    const formEl = document.createElement("form");
+    const heading = document.createElement("h2");
+    heading.id = "approveGrantHeading";
+    heading.textContent = "Approve & grant Business";
+
+    const desc = document.createElement("p");
+    desc.className = "sub";
+    desc.textContent = `Approve inquiry ${item.id} and grant complimentary Business access to ${maskEmail(item.email, mask)}.`;
+
+    const seatsLabel = document.createElement("label");
+    seatsLabel.textContent = "Seats";
+    const seatsInput = document.createElement("input");
+    seatsInput.type = "number";
+    seatsInput.name = "seats";
+    seatsInput.min = "1";
+    seatsInput.max = "5000";
+    seatsInput.required = true;
+    const parsedSize = Number.parseInt(item.team_size, 10);
+    seatsInput.value = Number.isFinite(parsedSize) && parsedSize > 0 ? String(parsedSize) : "5";
+    seatsLabel.append(seatsInput);
+
+    const daysLabel = document.createElement("label");
+    daysLabel.textContent = "Expiry (days, optional)";
+    const daysInput = document.createElement("input");
+    daysInput.type = "number";
+    daysInput.name = "expiry_days";
+    daysInput.min = "1";
+    daysInput.max = "3650";
+    daysInput.placeholder = "365 (leave blank for no expiry)";
+    daysInput.value = "365";
+    daysLabel.append(daysInput);
+
+    const errBox = document.createElement("p");
+    errBox.className = "admin-stepup-error";
+    errBox.setAttribute("role", "alert");
+    errBox.hidden = true;
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "Cancel";
+    const submitBtn = document.createElement("button");
+    submitBtn.type = "submit";
+    submitBtn.className = "primary";
+    submitBtn.textContent = "Approve & grant Business";
+    actions.append(cancelBtn, submitBtn);
+
+    formEl.append(heading, desc, seatsLabel, daysLabel, errBox, actions);
+    dialog.append(formEl);
+
+    const close = () => {
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    };
+    cancelBtn.onclick = close;
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      close();
+    });
+
+    formEl.onsubmit = (e) => {
+      e.preventDefault();
+      errBox.hidden = true;
+      const seats = Number.parseInt(seatsInput.value, 10);
+      const rawDays = daysInput.value.trim();
+      const expiry_days = rawDays ? Number.parseInt(rawDays, 10) : null;
+      if (!Number.isFinite(seats) || seats < 1) {
+        errBox.textContent = "Enter a valid number of seats (at least 1).";
+        errBox.hidden = false;
+        return;
+      }
+      if (expiry_days !== null && (!Number.isFinite(expiry_days) || expiry_days < 1)) {
+        errBox.textContent = "Enter a valid expiry duration in days or leave blank.";
+        errBox.hidden = false;
+        return;
+      }
+      submitBtn.disabled = true;
+      const payload = { seats };
+      if (expiry_days !== null) payload.expiry_days = expiry_days;
+      adminApi(
+        "admin/inquiries/" + encodeURIComponent(item.id) + "/approve-grant",
+        "POST",
+        payload,
+      )
+        .then(() => {
+          close();
+          notify("Inquiry approved and Business access granted.");
+          if (typeof onDone === "function") onDone();
+        })
+        .catch((err) => {
+          errBox.textContent = err?.message || "Could not approve and grant Business.";
+          errBox.hidden = false;
+          submitBtn.disabled = false;
+        });
+    };
+
+    document.body.append(dialog);
+    dialog.showModal();
+    seatsInput.focus();
+  }
+
   async function listInquiries(offset, status = "open", mask = false) {
     const node = $("inquiries");
     setLoading(node, "Loading inquiries…");
@@ -3867,12 +4822,17 @@
         details: true,
         q: $("inquiryQuery").value.trim(),
       });
-      const { items, more, open_count } = await adminApi(
-        "admin/inquiries?" + params,
-      );
+      const [{ items, more, open_count }, templates, assignees] = await Promise.all([
+        adminApi("admin/inquiries?" + params),
+        canManageInquiries() ? ensureInquiryTemplates() : Promise.resolve([]),
+        canManageInquiries() ? ensureTeamAssignees() : Promise.resolve([]),
+      ]);
       if (!node.isConnected) return;
       if ($("openInquiryCount") && typeof open_count === "number") {
         $("openInquiryCount").textContent = open_count + " open";
+      }
+      if (canManageInquiries()) {
+        createAssigneeDatalist("adminInquiryAssignees", assignees);
       }
       if (offset && !items.length) {
         return await listInquiries(0, status, mask);
@@ -3888,69 +4848,218 @@
       const allowManage = canManageInquiries();
       const allowGrant = canEditUsers();
       for (const item of items) {
+        const currentStatus = normalizeInquiryStatus(item.status);
+        const isClosed = ["approved", "rejected", "converted"].includes(currentStatus);
+
         const card = document.createElement("article");
-        card.innerHTML = `<div class="row">
-          <strong>${esc(maskEmail(item.email, mask))}</strong>
-          <small>${esc(new Date(item.created_at).toLocaleString())}</small>
-        </div>
-        <small>${item.organization ? esc(item.organization) + " · " : ""}Team size ${esc(item.team_size)}</small>
-        <div>${esc(item.name || "Applicant")} · Request ${esc(item.id)}</div>
-        <p>${esc(item.message)}</p>
-        <span class="badge">${esc(item.status)}</span>
-        ${allowManage ? `<details><summary>Review inquiry</summary>
-          ${item.response ? `<div>Last response · ${esc(item.response)}</div>` : ""}
-          <form>
-            <label>Status<select name="status">${inquiryStates.map((s) => `<option ${s === item.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
-            <label>In-app reply<textarea name="response" maxlength="1500"></textarea></label>
-            <small>Choose Awaiting response to request more information. Approval leaves access unchanged.</small>
-            <button type="submit">Notify applicant</button>
-          </form>
-          ${allowGrant ? '<button type="button">Grant Business separately</button>' : ""}
-        </details>` : ""}`;
-        const editor = card.querySelector("form");
-        if (editor) {
+        card.className = "panel break-words";
+
+        const topRow = document.createElement("div");
+        topRow.className = "row";
+        const emailEl = document.createElement("strong");
+        emailEl.textContent = maskEmail(item.email, mask);
+        const badgeGroup = document.createElement("div");
+        badgeGroup.className = "actions";
+        const statusBadge = document.createElement("span");
+        statusBadge.className = "badge";
+        statusBadge.textContent = inquiryWorkflowLabels[currentStatus] || item.status || "New";
+        badgeGroup.append(statusBadge, buildSlaBadge(item, item.created_at, isClosed));
+        topRow.append(emailEl, badgeGroup);
+        card.append(topRow);
+
+        const meta = document.createElement("small");
+        const metaParts = [
+          item.organization || "",
+          "Team size " + (item.team_size ?? "—"),
+          item.assignee ? "Assigned: " + item.assignee : "",
+          new Date(item.created_at).toLocaleString(),
+        ].filter(Boolean);
+        meta.textContent = metaParts.join(" · ");
+        card.append(meta);
+
+        const applicantDiv = document.createElement("div");
+        applicantDiv.textContent = `${item.name || "Applicant"} · Request ${item.id}`;
+        card.append(applicantDiv);
+
+        const msgP = document.createElement("p");
+        msgP.className = "whitespace-pre-wrap";
+        msgP.textContent = item.message || "";
+        card.append(msgP);
+
+        const existingInternal = item.internal_note || item.internal_notes || "";
+        if (existingInternal) {
+          card.append(
+            createInternalNoteBox(
+              "Internal only — never shown to user",
+              typeof existingInternal === "string"
+                ? existingInternal
+                : JSON.stringify(existingInternal),
+            ),
+          );
+        }
+
+        if (allowManage) {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "Review inquiry";
+          details.append(summary);
+
+          if (item.response) {
+            const lastResp = document.createElement("div");
+            lastResp.className = "sub whitespace-pre-wrap";
+            lastResp.textContent = "Last response · " + item.response;
+            details.append(lastResp);
+          }
+
+          const editor = document.createElement("form");
+          const row = document.createElement("div");
+          row.className = "actions";
+
+          const statusLabel = document.createElement("label");
+          statusLabel.textContent = "Status";
+          const statusSelect = document.createElement("select");
+          statusSelect.name = "status";
+          for (const [val, label] of Object.entries(inquiryWorkflowLabels)) {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.textContent = label;
+            if (val === currentStatus) opt.selected = true;
+            statusSelect.append(opt);
+          }
+          statusLabel.append(statusSelect);
+
+          const assigneeLabel = document.createElement("label");
+          assigneeLabel.textContent = "Assignee";
+          const assigneeInput = document.createElement("input");
+          assigneeInput.type = "text";
+          assigneeInput.name = "assignee";
+          assigneeInput.setAttribute("list", "adminInquiryAssignees");
+          assigneeInput.maxLength = 200;
+          assigneeInput.placeholder = "Unassigned";
+          assigneeInput.value = item.assignee || "";
+          assigneeLabel.append(assigneeInput);
+
+          row.append(statusLabel, assigneeLabel);
+          editor.append(row);
+
+          const replyLabel = document.createElement("label");
+          replyLabel.textContent = "In-app reply";
+          const replyArea = document.createElement("textarea");
+          replyArea.name = "response";
+          replyArea.maxLength = 1500;
+          replyArea.rows = 3;
+          replyLabel.append(replyArea);
+
+          if (templates.length) {
+            const tplRow = document.createElement("div");
+            tplRow.className = "actions admin-canned-picker";
+            const tplSelect = document.createElement("select");
+            tplSelect.setAttribute("aria-label", "Reply template");
+            const defaultOpt = document.createElement("option");
+            defaultOpt.value = "";
+            defaultOpt.textContent = "Insert reply template…";
+            tplSelect.append(defaultOpt);
+            for (const tpl of templates) {
+              const opt = document.createElement("option");
+              opt.value = tpl.body || tpl.content || tpl.text || "";
+              opt.textContent = tpl.title || tpl.name || "Template";
+              tplSelect.append(opt);
+            }
+            const tplBtn = document.createElement("button");
+            tplBtn.type = "button";
+            tplBtn.textContent = "Insert template";
+            tplBtn.onclick = () => {
+              if (!tplSelect.value) return;
+              const filled = tplSelect.value
+                .replaceAll("{{name}}", item.name || "there")
+                .replaceAll("{{organization}}", item.organization || "your team")
+                .replaceAll("{{team_size}}", String(item.team_size ?? ""));
+              replyArea.value = replyArea.value
+                ? replyArea.value + "\n\n" + filled
+                : filled;
+              replyArea.focus();
+            };
+            tplRow.append(tplSelect, tplBtn);
+            editor.append(tplRow);
+          }
+
+          editor.append(replyLabel);
+
+          const hint = document.createElement("small");
+          hint.textContent =
+            "Choose Need info to request more details. Approval leaves access unchanged unless you use Approve & grant Business.";
+          editor.append(hint);
+
+          const internalBox = createInternalNoteBox("Internal only — never shown to user");
+          const internalArea = document.createElement("textarea");
+          internalArea.name = "internal_note";
+          internalArea.rows = 2;
+          internalArea.maxLength = 4000;
+          internalArea.placeholder = "Add internal note for admins/sales only…";
+          internalBox.append(internalArea);
+          editor.append(internalBox);
+
+          const btnRow = document.createElement("div");
+          btnRow.className = "actions";
+          const submitBtn = document.createElement("button");
+          submitBtn.type = "submit";
+          submitBtn.className = "primary";
+          submitBtn.textContent = "Save & notify";
+          btnRow.append(submitBtn);
+          if (allowGrant && !["converted", "rejected"].includes(currentStatus)) {
+            const grantBtn = document.createElement("button");
+            grantBtn.type = "button";
+            grantBtn.textContent = "Approve & grant Business";
+            grantBtn.onclick = () =>
+              openApproveGrantModal(item, mask, () => {
+                if (card.isConnected) run(() => listInquiries(offset, status, mask));
+              });
+            btnRow.append(grantBtn);
+          }
+          editor.append(btnRow);
+
           editor.onsubmit = (event) => {
             event.preventDefault();
-            const response = editor.elements.response.value.trim();
-            const next = editor.elements.status.value;
-            if (next === "Awaiting response" && !response) {
+            const response = replyArea.value.trim();
+            const next = statusSelect.value;
+            const assignee = assigneeInput.value.trim() || null;
+            const internalNote = internalArea.value.trim() || null;
+            if (next === "need_info" && !response) {
               return notify("Include a question for the applicant.");
             }
-            if (next === item.status && !response) {
-              return notify("Change status or enter a reply.");
+            if (
+              next === currentStatus &&
+              !response &&
+              !internalNote &&
+              assignee === (item.assignee || null)
+            ) {
+              return notify("Change status, assignee, reply, or add an internal note.");
             }
             if (
-              !confirm(`Send the ${next} update to ${maskEmail(item.email, mask)}?`)
+              !confirm(
+                `Save ${inquiryWorkflowLabels[next] || next} update for ${maskEmail(item.email, mask)}?`,
+              )
             )
               return;
             run(async () => {
               await adminApi(
                 "admin/inquiries/" + encodeURIComponent(item.id),
                 "PATCH",
-                { status: next, response },
+                {
+                  status: next,
+                  response,
+                  assignee,
+                  internal_note: internalNote,
+                },
               );
               if (card.isConnected) await listInquiries(offset, status, mask);
-            }, editor.querySelector("button"));
+            }, submitBtn);
           };
+
+          details.append(editor);
+          card.append(details);
         }
-        const grant = card.querySelector('button[type="button"]');
-        if (grant) {
-          grant.onclick = () =>
-            run(async () => {
-              if (
-                !confirm(
-                  `Grant complimentary Business until revoked for ${maskEmail(item.email, mask)}? Only Free accounts qualify here.`,
-                )
-              )
-                return;
-              await adminApi(
-                "admin/users/" + encodeURIComponent(item.user_id) + "/access",
-                "PATCH",
-                { plan: "Business", expected: "Free" },
-              );
-              notify("Business granted. Inquiry status is unchanged.");
-            }, grant);
-        }
+
         node.append(card);
       }
       pager(node, offset, 20, more, (next) => listInquiries(next, status, mask));
