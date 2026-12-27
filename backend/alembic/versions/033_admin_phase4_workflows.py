@@ -141,6 +141,8 @@ def upgrade() -> None:
                     GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_canned_responses TO {role};
                     GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_announcements TO {role};
                     GRANT SELECT, INSERT, DELETE ON public.announcement_dismissals TO {role};
+                    GRANT UPDATE (status, response, handled, workflow_status, assigned_to, internal_notes, sla_due_at) ON public.team_inquiries TO {role};
+                    GRANT UPDATE (status, priority, assigned_to, internal_notes, first_response_at, sla_due_at, admin_note, updated_at) ON public.support_tickets TO {role};
                 END IF;
             END $$"""
         )

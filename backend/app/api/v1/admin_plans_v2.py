@@ -212,7 +212,7 @@ async def preview_plan_impact(
             """SELECT a.id AS user_id,
                       a.plan,
                       coalesce(count(d.id), 0)::int AS documents,
-                      coalesce(max(d.pages), 0)::int AS pages_per_pdf
+                      coalesce(max(d.page_count), 0)::int AS pages_per_pdf
                FROM public.dm_business_accounts() a
                LEFT JOIN public.documents d
                  ON d.user_id = a.id

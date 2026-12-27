@@ -171,10 +171,10 @@ async def dashboard_kpis(
                           WHERE role = 'user'
                             AND (created_at AT TIME ZONE 'UTC')::date BETWEEN :prev_start AND :prev_end), 0) AS q_prev,
                 coalesce((SELECT count(DISTINCT d.user_id)::int FROM public.documents d
-                          JOIN public.users usr ON usr.id = d.user_id
+                          JOIN public.dm_business_accounts() usr ON usr.id = d.user_id
                           WHERE (usr.created_at AT TIME ZONE 'UTC')::date BETWEEN :start AND :end), 0) AS act_curr,
                 coalesce((SELECT count(DISTINCT d.user_id)::int FROM public.documents d
-                          JOIN public.users usr ON usr.id = d.user_id
+                          JOIN public.dm_business_accounts() usr ON usr.id = d.user_id
                           WHERE (usr.created_at AT TIME ZONE 'UTC')::date BETWEEN :prev_start AND :prev_end), 0) AS act_prev""",
             start=start,
             end=end,
