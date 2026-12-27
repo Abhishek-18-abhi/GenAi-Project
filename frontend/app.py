@@ -21,6 +21,9 @@ if "tokens" not in st.session_state:
 else:
     me = api("GET", "auth/me")
     st.session_state.me = me
+    if me["role"] != "admin":
+        st.session_state.pop("admin_mode", None)
+        st.session_state.pop("admin_pro_pending", None)
     reading = [
         st.Page("pages/0_Home.py", title="Home", icon=":material/home:"),
         st.Page(
@@ -35,17 +38,20 @@ else:
             "pages/6_Billing.py", title="Plan & usage", icon=":material/credit_card:"
         ),
         st.Page("pages/8_Profile.py", title="Profile", icon=":material/person:"),
+        st.Page("pages/14_Support.py", title="Help & Support", icon=":material/help:"),
     ]
-    if me["role"] == "admin":
-        account.append(
-            st.Page("pages/7_Admin.py", title="Admin", icon=":material/monitoring:")
-        )
     organize = [
         st.Page("pages/9_Tools.py", title="Document tools", icon=":material/build:"),
         st.Page("pages/13_Intelligence.py", title="Intelligence", icon=":material/auto_awesome:"),
         st.Page("pages/11_Workspaces.py", title="Workspaces", icon=":material/groups:"),
     ]
-    pages = {"Read": reading, "Organize": organize, "Account": account}
+    if me["role"] == "admin" and st.session_state.get("admin_mode"):
+        pages = {
+            "Admin Panel": [st.Page("pages/7_Admin.py", title="Dashboard", icon=":material/dashboard:")],
+            "Account": [account[1]],
+        }
+    else:
+        pages = {"Read": reading, "Organize": organize, "Account": account}
 privacy = st.Page(
     "pages/10_Privacy.py", title="Privacy policy", icon=":material/privacy_tip:"
 )
@@ -54,11 +60,23 @@ if isinstance(pages, dict):
 else:
     pages.append(privacy)
 page = st.navigation(pages)
+if st.session_state.pop("mode_changed", False) and "tokens" in st.session_state:
+    st.switch_page("pages/7_Admin.py" if st.session_state.get("admin_mode") else "pages/0_Home.py")
 with st.sidebar:
     if "tokens" in st.session_state:
         st.divider()
         st.text(me["name"])
         st.caption(me["email"])
+        if me["role"] == "admin":
+            admin_mode = bool(st.session_state.get("admin_mode"))
+            def switch_mode():
+                st.session_state.admin_mode = not admin_mode
+                st.session_state.mode_changed = True
+                st.session_state.pop("admin_pro_pending", None)
+
+            st.button("Switch to User Mode" if admin_mode else "Switch to Admin Panel",
+                      icon=":material/swap_horiz:", key="mode_switch", use_container_width=True,
+                      on_click=switch_mode)
         if st.button("Sign out", icon=":material/logout:", use_container_width=True):
             signout()
     else:

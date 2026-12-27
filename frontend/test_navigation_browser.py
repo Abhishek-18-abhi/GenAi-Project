@@ -91,6 +91,7 @@ def fixture_responses():
         "study/exams/attempts": [],
         "study/flashcards?due_only=true": [],
         "study/plans": [],
+        "intelligence/formats": {"ocr_languages": ["eng"]},
         "intelligence/evaluation": {
             "latency_p50_ms": 0,
             "latency_p95_ms": 0,
@@ -100,9 +101,9 @@ def fixture_responses():
         },
         "workspaces": [],
         "billing/receipts?offset=0": {"items": [], "more": False},
-        "admin": {"users": 1},
-        "admin/users?offset=0&q=": {"items": [], "more": False},
-        "admin/costs?offset=0": {"items": [], "more": False},
+        "admin/overview?days=30": {"users": 1},
+        "admin/users?details=true&offset=0&q=": {"items": [], "more": False},
+        "admin/audit?offset=0": {"items": [], "more": False},
     }
 
 
@@ -184,6 +185,7 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
                     page.goto(url)
                     nav = page.get_by_test_id("stSidebarNav")
                     expect(nav).to_be_visible(timeout=30000)
+                    expect(nav.get_by_role("link", name="Library", exact=True)).to_be_visible(timeout=30000)
                     destinations = {
                         "Home": "Welcome back, Test Admin",
                         "Library": "Document library",
@@ -195,7 +197,6 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
                         "Workspaces": "Workspaces",
                         "Plan & usage": "Plan & usage",
                         "Profile": "Profile",
-                        "Admin": "Service overview",
                         "Privacy policy": "Privacy policy",
                     }
                     for label, heading in destinations.items():
@@ -207,7 +208,7 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
                                 page.get_by_text(
                                     "Local installations may store PDFs", exact=False
                                 )
-                            ).to_be_visible()
+                            ).to_be_visible(timeout=30000)
                         else:
                             expect(
                                 page.get_by_role("heading", name=heading, exact=True)
@@ -220,6 +221,12 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
                                 raise AssertionError(
                                     f"{label}: {page.get_by_test_id('stException').all_text_contents()}"
                                 ) from error
+                    for switch, target in [("Switch to Admin Panel", "Admin dashboard"), ("Switch to User Mode", "Welcome back, Test Admin")]:
+                        if not nav.is_visible():
+                            page.get_by_test_id("stSidebarCollapsedControl").click()
+                        page.get_by_role("button", name=switch).click()
+                        expect(page.get_by_role("heading", name=target, exact=True)).to_be_visible(timeout=30000)
+                        expect(page.get_by_test_id("stException")).to_have_count(0)
                 finally:
                     browser.close()
         finally:

@@ -2,7 +2,9 @@ import json
 
 import streamlit as st
 from components.export import downloads
+from components.reader import show_reader
 from utils.api_client import api, api_optional, api_try, select_document
+from utils.citations import position
 
 LANGUAGES = [
     "English",
@@ -31,7 +33,8 @@ def _items(payload) -> list[dict]:
 st.title("Ask your library")
 left, right = st.columns(2)
 with left:
-    did = select_document(True)
+    documents = api("GET", "documents")
+    did = select_document(True, documents=documents)
 
 raw_chats = [c for c in api("GET", "chat") if c["document_id"] == did]
 # Show pinned conversations first while preserving order within each group.
@@ -136,20 +139,41 @@ def render(text: str) -> None:
     st.text(text)
 
 
+panel = thread = st
+if did and st.toggle("Read alongside chat", key=f"read_{did}"):
+    reader, panel = st.columns([6, 5])
+    with reader:
+        show_reader(next(d for d in documents if d["id"] == did))
+    thread = panel.container(height=530, autoscroll=True)
+else:
+    st.session_state.pop("reader_page_cache", None)
+
 report = ""
 for message_index, message in enumerate(messages):
-    with st.chat_message(message["role"]):
+    with thread.chat_message(message["role"]):
         render(message["content"])
+        if message["role"] == "assistant" and message.get("evidence_status") in {
+            "supported", "partial", "unsupported"
+        }:
+            st.caption("Evidence match · " + message["evidence_status"].capitalize())
         if message["role"] == "assistant" and message.get("latency_ms") is not None:
             st.caption(f"Answered in {float(message['latency_ms']) / 1000.0:.1f}s")
         report += f"## {message['role'].title()}\n\n{message['content']}\n\n"
         for ref in message["citations"]:
-            title = f"[{ref['number']}] {ref['document']} · p. {ref['page']}"
+            title = f"[{ref['number']}] {ref['document']} · {position(ref)}"
             with st.expander(title):
                 st.text(ref["snippet"])
                 if ref.get("chunk_id") and ref.get("document_id"):
                     key = f"{cid}-{message_index}-{ref['number']}"
-                    if st.toggle("View highlighted PDF page", key="show-" + key):
+                    if ref.get("source_format", "pdf") != "pdf":
+                        if st.toggle("Read source text", key="show-" + key):
+                            path = f"intelligence/pages/{ref['document_id']}/{ref['page']}"
+                            source = api_optional("GET", path, default={})
+                            if source and source.get("content"):
+                                st.text(source["content"])
+                            else:
+                                st.info("Source text unavailable. See the cited excerpt above.")
+                    elif st.toggle("View highlighted PDF page", key="show-" + key):
                         params = {
                             "chunk_id": ref["chunk_id"],
                             "offset": ref["offset"],
@@ -161,7 +185,7 @@ for message_index, message in enumerate(messages):
                                 st.info(
                                     "The exact highlight is unavailable. See the passage above."
                                 )
-                            st.image(page.content, caption=title)
+                            st.image(page.content, caption=title, alt=title)
                         if st.button("Prepare PDF page", key="prepare-" + key):
                             with api(
                                 "GET",
@@ -226,22 +250,22 @@ for message_index, message in enumerate(messages):
                     st.error(err or "Could not save feedback.")
 
 if not messages:
-    st.info("Ask about an argument, a figure, or a specific passage.")
+    thread.info("Ask about an argument, a figure, or a specific passage.")
 else:
-    with st.expander("Export conversation"):
+    with panel.expander("Export conversation"):
         downloads(report, "conversation")
-question = st.chat_input("Ask a question about your sources", max_chars=1200)
+question = panel.chat_input("Ask a question about your sources", max_chars=1200)
 if messages and not question:
     for suggestion in st.session_state.get(
         "follow_" + cid, ["Summarize the key evidence."]
     ):
-        if st.button(suggestion):
+        if panel.button(suggestion):
             question = suggestion
             source_lang, translation = "Original", None
 if question:
-    with st.chat_message("user"):
+    with thread.chat_message("user"):
         render(question)
-    with st.chat_message("assistant"):
+    with thread.chat_message("assistant"):
         box = st.empty()
         box.text("Finding passages…")
         text = ""

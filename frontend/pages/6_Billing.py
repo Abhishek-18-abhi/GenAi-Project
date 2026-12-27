@@ -145,7 +145,7 @@ else:
     for col, item in zip(st.columns(3), data["plans"]):
         with col.container(border=True):
             st.subheader("Business" if item["name"] == "Team" else item["name"])
-            if item["name"] == usage["name"]:
+            if ("Business" if item["name"] == "Team" else item["name"]) == usage["name"]:
                 st.caption("Current plan")
             if item["name"] == "Pro":
                 st.caption("₹2,499 / month")
@@ -175,7 +175,7 @@ else:
                     st.rerun()
 
 if sub and sub.get("provider") == "complimentary":
-    st.info("Your administrator has granted you complimentary Pro access.")
+    st.info(f"Your administrator has granted you complimentary {usage['name']} access.")
 elif not sub:
     if data["billing_enabled"] and st.button("Upgrade to Pro", type="primary"):
         api("POST", "billing/checkout")

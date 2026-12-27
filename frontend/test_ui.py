@@ -122,6 +122,7 @@ def test_navigation() -> None:
         "study/exams/attempts": [],
         "study/flashcards?due_only=true": [],
         "study/plans": [],
+        "intelligence/formats": {"ocr_languages": ["eng"]},
         "intelligence/evaluation": {
             "latency_p50_ms": 120,
             "latency_p95_ms": 340,
@@ -130,9 +131,9 @@ def test_navigation() -> None:
             "benchmarks": [{"label": "Historical v1", "recall_at_5": 0.86, "mrr": 0.74}],
         },
         "intelligence/prompts/1": {"prompts": ["Summarize the main argument."]},
-        "admin": {"users": 1, "open_inquiries": 0, "global_monthly_usd": 25.0, "global_monthly_tokens": 10000000, "monthly_estimated_usd": 0.0, "estimated_usd": 0.0},
+        "admin/overview?days=30": {"users": 1, "open_inquiries": 0, "global_monthly_usd": 25.0, "global_monthly_tokens": 10000000, "monthly_estimated_usd": 0.0, "estimated_usd": 0.0},
         "admin/health": {"status": "ok", "runtime_role": {"role": "documind_app", "superuser": False, "bypassrls": False, "owned_tenant_tables": []}},
-        "admin/users?offset=0&q=": {"items": [], "more": False},
+        "admin/users?details=true&offset=0&q=": {"items": [], "more": False},
         "admin/audit?offset=0": {"items": [], "more": False},
         "summaries/1": {"text": "Summary"},
     }
@@ -176,7 +177,6 @@ def test_navigation() -> None:
             "4_Chat",
             "5_Summaries",
             "6_Billing",
-            "7_Admin",
             "8_Profile",
             "9_Tools",
             "10_Privacy",
@@ -227,6 +227,17 @@ def test_navigation() -> None:
                 ).click().run()
                 assert any(t.value == "Updated summary" for t in ui.text)
                 assert not ui.exception
+
+
+        ui.switch_page("app.py").run()
+        ui.button(key="mode_switch").click().run()
+        assert ui.session_state["admin_mode"]
+        # AppTest does not navigate after st.switch_page. Chrome tests the redirect.
+        ui.switch_page("pages/7_Admin.py").run()
+        assert not ui.exception and ui.title[0].value == "Admin dashboard"
+        ui.switch_page("app.py").run()
+        ui.button(key="mode_switch").click().run()
+        assert not ui.session_state["admin_mode"]
 
 
 def test_upload_parts():

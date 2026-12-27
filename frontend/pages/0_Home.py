@@ -180,15 +180,15 @@ with right_col:
         st.caption(f"{len(unread)} unread")
     if not notifs:
         st.caption("You are all caught up.")
-    for note in notifs[:5]:
+    for note in notifs:
         nid = str(note.get("id", ""))
         is_read = bool(note.get("read_at") or note.get("is_read"))
         with st.container(border=True):
             a, b = st.columns([4, 1], vertical_alignment="center")
             label = note.get("title") or note.get("message") or "Notification"
-            a.markdown(label if is_read else f"**{label}**")
+            a.text(label if is_read else f"Unread · {label}")
             if note.get("body") or (note.get("title") and note.get("message")):
-                a.caption(note.get("body") or note.get("message"))
+                a.text(note.get("body") or note.get("message"))
             if not is_read and nid:
                 if b.button("Mark read", key="notif_read_" + nid):
                     ok, _, err = api_try("PATCH", f"notifications/{nid}/read")

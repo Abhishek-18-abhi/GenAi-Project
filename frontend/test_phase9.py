@@ -173,7 +173,7 @@ def test_admin_analytics_tickets_platform_and_matrix() -> None:
     def send(method, url, **kwargs):
         path = url.split("/api/v1/", 1)[1]
         calls.append((method, path, kwargs.get("json")))
-        if path == "admin":
+        if path in {"admin", "admin/overview?days=30"}:
             return _resp({"users": 12, "open_inquiries": 1})
         if path.startswith("admin/users?"):
             return _resp({"items": [], "more": False})
@@ -225,9 +225,7 @@ def test_admin_analytics_tickets_platform_and_matrix() -> None:
         assert metrics["MAU"] == "12"
         assert metrics["Simulated"] == "2"
         assert metrics["Complimentary / Paid"] == "3 / 1"
-        assert metrics["Indexed documents"] == "40"
-        assert metrics["Latency p50"] == "120 ms"
-        assert metrics["Latency p95"] == "480 ms"
+        assert {"Indexed documents", "Latency p50", "Latency p95"}.isdisjoint(metrics)
 
         # Support tickets
         ui.button(key="admin_tickets_open_btn").click().run()
@@ -238,17 +236,14 @@ def test_admin_analytics_tickets_platform_and_matrix() -> None:
 
         # Platform settings
         ui.button(key="admin_platform_open_btn").click().run()
-        ui.toggle(key="admin_platform_maintenance").set_value(True)
+        assert not ui.toggle and not ui.number_input
         ui.text_area(key="admin_platform_announcement").set_value("Maintenance active.")
-        ui.number_input(key="admin_platform_upload_limit").set_value(50)
-        _btn(ui, "Save platform settings").click().run()
+        _btn(ui, "Save announcement").click().run()
         assert (
             "PATCH",
             "admin/platform/settings",
             {
-                "maintenance_mode": True,
                 "announcement": "Maintenance active.",
-                "upload_limit_mb": 50,
             },
         ) in calls
 
@@ -290,7 +285,7 @@ def test_phase9_404_fallback() -> None:
 
     def send_admin(method, url, **kwargs):
         path = url.split("/api/v1/", 1)[1]
-        if path == "admin":
+        if path in {"admin", "admin/overview?days=30"}:
             return _resp({"users": 1, "open_inquiries": 0})
         if path.startswith("admin/users?"):
             return _resp({"items": [], "more": False})
@@ -310,14 +305,14 @@ def test_phase9_404_fallback() -> None:
         assert not admin.exception
         assert any("Analytics are not available yet." in i.value for i in admin.info)
         assert any("Support tickets are not available yet." in i.value for i in admin.info)
-        assert any("Platform settings are not available yet." in i.value for i in admin.info)
+        assert any("Announcements are not available yet." in i.value for i in admin.info)
         assert any("Proposed plan feature matrix is not available yet." in i.value for i in admin.info)
 
 
 def test_phase9_no_regression_admin_and_workspaces() -> None:
     def send_admin(method, url, **kwargs):
         path = url.split("/api/v1/", 1)[1]
-        if path == "admin":
+        if path in {"admin", "admin/overview?days=30"}:
             return _resp({"users": 2, "open_inquiries": 0})
         if path.startswith("admin/users?"):
             return _resp({"items": [], "more": False})

@@ -36,7 +36,7 @@ def test_team_contact_and_private_inbox() -> None:
                 fail[0] = False
             else:
                 body = {"ok": True}
-        elif path == "admin":
+        elif path in {"admin", "admin/overview?days=30"}:
             body = {"users": 1, "open_inquiries": 1}
         elif path == "admin/health":
             body = {
@@ -48,7 +48,7 @@ def test_team_contact_and_private_inbox() -> None:
                     "owned_tenant_tables": [],
                 },
             }
-        elif path == "admin/users?offset=0&q=":
+        elif path == "admin/users?details=true&offset=0&q=":
             body = {"items": [], "more": False}
         elif path == "admin/costs?offset=0":
             body = {"items": [], "more": False}

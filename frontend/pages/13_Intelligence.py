@@ -1,7 +1,8 @@
 """Phase 8 Advanced RAG & Multi-Format Intelligence Hub."""
 
 import streamlit as st
-from utils.api_client import api_optional, api_try
+from utils.api_client import api_optional, api_try, invalidate_library
+from utils.citations import citation, position
 
 SUPPORTED_FORMATS = ["docx", "pptx", "txt", "md", "csv", "xlsx", "png", "jpg"]
 UPLOAD_TYPES = [*SUPPORTED_FORMATS, "jpeg"]
@@ -86,6 +87,11 @@ with tab_import:
             type=UPLOAD_TYPES,
             key="intel_import_file",
         )
+        ocr_language = "eng"
+        if uploaded is not None and uploaded.name.lower().endswith((".png", ".jpg", ".jpeg")):
+            formats = api_optional("GET", "intelligence/formats", default={})
+            languages = formats.get("ocr_languages", []) or ["eng"]
+            ocr_language = st.selectbox("OCR language", languages, key="intel_ocr")
         if st.button(
             "Import file",
             type="primary",
@@ -97,6 +103,7 @@ with tab_import:
                     ok, res, err = api_try(
                         "POST",
                         "intelligence/import-format",
+                        data={"ocr_language": ocr_language},
                         files={
                             "file": (
                                 uploaded.name,
@@ -106,12 +113,10 @@ with tab_import:
                         },
                     )
                 if ok and isinstance(res, dict):
+                    invalidate_library()
                     st.session_state["intel_import_result"] = res
-                    st.success(
-                        f"Imported **{res.get('filename') or uploaded.name}**"
-                        + (f" ({res.get('status')})" if res.get("status") else "")
-                        + "."
-                    )
+                    if not res.get("duplicate"):
+                        st.success(f"Imported **{res.get('filename') or uploaded.name}**.")
                 else:
                     st.warning(err or "Multi-format import is not available yet.")
 
@@ -134,10 +139,10 @@ with tab_import:
                         json={"url": cleaned},
                     )
                 if ok and isinstance(res, dict):
+                    invalidate_library()
                     st.session_state["intel_import_result"] = res
-                    st.success(
-                        f"Imported **{res.get('title') or res.get('filename') or cleaned}**."
-                    )
+                    if not res.get("duplicate"):
+                        st.success(f"Imported **{res.get('title') or res.get('filename') or cleaned}**.")
                 else:
                     st.warning(err or "URL import is not available yet.")
 
@@ -145,8 +150,10 @@ with tab_import:
     if isinstance(last_import, dict):
         with st.container(border=True):
             st.markdown("**Latest import**")
+            if last_import.get("duplicate"):
+                st.info("Already in your library. This import used no additional quota.")
             meta_parts = []
-            for key in ("filename", "title", "format", "status", "page_count", "chunks"):
+            for key in ("filename", "title", "source_format", "format", "status", "page_count", "chunks"):
                 if last_import.get(key) is not None:
                     meta_parts.append(f"{key.replace('_', ' ').title()}: {last_import[key]}")
             if meta_parts:
@@ -184,10 +191,30 @@ with tab_entities:
         cached_ent = st.session_state.get("intel_entities_result")
         if cached_ent and cached_ent[0] == ent_doc and isinstance(cached_ent[1], dict):
             data = cached_ent[1]
+            fmt = data.get("source_format")
+            if data.get("truncated"):
+                st.warning("Extraction reached its limit. Some fields may be missing.")
+            if data.get("fields"):
+                st.markdown("**Extracted fields**")
+                st.dataframe(
+                    [{"Field": f["field"], "Value": f["value"], "Source": position(f, fmt)}
+                     for f in data["fields"]],
+                    hide_index=True, alt="Extracted values and their locations in the source",
+                )
             left, right = st.columns(2)
             with left:
                 st.markdown("**Extracted entities**")
+                groups = {
+                    group: data[group] for group in ("dates", "figures", "emails", "codes", "definitions")
+                    if data.get(group)
+                }
                 entities = data.get("entities")
+                if groups or isinstance(entities, list):
+                    if isinstance(entities, dict):
+                        groups.update(entities)
+                    elif entities:
+                        groups["entities"] = entities
+                    entities = groups
                 if isinstance(entities, dict) and entities:
                     for group, values in entities.items():
                         st.badge(str(group).replace("_", " ").title(), color="blue")
@@ -195,20 +222,18 @@ with tab_entities:
                             for val in values:
                                 if isinstance(val, dict):
                                     label = val.get("name") or val.get("text") or val.get("value") or str(val)
+                                    if val.get("term") and val.get("definition"):
+                                        label = f"{val['term']} — {val['definition']}"
+                                    if category := val.get("type") or val.get("category"):
+                                        label = f"{label} ({category})"
+                                    if val.get("page_number"):
+                                        label = f"{label} · {position(val, fmt)}"
                                     count = val.get("count")
                                     st.markdown(f"- {label}" + (f" ({count})" if count is not None else ""))
                                 else:
                                     st.markdown(f"- {val}")
                         else:
                             st.markdown(f"- {values}")
-                elif isinstance(entities, list) and entities:
-                    for item in entities:
-                        if isinstance(item, dict):
-                            label = item.get("text") or item.get("name") or item.get("value") or str(item)
-                            etype = item.get("type") or item.get("category") or ""
-                            st.markdown(f"- **{label}**" + (f" ({etype})" if etype else ""))
-                        else:
-                            st.markdown(f"- {item}")
                 else:
                     st.caption("No entities extracted.")
 
@@ -220,12 +245,13 @@ with tab_entities:
                 for eq in equations:
                     with st.container(border=True):
                         if isinstance(eq, dict):
-                            expr = str(eq.get("latex") or eq.get("equation") or eq.get("formula") or eq.get("text") or "")
+                            expr = str(eq.get("expression") or eq.get("latex") or eq.get("equation") or eq.get("formula") or eq.get("text") or "")
                             if expr:
                                 st.latex(expr) if "\\" in expr or "=" in expr else st.markdown(expr)
                             meta = []
-                            if eq.get("page") is not None:
-                                meta.append(f"p. {eq['page']}")
+                            page = eq.get("page_number", eq.get("page"))
+                            if page is not None:
+                                meta.append(position(eq, fmt))
                             if eq.get("context"):
                                 meta.append(str(eq["context"]))
                             if meta:
@@ -301,8 +327,17 @@ with tab_compare:
         if isinstance(matrix_res, dict):
             st.markdown("**Comparison matrix**")
             rows = matrix_res.get("rows") or matrix_res.get("matrix") or matrix_res.get("items") or []
+            if matrix_res.get("fields"):
+                rows = []
+                for field in matrix_res["fields"]:
+                    row = {"Field": field["field"], "Status": field["status"]}
+                    for index, value in enumerate(field["values"], 1):
+                        row[f"{index}. {value['filename']}"] = (
+                            f"{value['value']} · {position(value)}" if value.get("present") else "—"
+                        )
+                    rows.append(row)
             if isinstance(rows, list) and rows:
-                st.dataframe(rows, use_container_width=True)
+                st.dataframe(rows, width="stretch", alt="Field values and locations across the selected documents")
             elif _extract_text(matrix_res):
                 st.markdown(_extract_text(matrix_res))
             else:
@@ -317,7 +352,7 @@ with tab_compare:
             for item in conflicts:
                 with st.container(border=True):
                     if isinstance(item, dict):
-                        topic = item.get("topic") or item.get("aspect") or item.get("claim") or "Conflict"
+                        topic = item.get("field") or item.get("topic") or item.get("aspect") or item.get("claim") or "Conflict"
                         severity = str(item.get("severity") or "").lower()
                         color = {"high": "red", "medium": "orange", "low": "blue"}.get(severity, "gray")
                         st.markdown(f"**{topic}**")
@@ -326,20 +361,28 @@ with tab_compare:
                         detail = item.get("explanation") or item.get("summary") or item.get("description") or ""
                         if detail:
                             st.caption(str(detail))
-                        positions = item.get("positions") or item.get("claims") or item.get("evidence") or []
+                        positions = item.get("values") or item.get("positions") or item.get("claims") or item.get("evidence") or []
                         for pos in positions:
                             if isinstance(pos, dict):
                                 src = pos.get("document") or pos.get("filename") or pos.get("document_id") or "Document"
                                 claim = pos.get("statement") or pos.get("claim") or pos.get("value") or str(pos)
-                                st.markdown(f"- **{src}:** {claim}")
+                                st.text(f"{src} · {position(pos)} · {claim}")
                             else:
                                 st.markdown(f"- {pos}")
                     else:
                         st.markdown(f"- {item}")
 
+            for agreement in conflicts_res.get("agreements", []):
+                st.text(f"Agreement · {agreement['field']} · {agreement['value']}")
+                if agreement.get("citations"):
+                    st.caption(" · ".join(map(citation, agreement["citations"])))
+
         cross_res = st.session_state.get("intel_cross_result")
         if isinstance(cross_res, dict):
             st.markdown("**Cross-document summary**")
+            for point in cross_res.get("summary_points", []):
+                st.text(point["text"])
+                st.caption(" · ".join(citation(c) for c in point.get("citations", [])))
             text = _extract_text(cross_res)
             if text:
                 st.markdown(text)
@@ -401,7 +444,7 @@ with tab_diff:
 
             changes = _items(diff_res, ("changes", "diffs", "items", "sections"))
             if changes:
-                st.dataframe(changes, use_container_width=True)
+                st.dataframe(changes, width="stretch", alt="Changes between document versions")
             elif isinstance(added, list) or isinstance(removed, list) or isinstance(changed, list):
                 for label, color, entries in [
                     ("Added", "green", added if isinstance(added, list) else []),
@@ -411,7 +454,12 @@ with tab_diff:
                     if entries:
                         st.badge(label, color=color)
                         for entry in entries:
-                            st.markdown(f"- {entry}")
+                            if isinstance(entry, dict) and "line" in entry:
+                                side = "left" if label == "Removed" else "right"
+                                fmt = diff_res.get(side, {}).get("source_format")
+                                st.text(f"{position(entry, fmt)} · {entry['line']}")
+                            else:
+                                st.text(str(entry))
 
 with tab_eval:
     st.subheader("Retrieval & RAG evaluation")
@@ -422,8 +470,8 @@ with tab_eval:
             "historical benchmarks, feedback counts, latency, and cache stats will appear here."
         )
     else:
-        latency = eval_data.get("latency") if isinstance(eval_data.get("latency"), dict) else {}
-        feedback = eval_data.get("feedback") if isinstance(eval_data.get("feedback"), dict) else {}
+        latency = eval_data.get("latency_ms") or eval_data.get("latency") or {}
+        feedback = eval_data.get("live_feedback") or eval_data.get("feedback") or {}
         cache = eval_data.get("cache") if isinstance(eval_data.get("cache"), dict) else {}
 
         p50 = eval_data.get("latency_p50_ms", latency.get("p50_ms", latency.get("p50")))
@@ -432,34 +480,56 @@ with tab_eval:
         neg = feedback.get("negative", feedback.get("down", eval_data.get("feedback_negative", 0)))
         hit_rate = cache.get("hit_rate", eval_data.get("cache_hit_rate"))
 
-        e1, e2, e3, e4, e5 = st.columns(5)
+        st.markdown("**Your account**")
+        e1, e2, e3, e4 = st.columns(4)
         e1.metric("Latency p50", _fmt_ms(p50))
         e2.metric("Latency p95", _fmt_ms(p95))
         e3.metric("Positive feedback", int(pos or 0))
         e4.metric("Negative feedback", int(neg or 0))
-        e5.metric("Cache hit rate", _fmt_pct(hit_rate))
+        resources = eval_data.get("resources")
+        if resources:
+            for col, key in zip(st.columns(4), ("documents", "pages", "chunks", "source_bytes")):
+                col.metric(key.replace("_", " ").capitalize(), f"{resources[key]:,}")
+
+        trend = eval_data.get("feedback_trend")
+        if trend:
+            st.markdown("**Feedback by message date · Last 7 days (UTC)**")
+            st.dataframe(
+                [{"Date": day["date"], "Helpful": day["up"], "Needs work": day["down"]}
+                 for day in trend],
+                hide_index=True, alt="Daily positive and negative feedback by message date",
+            )
+
+        if cache:
+            st.markdown("**Server cache · Administrators**")
+            st.metric("Cache hit rate", _fmt_pct(hit_rate))
+            size = cache.get("size", cache.get("entries"))
+            st.caption(
+                f"Hits: {cache.get('hits', 0)} · Misses: {cache.get('misses', 0)}"
+                + (f" · Entries: {size}" if size is not None else "")
+            )
 
         st.markdown("**Historical benchmark snapshot**")
-        st.caption("Labeled reference benchmark run recorded for historical comparison.")
+        if eval_data.get("comparison"):
+            st.caption("Phase A and B used the same 48 historical questions.")
+            st.dataframe(
+                eval_data["comparison"], hide_index=True,
+                column_config={"pipeline": "Pipeline", "hit_at_1": "Hit@1",
+                               "citation_accuracy": "Citation accuracy",
+                               "not_found_accuracy": "Not-found accuracy"},
+                alt="Retrieval and citation quality on the 48-question historical benchmark",
+            )
+        if eval_data.get("model_note"):
+            st.caption(eval_data["model_note"])
         benchmarks = _items(eval_data, ("benchmarks", "benchmark", "history", "historical_benchmarks", "metrics"))
+        historical = eval_data.get("historical_benchmarks")
+        if isinstance(historical, dict):
+            benchmarks = [
+                {"Set": group, "Metric": label.replace("_", " "), "Result": str(value)}
+                for group, metrics in historical.items() if isinstance(metrics, dict)
+                for label, value in metrics.items()
+            ]
         if benchmarks:
-            st.dataframe(benchmarks, use_container_width=True)
-        else:
+            st.dataframe(benchmarks, width="stretch", alt="Recorded benchmark results by test set")
+        elif not eval_data.get("comparison"):
             st.caption("No historical benchmark entries recorded.")
-
-        c_left, c_right = st.columns(2)
-        with c_left:
-            with st.container(border=True):
-                st.markdown("**Feedback counts**")
-                total_fb = feedback.get("total", int(pos or 0) + int(neg or 0))
-                st.caption(f"Total: {int(total_fb or 0)} · Helpful: {int(pos or 0)} · Needs work: {int(neg or 0)}")
-        with c_right:
-            with st.container(border=True):
-                st.markdown("**Cache stats**")
-                hits = cache.get("hits", 0)
-                misses = cache.get("misses", 0)
-                size = cache.get("size", cache.get("entries"))
-                parts = [f"Hits: {int(hits or 0)}", f"Misses: {int(misses or 0)}"]
-                if size is not None:
-                    parts.append(f"Entries: {size}")
-                st.caption(" · ".join(parts))

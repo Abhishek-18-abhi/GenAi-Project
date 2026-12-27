@@ -84,8 +84,9 @@ def test_entities_equations_and_prompts() -> None:
         if path == "intelligence/entities" and method == "POST":
             return _resp(
                 {
-                    "entities": {"organizations": ["Acme Corp"], "metrics": ["EBITDA"]},
-                    "equations": [{"latex": "E = mc^2", "page": 3, "context": "Energy relation"}],
+                    "entities": [{"value": "Acme Corp", "page_number": 1}],
+                    "definitions": [{"term": "EBITDA", "definition": "Earnings before interest", "page_number": 2}],
+                    "equations": [{"expression": "E = mc^2", "page_number": 3, "context": "Energy relation"}],
                 }
             )
         return _resp({"detail": "Not found"}, 404)
@@ -100,8 +101,9 @@ def test_entities_equations_and_prompts() -> None:
         ui.button(key="intel_ent_btn").click().run()
         assert not ui.exception
         assert ("POST", "intelligence/entities", {"document_id": "d1"}) in calls
+        assert any("p. 3" in cap.value for cap in ui.caption)
         assert any("Acme Corp" in md.value for md in ui.markdown)
-        assert any("EBITDA" in md.value for md in ui.markdown)
+        assert any("EBITDA — Earnings before interest · p. 2" in md.value for md in ui.markdown)
 
 
 def test_compare_matrix_conflicts_and_cross_summary() -> None:
@@ -200,13 +202,10 @@ def test_evaluation_and_404_fallback() -> None:
         if path == "intelligence/evaluation":
             return _resp(
                 {
-                    "latency_p50_ms": 145,
-                    "latency_p95_ms": 420,
-                    "feedback": {"positive": 18, "negative": 3, "total": 21},
+                    "latency_ms": {"p50": 145, "p95": 420},
+                    "live_feedback": {"up": 18, "down": 3},
                     "cache": {"hits": 40, "misses": 10, "hit_rate": 0.8, "entries": 50},
-                    "benchmarks": [
-                        {"label": "Historical v1", "recall_at_5": 0.88, "mrr": 0.76}
-                    ],
+                    "historical_benchmarks": {"full_104": {"recall_at_5": 0.88, "mrr": 0.76}},
                 }
             )
         return _resp({"detail": "Not found"}, 404)
@@ -219,6 +218,7 @@ def test_evaluation_and_404_fallback() -> None:
     assert metrics["Positive feedback"] == "18"
     assert metrics["Negative feedback"] == "3"
     assert metrics["Cache hit rate"] == "80.0%"
+    assert "full_104" in ui.dataframe[0].value["Set"].values
     assert any("Historical benchmark snapshot" in md.value for md in ui.markdown)
 
     # Graceful fallback when Phase 8 endpoints return 404
@@ -231,3 +231,69 @@ def test_evaluation_and_404_fallback() -> None:
     ui404 = _run_intel(send_404)
     assert not ui404.exception
     assert any("not available yet" in info.value for info in ui404.info)
+
+
+def test_account_evaluation_no_cache():
+    trend = [{"date": f"2026-06-0{i}", "up": i, "down": 0} for i in range(1, 8)]
+    comparison = [
+        {"pipeline": pipeline, "hit_at_1": hit, "citation_accuracy": "80%", "not_found_accuracy": "75%"}
+        for pipeline, hit in (("Phase A", "85%"), ("Phase B", "90%"))
+    ]
+
+    def send(method, url, **kwargs):
+        if url.endswith("/documents"):
+            return _resp(_base_docs())
+        if url.endswith("/intelligence/evaluation"):
+            return _resp({
+                "feedback_trend": trend, "comparison": comparison,
+                "resources": {"documents": 2, "pages": 10, "chunks": 34, "source_bytes": 4096},
+                "model_note": "Historical test only.",
+                "live_feedback": {"up": 28, "down": 0},
+            })
+        return _resp({}, 404)
+
+    ui = _run_intel(send)
+    assert not ui.exception
+    metrics = {m.label: m.value for m in ui.metric}
+    assert metrics["Source bytes"] == "4,096"
+    assert metrics["Chunks"] == "34"
+    assert "Cache hit rate" not in metrics
+    assert not any("Misses:" in c.value for c in ui.caption)
+    assert any("Historical test only." in c.value for c in ui.caption)
+    assert list(ui.dataframe[0].value["Helpful"]) == list(range(1, 8))
+    assert list(ui.dataframe[1].value["hit_at_1"]) == ["85%", "90%"]
+
+
+def test_duplicate_and_format_locations():
+    source = {"filename": "Plan.pptx", "source_format": "pptx", "page_number": 4}
+    field = {"field": "Cost", "value": "$45", "page_number": 4}
+
+    def send(method, url, **kwargs):
+        path = url.split("/api/v1/", 1)[1]
+        if path == "documents":
+            return _resp([{**_base_docs()[0], **source}, _base_docs()[1]])
+        if path == "intelligence/import-url":
+            return _resp({"filename": "Notes", "duplicate": True, "source_format": "url"})
+        if path == "intelligence/entities":
+            return _resp({**source, "fields": [field], "truncated": True})
+        if path == "intelligence/cross-summary":
+            return _resp({"summary_points": [{"text": "Cost", "citations": [source]}]})
+        if path == "intelligence/compare-matrix":
+            return _resp({"fields": [{"field": "Cost", "status": "missing",
+                                      "values": [{**field, **source, "present": True}]}]})
+        return _resp({}, 404)
+
+    with patch("requests.request", send):
+        ui = _run_intel(send)
+        ui.text_input(key="intel_import_url").set_value("https://example.org/notes")
+        ui.button(key="intel_import_url_btn").click().run()
+        assert any("no additional quota" in msg.value for msg in ui.info)
+        assert not ui.success
+        ui.button(key="intel_ent_btn").click().run()
+        ui.button(key="intel_matrix_btn").click().run()
+        ui.button(key="intel_cross_btn").click().run()
+        assert not ui.exception
+        assert any("fields may be missing" in msg.value for msg in ui.warning)
+        assert ui.dataframe[0].value["Source"].iloc[0] == "Slide 4"
+        assert ui.dataframe[1].value["1. Plan.pptx"].iloc[0] == "$45 · Slide 4"
+        assert any("Plan.pptx · Slide 4" in c.value for c in ui.caption)

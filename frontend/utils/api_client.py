@@ -75,7 +75,7 @@ def api(method: str, path: str, stream: bool = False, *, on_error=None, **kwargs
         st.stop()
 
 
-def api_optional(method: str, path: str, default=None, **kwargs):
+def api_optional(method: str, path: str, default=None, *, binary=False, **kwargs):
     """Best-effort request that falls back to default when an endpoint is unavailable."""
     if method in {"POST", "PATCH", "DELETE"} and (
         path == "documents" or path.startswith("documents/")
@@ -85,6 +85,8 @@ def api_optional(method: str, path: str, default=None, **kwargs):
         result, _ = _send(method, path, **kwargs)
         if not result.ok:
             return default
+        if binary:
+            return result.content or default
         if not result.content:
             return {"ok": True} if default is None else default
         return result.json()
@@ -92,7 +94,7 @@ def api_optional(method: str, path: str, default=None, **kwargs):
         return default
 
 
-def api_try(method: str, path: str, **kwargs) -> tuple[bool, object, str | None]:
+def api_try(method: str, path: str, *, on_http_error=None, **kwargs) -> tuple[bool, object, str | None]:
     """Perform a request and return (ok, payload, error_message) without stopping."""
     if method in {"POST", "PATCH", "DELETE"} and (
         path == "documents" or path.startswith("documents/")
@@ -110,6 +112,8 @@ def api_try(method: str, path: str, **kwargs) -> tuple[bool, object, str | None]
                 if isinstance(detail, str)
                 else f"Request failed (HTTP {result.status_code}). Please retry."
             )
+            if on_http_error:
+                on_http_error(result.status_code)
             return False, None, message
         if not result.content:
             return True, {"ok": True}, None
@@ -141,10 +145,10 @@ def signout() -> None:
     st.rerun()
 
 
-def select_document(all_docs: bool = False) -> str | None:
+def select_document(all_docs: bool = False, *, documents=None) -> str | None:
     options = {
         d["id"]: d["filename"]
-        for d in api("GET", "documents")
+        for d in (documents if documents is not None else api("GET", "documents"))
         if d["status"] == "ready"
     }
     if not options:
@@ -154,10 +158,16 @@ def select_document(all_docs: bool = False) -> str | None:
     if all_docs:
         options = {None: "All documents", **options}
     preferred = st.session_state.pop("focus", None)
+    # Keep a library shortcut selected when the reader or chat reruns the page.
+    key = "chat_source" if all_docs else "document_source"
+    if preferred is not None and preferred in options:
+        st.session_state[key] = preferred
+    elif st.session_state.get(key) not in options:
+        st.session_state.pop(key, None)
     return st.selectbox(
         "Source",
         options.keys(),
-        index=list(options).index(preferred) if preferred in options else 0,
+        key=key,
         format_func=options.get,
     )
 

@@ -69,7 +69,7 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
     def request(method, url, **kwargs):
         path = url.split("/api/v1/")[1]
         calls.append((method, path, kwargs.get("json")))
-        if path == "admin":
+        if path in {"admin", "admin/overview?days=30"}:
             return response({"users": 1, "open_inquiries": 0})
         if path == "admin/health":
             return response({
@@ -82,7 +82,12 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
                 },
             })
         if path.startswith("admin/users?"):
-            return response({"items": [user], "more": "offset=0" in path})
+            return response({"items": [user, dict(user, id="own"), dict(user, id="other", role="admin")],
+                             "more": "offset=0" in path})
+        if path.startswith("admin/users/u1/") and not path.endswith("/pro"):
+            if path.endswith("/status"):
+                user["suspended"] = kwargs["json"]["suspended"]
+            return response({"ok": True})
         if path == "admin/users/u1/pro":
             user["complimentary"] = kwargs["json"]["enabled"]
             user["plan"] = "Pro" if user["complimentary"] else "Free"
@@ -98,7 +103,7 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
 
     with patch("requests.request", request):
         ui = AppTest.from_file(str(PAGES / "7_Admin.py"), default_timeout=45)
-        ui.session_state["me"] = {"role": "admin"}
+        ui.session_state["me"] = {"role": "admin", "id": "own"}
         ui.session_state["tokens"] = {"access_token": "admin", "refresh_token": "refresh"}
         ui.run()
         assert not ui.exception
@@ -118,7 +123,7 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
         mask_box.uncheck().run()
         assert any(item.value == "reader@example.org" for item in ui.text)
         button(ui, "Next users").click().run()
-        assert any(path == "admin/users?offset=20&q=" for _, path, _ in calls)
+        assert any(path == "admin/users?details=true&offset=20&q=" for _, path, _ in calls)
         button(ui, "Previous users").click().run()
         ui.text_input[0].set_value("reader@example.org")
         button(ui, "Search users").click().run()
@@ -135,3 +140,19 @@ def test_admin_search_pagination_and_confirmed_pro_changes():
         assert [body for method, _, body in calls if method == "PATCH"] == [
             {"enabled": True}, {"enabled": False},
         ]
+        for label, method, endpoint, payload in [
+            ("Suspend", "PATCH", "status", {"suspended": True}),
+            ("Reactivate", "PATCH", "status", {"suspended": False}),
+            ("Revoke all sessions", "POST", "revoke-sessions", None),
+            ("Request password reset", "POST", "password-reset", None),
+            ("Grant temporary Pro", "PATCH", "pro-temp", {"days": 30}),
+        ]:
+            assert len([b for b in ui.button if b.label == label]) == 1
+            before = len(calls)
+            button(ui, label).click().run()
+            assert not any(m != "GET" for m, _, _ in calls[before:])
+            button(ui, "Confirm account action").click().run()
+            assert not ui.exception
+            assert [c for c in calls[before:] if c[0] != "GET"] == [
+                (method, "admin/users/u1/" + endpoint, payload)
+            ]

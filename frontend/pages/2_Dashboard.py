@@ -78,7 +78,7 @@ with st.spinner("Loading plan usage…"):
 
 with st.expander("Upload a PDF"):
     st.caption(
-        f"{plan['name']} plan · Up to {plan['max_mb']} MB and {plan['max_pages']} pages per document"
+        f"{plan['name']} plan · Up to {plan['max_mb']} MB and {plan['max_pages'] or 'unlimited'} pages per document"
     )
     uploaded = st.file_uploader(
         "Choose a PDF with text or an English scan",
@@ -313,7 +313,15 @@ for d in matches[:visible]:
                     api("DELETE", "documents/" + key)
                     st.rerun()
         else:
-            if c.button("Chat", key="chat" + key, disabled=d["status"] != "ready"):
+            if d.get("needs_index"):
+                if c.button("Index for chat", key="reindex" + key):
+                    ok, _, err = api_try("POST", f"intelligence/reindex/{key}")
+                    if ok:
+                        invalidate_library()
+                        st.rerun()
+                    else:
+                        st.error(err or "Indexing failed. Try again.")
+            elif c.button("Chat", key="chat" + key, disabled=d["status"] != "ready"):
                 st.session_state.focus = key
                 st.switch_page("pages/4_Chat.py")
             with e.popover("More"):

@@ -1,6 +1,7 @@
 """Phase 7 Streamlit Study Center regression tests with stubbed REST responses."""
 
 import json
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +68,11 @@ def test_study_overview_and_404_fallback() -> None:
                     "weak_topics": [{"topic": "Backpropagation", "score": 48}],
                     "achievements": [{"title": "Consistent Learner", "description": "5-day streak"}],
                     "materials": materials,
+                    "active_plans": [{
+                        "subject": "Statistics", "topics": ["Mean", "Median"],
+                        "completed_topics": ["Mean"],
+                        "schedule": [{"date": date.today().isoformat(), "minutes": 45, "topics": ["Median"]}],
+                    }],
                 }
             )
         if method == "DELETE" and path == "study/materials/m1":
@@ -86,6 +92,8 @@ def test_study_overview_and_404_fallback() -> None:
         assert metrics["Avg exam score"] == "84%"
         assert metrics["Study streak"] == "5 days"
         assert metrics["Weak topics"] == "1"
+        assert any("Statistics · 1/2 topics complete" in row.value for row in ui.text)
+        assert any("Today · 45 min · Median" in row.value for row in ui.text)
         assert any("Backpropagation" in md.value for md in ui.markdown)
         assert any("Consistent Learner" in md.value for md in ui.markdown)
         ui.button(key="del_mat_m1").click().run()
@@ -116,6 +124,12 @@ def test_notes_and_mindmap_generation() -> None:
             return _resp({})
         if path == "study/generate" and method == "POST":
             payload = kwargs["json"]
+            if payload["kind"] == "revision":
+                return _resp({"kind": "revision", "content": {
+                    "priority_basis": "Ranked by passages.",
+                    "important_questions": [{"question": "Explain PCA.", "frequency": 3,
+                                             "page_number": 6, "evidence": "PCA projects data."}],
+                }})
             if payload["kind"] == "mindmap":
                 return _resp({"title": "ML Mindmap", "kind": "mindmap", "content": "mindmap\n  root((ML))\n    Supervised"})
             return _resp({"title": "Backprop 5-mark", "kind": "marks", "content": "## Backpropagation\nChain rule summary."})
@@ -139,6 +153,11 @@ def test_notes_and_mindmap_generation() -> None:
         ui.button(key="study_generate_btn").click().run()
         assert not ui.exception
         assert any("root((ML))" in c.value for c in ui.code)
+        ui.selectbox(key="study_notes_kind").set_value("revision").run()
+        ui.button(key="study_generate_btn").click().run()
+        guide = ui.session_state["study_generated"]["content"]
+        assert "Ranked by passages." in guide and "Explain PCA. · 3× (p. 6)" in guide
+        assert "PCA projects data." in guide
 
 
 def test_syllabus_mapper_and_pyq_disclaimer() -> None:
@@ -148,26 +167,25 @@ def test_syllabus_mapper_and_pyq_disclaimer() -> None:
         path = url.split("/api/v1/", 1)[1]
         calls.append((method, path, kwargs.get("json")))
         if path == "documents":
-            return _resp(_base_docs())
+            return _resp(_base_docs() + [{"id":"d2","filename":"Notes.pdf","status":"ready"}])
         if path == "study/overview":
             return _resp({})
         if path == "study/syllabus-map" and method == "POST":
-            return _resp(
-                {
-                    "covered": [{"topic": "Linear Regression", "note": "Chapter 2"}],
-                    "partial": [{"topic": "Regularization", "note": "Only L2 covered"}],
-                    "missing": [{"topic": "GANs", "note": "Not mentioned"}],
-                }
-            )
+            return _resp({"content": {
+                "summary": {"covered": 1, "partial": 1, "missing": 1},
+                "topics": [
+                    {"topic": "Linear Regression", "status": "covered"},
+                    {"topic": "Regularization", "status": "partial"},
+                    {"topic": "GANs", "status": "missing"},
+                ],
+            }})
         if path == "study/pyq-analyze" and method == "POST":
-            return _resp(
-                {
-                    "repeated_questions": [
-                        {"question": "Explain gradient descent", "frequency": 4, "years": [2021, 2022, 2024, 2025]}
-                    ],
-                    "disclaimer": "Past frequency does not guarantee future exam questions.",
-                }
-            )
+            return _resp({"content": {
+                "clusters": [
+                    {"question": "Explain gradient descent", "frequency": 4, "priority": "high"}
+                ],
+                "disclaimer": "Past frequency does not guarantee future exam questions.",
+            }})
         return _resp({"detail": "Not found"}, 404)
 
     with patch("requests.request", send):
@@ -175,19 +193,19 @@ def test_syllabus_mapper_and_pyq_disclaimer() -> None:
         ui.session_state["tokens"] = {"access_token": "tok", "refresh_token": "ref"}
         ui.run()
 
-        ui.text_area(key="study_syl_text").set_value("Linear Regression\nRegularization\nGANs")
+        ui.multiselect(key="study_references").set_value(["d2"]).run()
         ui.button(key="study_syl_btn").click().run()
         assert not ui.exception
-        assert any(m == "POST" and p == "study/syllabus-map" for m, p, _ in calls)
-        assert any("Linear Regression" in md.value for md in ui.markdown)
-        assert any("GANs" in md.value for md in ui.markdown)
+        assert ("POST", "study/syllabus-map", {"syllabus_document_id": "d1", "reference_document_ids": ["d2"]}) in calls
+        assert any("Linear Regression" in md.value for md in ui.text)
+        assert any("GANs" in md.value for md in ui.text)
 
-        ui.text_area(key="study_pyq_text").set_value("Explain gradient descent")
+        ui.multiselect(key="study_papers").set_value(["d1"]).run()
         ui.button(key="study_pyq_btn").click().run()
         assert not ui.exception
-        assert any(m == "POST" and p == "study/pyq-analyze" for m, p, _ in calls)
+        assert ("POST", "study/pyq-analyze", {"paper_document_ids": ["d1"]}) in calls
         assert any("does not guarantee" in w.value for w in ui.warning)
-        assert any("Explain gradient descent" in md.value for md in ui.markdown)
+        assert any("Explain gradient descent" in md.value for md in ui.text)
         assert any("Frequency: 4×" in c.value for c in ui.caption)
 
 
@@ -205,7 +223,7 @@ def test_mock_exam_generate_submit_and_history() -> None:
         if path == "study/exams/generate" and method == "POST":
             return _resp(
                 {
-                    "id": "ex1",
+                    "exam_id": "ex1",
                     "title": "ML Quick Quiz",
                     "questions": [
                         {
@@ -228,7 +246,7 @@ def test_mock_exam_generate_submit_and_history() -> None:
             attempts.append(
                 {
                     "title": "ML Quick Quiz",
-                    "percentage": 86,
+                    "document_id": "d1", "score": 6, "total": 7,
                     "submitted_at": "2026-12-25T10:00:00Z",
                 }
             )
@@ -237,8 +255,10 @@ def test_mock_exam_generate_submit_and_history() -> None:
                     "score": 6,
                     "total_marks": 7,
                     "percentage": 86,
-                    "breakdown": [
-                        {"question": "Q1", "score": 2, "max_marks": 2, "feedback": "Correct!"},
+                    "results": [
+                        {"id": "q1", "score": 2, "max_marks": 2, "given": "Linear Regression",
+                         "expected": "Linear Regression", "page_number": 3, "evidence": "Labeled data.",
+                         "explanation": "Regression learns from labels."},
                         {"question": "Q2", "score": 4, "max_marks": 5, "feedback": "Good explanation."},
                     ],
                 }
@@ -254,25 +274,51 @@ def test_mock_exam_generate_submit_and_history() -> None:
 
         ui.button(key="study_exam_gen_btn").click().run()
         assert not ui.exception
-        ui.radio(key="exam_ans_ex1_q1").set_value("Linear Regression")
-        ui.text_area(key="exam_ans_ex1_q2").set_value("High variance on unseen data.")
+        generated = next(body for _, path, body in calls if path == "study/exams/generate")
+        assert generated["count"] == 5 and generated["mode"] == "mock"
+        assert any("Time remaining" in caption.value for caption in ui.caption)
+        attempt = ui.session_state["study_active_exam"]["exam_id"]
+        ui.radio(key=f"exam_ans_{attempt}_q1").set_value("Linear Regression")
+        ui.text_area(key=f"exam_ans_{attempt}_q2").set_value("High variance on unseen data.")
         ui.button(key="study_exam_submit_btn").click().run()
         assert not ui.exception
-        assert (
-            "POST",
-            "study/exams/submit",
-            {
-                "exam_id": "ex1",
-                "answers": {
-                    "q1": "Linear Regression",
-                    "q2": "High variance on unseen data.",
-                },
-            },
-        ) in calls
+        grade = next(body for _, path, body in calls if path == "study/exams/submit")
+        assert grade["answers"] == {"q1": "Linear Regression", "q2": "High variance on unseen data."}
+        assert grade["exam_id"] == "ex1" and set(grade) == {"exam_id", "answers"}
+        assert any("Regression learns from labels." in row.value for row in ui.text)
+        assert any("Page 3 · Labeled data." in row.value for row in ui.text)
+        assert any("MachineLearning.pdf" in row.value and "Average 85.7%" in row.value for row in ui.text)
         metrics = {m.label: m.value for m in ui.metric}
         assert metrics["Score"] == "6 / 7"
         assert metrics["Percentage"] == "86%"
         assert any("ML Quick Quiz" in md.value for md in ui.markdown)
+
+
+def test_expiry_submits_last_saved_answers_once_and_closes_on_410() -> None:
+    grades = []
+
+    def send(method, url, **kwargs):
+        path = url.split("/api/v1/", 1)[1]
+        if path == "documents":
+            return _resp(_base_docs())
+        if path == "study/exams/generate":
+            return _resp({"exam_id": "a", "questions": [{"id": "q", "prompt": "Explain PCA."}]})
+        if path == "study/exams/submit":
+            grades.append(kwargs["json"])
+            return _resp({"detail": "Expired"}, 410)
+        return _resp({})
+
+    with patch("requests.request", send):
+        ui = _run_study(send)
+        ui.button(key="study_exam_gen_btn").click().run()
+        ui.text_area(key="exam_ans_a_q").set_value("Saved").run()
+        ui.session_state["study_active_exam"]["started"] -= 1000
+        ui.text_area(key="exam_ans_a_q").set_value("Late").run()
+        assert not ui.exception
+        assert any("expired before grading" in row.value for row in ui.warning)
+        assert "study_active_exam" not in ui.session_state
+        ui.run()
+        assert grades == [{"exam_id": "a", "answers": {"q": "Saved"}}]
 
 
 def test_flashcards_sm2_and_study_planner() -> None:
