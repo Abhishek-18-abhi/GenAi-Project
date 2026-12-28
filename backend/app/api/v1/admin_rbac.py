@@ -8,7 +8,7 @@ from uuid import UUID
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
 from ...core.admin_auth import (
     STEP_UP_TTL_SECONDS,
@@ -49,6 +49,35 @@ async def _fetch_session_step_up(s, u: dict):
         uid=u["id"],
     )
     return row.get("admin_step_up_at") if row else None
+
+
+class PromoteAdminBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+
+@router.post("/admin/team/promote")
+async def promote_admin(body: PromoteAdminBody, request: Request, u: CurrentUser) -> dict:
+    """Promote one existing verified user, never creating credentials or an owner."""
+    require_admin_role(u, "owner")
+    if u.get("admin_role") != "owner":
+        raise HTTPException(403, "An explicit owner role is required.")
+    async with db(u["id"]) as s:
+        require_step_up(u, await _fetch_session_step_up(s, u))
+        row = await s.one(
+            "SELECT public.dm_promote_admin(:sid, :email) AS promoted",
+            sid=u["sid"], email=str(body.email).lower(),
+        )
+        if not row or not row["promoted"]:
+            raise HTTPException(409, "Choose an active, verified user who is not already an administrator.")
+        uid = str(row["promoted"])
+        await write_admin_audit(
+            s, u, request, "admin.team.promote", target_id=uid,
+            before_state={"role": "user"},
+            after_state={"role": "admin", "admin_role": "admin", "sessions_revoked": True},
+        )
+    return {"ok": True, "id": uid, "admin_role": "admin", "sessions_revoked": True}
 
 
 @router.get("/admin/team")

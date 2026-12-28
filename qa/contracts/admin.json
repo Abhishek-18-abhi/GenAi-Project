@@ -11,6 +11,13 @@
       }
     },
     {
+      "name": "promote_admin",
+      "method": "POST",
+      "path": "/api/v1/admin/team/promote",
+      "sample_path_params": {},
+      "body": {"email": "user@example.org"}
+    },
+    {
       "name": "update_admin_role",
       "method": "PATCH",
       "path": "/api/v1/admin/team/{uid}/role",

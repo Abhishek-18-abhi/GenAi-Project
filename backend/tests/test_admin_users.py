@@ -34,8 +34,10 @@ def accounts(monkeypatch):
     monkeypatch.setattr(billing.gateway, "checkout", AsyncMock())
     monkeypatch.setattr(billing.gateway, "cancel", AsyncMock())
     ids = []
+    # Each fixture represents a separate client, with its own IP rate window.
+    client_ip = f"2001:db8::{uuid4().hex[:4]}:{uuid4().hex[:4]}"
     with (
-        TestClient(app, client=("192.0.2.7", 50000)) as client,
+        TestClient(app, client=(client_ip, 50000)) as client,
         owner_connection() as owner,
     ):
 
@@ -592,3 +594,73 @@ def test_private_export_and_inactivity_retention(accounts):
     assert str(foreign) in client.get(path, headers=other_headers).text
     assert client.post(f"{path}/{did}/restore", headers=headers).status_code == 200
     assert str(did) in client.get(path, headers=headers).text
+
+def test_owner_only_promotion_revokes_sessions_and_audits(accounts):
+    client, owner, create, aid, admin = accounts
+    uid, user = create()
+    unverified, _ = create(verified=False)
+    suspended, _ = create()
+    owner.execute("UPDATE users SET suspended=true WHERE id=%s", (suspended,))
+    path = "/api/v1/admin/team/promote"
+
+    def promote(target, headers=admin, **extra):
+        return client.post(path, json={"email": f"{target}@EXAMPLE.ORG", **extra}, headers=headers)
+
+    owner.execute("UPDATE users SET admin_role=NULL WHERE id=%s", (aid,))
+    assert promote(uid).status_code == 403
+    owner.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    assert promote(uid, user).status_code == 403
+    assert promote(uid).status_code == 403
+    owner.execute("UPDATE sessions SET admin_step_up_at=now() WHERE user_id=%s", (aid,))
+    for rank in ("viewer", "support", "admin"):
+        owner.execute("UPDATE users SET admin_role=%s WHERE id=%s", (rank, aid))
+        assert promote(uid).status_code == 403
+    owner.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    assert promote(uid, admin_role="owner").status_code == 422
+    for target in (aid, unverified, suspended, uuid4()):
+        assert promote(target).status_code == 409
+    result = promote(uid)
+    assert result.status_code == 200 and result.json()["id"] == str(uid)
+    assert promote(uid).status_code == 409
+    assert client.get("/api/v1/auth/me", headers=user).status_code == 401
+    assert owner.execute("SELECT role,admin_role FROM users WHERE id=%s", (uid,)).fetchone() == ("admin", "admin")
+    assert owner.execute(
+        "SELECT count(*) FROM audit_logs WHERE user_id=%s AND action='admin.team.promote' AND target_id=%s",
+        (aid, str(uid)),
+    ).fetchone() == (1,)
+
+
+def test_notification_bell_all_roles(accounts):
+    client, owner, create, aid, admin = accounts
+    _, user = create()
+    inbox = "/api/v1/notifications"
+    queue = "/api/v1/admin/notifications"
+    assert client.get(queue, headers=user).status_code == 403
+    for rank in ("viewer", "support", "admin", "owner"):
+        owner.execute("UPDATE users SET admin_role=%s WHERE id=%s", (rank, aid))
+        notice = owner.execute(
+            "INSERT INTO notifications(user_id,kind,title,body) VALUES(%s,'system','Login','Test') RETURNING id",
+            (aid,),
+        ).fetchone()[0]
+        personal = client.get(inbox, headers=admin)
+        assert personal.status_code == 200 and str(notice) in personal.text
+        assert str(notice) not in client.get(inbox, headers=user).text
+        response = client.get(queue, headers=admin)
+        assert response.status_code == (403 if rank == "viewer" else 200)
+        assert client.post(inbox + "/read-all", headers=admin).json()["updated"] >= 1
+        if rank != "viewer":
+            assert client.get(queue, headers=admin).json() == response.json()
+
+
+def test_background_notifications_do_not_extend_admin_session(accounts):
+    client, owner, _, aid, admin = accounts
+    owner.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    previous = owner.execute(
+        "UPDATE sessions SET last_used_at=now()-interval '20 minutes' WHERE user_id=%s RETURNING last_used_at",
+        (aid,),
+    ).fetchone()
+    for route in ("notifications", "admin/notifications"):
+        assert client.get("/api/v1/" + route, headers=admin).status_code == 200
+    assert owner.execute("SELECT last_used_at FROM sessions WHERE user_id=%s", (aid,)).fetchone() == previous
+    assert client.get("/api/v1/auth/me", headers=admin).status_code == 200
+    assert owner.execute("SELECT last_used_at FROM sessions WHERE user_id=%s", (aid,)).fetchone() > previous

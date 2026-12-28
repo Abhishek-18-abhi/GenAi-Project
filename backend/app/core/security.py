@@ -96,14 +96,19 @@ async def user(
             if not admin:
                 raise HTTPException(401, "Administrator session expired. Sign in again.")
             row.update(admin)
-        if row.pop("touch_session", False) or row["role"] == "admin":
+        # Background bell refreshes must not keep unattended admin sessions
+        # alive or make inactive devices appear active in the session list.
+        polling = request.method == "GET" and request.url.path.rstrip("/") in {
+            "/api/v1/notifications", "/api/v1/admin/notifications", "/api/v1/announcements/active",
+        }
+        if (row.pop("touch_session", False) or row["role"] == "admin") and not polling:
             await s.rows(
                 """UPDATE sessions SET last_used_at=now()
                    WHERE id=:sid AND user_id=:uid AND nonce=:nonce
                      AND coalesce(last_used_at,created_at)<now()-interval '1 minute'""",
                 **claims,
             )
-        if row.pop("touch", False):
+        if row.pop("touch", False) and not polling:
             await s.rows("""UPDATE users SET last_active_at=now() WHERE id=:uid
                             AND (last_active_at IS NULL OR last_active_at<now()-interval '10 minutes')""",
                          uid=row["id"])

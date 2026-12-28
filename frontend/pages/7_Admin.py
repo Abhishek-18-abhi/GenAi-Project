@@ -4,6 +4,7 @@ import unicodedata
 from urllib.parse import quote, urlencode
 
 import streamlit as st
+from components.notifications import notifications
 from components.support import announcements, tickets
 from utils.api_client import api, api_optional, api_try
 
@@ -54,6 +55,9 @@ if st.session_state.get("me", {}).get("role") != "admin":
     st.stop()
 
 st.title("Admin dashboard")
+if st.checkbox("Show notifications", key="admin_show_notifications"):
+    notifications(triage=st.session_state.me.get("admin_role") in {"owner", "admin", "support"})
+
 mask_col, note_col = st.columns([1, 3])
 mask_emails = mask_col.checkbox("Mask emails", value=False, key="admin_mask_emails")
 note_col.caption(

@@ -298,6 +298,7 @@ def check(browser, navigation_only=False):
     chat_folders = []
     annotations = []
     announcements = []
+    promoted = []
     verified_passwords = []
     published_plans = []
     notifications = [
@@ -547,6 +548,9 @@ def check(browser, navigation_only=False):
             folders[:] = [f for f in folders if f["id"] != fid]
             chat_folders[:] = [f for f in chat_folders if f["id"] != fid]
             route.fulfill(json={"ok": True})
+        elif name == "admin/notifications":
+            assert req.frame.page is admin_page
+            route.fulfill(json={"open_tickets": 3, "new_tickets": 1, "open_inquiries": 2, "total": 5})
         elif name == "notifications":
             unread = sum(1 for n in notifications if not n["is_read"])
             route.fulfill(json={"items": notifications, "unread_count": unread})
@@ -954,6 +958,14 @@ def check(browser, navigation_only=False):
         elif name == "admin/platform/settings" and req.method == "PATCH":
             platform_state.update(req.post_data_json)
             route.fulfill(json=platform_state)
+        elif name == "admin/team/promote":
+            assert req.method == "POST" and req.post_data_json == {"email": "candidate@example.org"}
+            promoted.append({"id": "candidate", "name": "Sample Admin", "email": "candidate@example.org", "admin_role": "admin"})
+            route.fulfill(json={"ok": True, "admin_role": "admin", "sessions_revoked": True})
+        elif name == "admin/team":
+            route.fulfill(json={"items": promoted})
+        elif name == "admin/team/sessions":
+            route.fulfill(json={"items": []})
         elif name == "admin/step-up":
             assert req.post_data_json == {"password": "fixture-password"}
             verified_passwords.append(True)
@@ -1147,6 +1159,12 @@ def check(browser, navigation_only=False):
     page.goto(BASE)
     expect(page.locator("#adminOverview")).to_be_visible()
     expect(page.locator("#costs, #adminHealth, #exportCostsCsv")).to_have_count(0)
+    expect(page.locator("#notifBadge")).to_have_text("6")
+    page.click("#notifButton")
+    expect(page.locator("#notifMenu")).to_contain_text("Sample.pdf indexed")
+    expect(page.locator("#notifMenu")).to_contain_text("3 open")
+    expect(page.locator("#notifMenu")).to_contain_text("2 open")
+    page.keyboard.press("Escape")
     user_page.evaluate("window.releaseDocs()")
     # Both roles keep their own dashboard while the delayed user fetch finishes.
     page.evaluate(
@@ -1742,6 +1760,15 @@ def check(browser, navigation_only=False):
     expect(page.locator("#platformBanner")).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.evaluate("document.querySelectorAll('[style]').length === 0")
+    nav("Team & roles")
+    page.fill("#promoteEmail", "candidate@example.org")
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("#promoteAdmin button")
+    assert not promoted
+    page.once("dialog", lambda d: d.accept())
+    page.click("#promoteAdmin button")
+    expect(page.locator("#adminTeamList")).to_contain_text("Sample Admin")
+    expect(page.locator("#promoteEmail")).to_have_value("")
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()

@@ -18,6 +18,7 @@ let avatarObjectUrl = null;
 let cachedThreads = [];
 let unreadNotifCount = 0;
 let cachedNotifications = [];
+let noticeRequest = 0;
 let libraryViewMode = localStorage.getItem("documind-library-view") || "grid";
 let sidebarCollapsed = localStorage.getItem("documind-sidebar") === "1";
 const themePreference = window.matchMedia("(prefers-color-scheme: dark)");
@@ -85,9 +86,12 @@ if (notifButton) {
 }
 if ($("notifReadAll")) {
   click("notifReadAll", async () => {
+    const account = me;
     await api("notifications/read-all", "POST");
-    cachedNotifications = cachedNotifications.map((n) => ({ ...n, is_read: true, read_at: n.read_at || new Date().toISOString() }));
-    unreadNotifCount = 0;
+    if (account !== me) return;
+    noticeRequest++;
+    cachedNotifications = cachedNotifications.map((n) => n.id ? { ...n, is_read: true, read_at: n.read_at || new Date().toISOString() } : n);
+    unreadNotifCount = cachedNotifications.reduce((n, item) => n + (item.pending || 0), 0);
     renderNotifications();
   });
 }
@@ -96,6 +100,7 @@ function renderNotifications() {
   if (!badge || !list) return;
   badge.hidden = unreadNotifCount <= 0;
   badge.textContent = unreadNotifCount > 99 ? "99+" : String(unreadNotifCount);
+  $("notifReadAll").hidden = !cachedNotifications.some(n => n.id && !n.is_read && !n.read_at);
   list.replaceChildren();
   if (!cachedNotifications.length) {
     const empty = document.createElement("p");
@@ -122,13 +127,26 @@ function renderNotifications() {
       body.append(sub);
     }
     row.append(body);
-    if (!isRead && item.id) {
+    if (item.section && item.pending) {
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "plain";
+      view.textContent = "View";
+      view.setAttribute("aria-label", "View " + item.section);
+      view.onclick = () => {
+        closeNotifMenu();
+        run(() => admin(item.section));
+      };
+      row.append(view);
+    } else if (!isRead && item.id) {
       const mark = document.createElement("button");
       mark.type = "button";
       mark.className = "plain";
       mark.textContent = "Read";
       mark.onclick = () => run(async () => {
         await api("notifications/" + encodeURIComponent(item.id) + "/read", "PATCH");
+        if (!cachedNotifications.includes(item)) return;
+        noticeRequest++;
         item.is_read = true;
         item.read_at = new Date().toISOString();
         unreadNotifCount = Math.max(0, unreadNotifCount - 1);
@@ -141,17 +159,32 @@ function renderNotifications() {
 }
 async function loadNotifications() {
   if (!tokens) return;
-  try {
-    const res = await api("notifications");
-    const items = Array.isArray(res) ? res : (res.items || []);
-    cachedNotifications = items;
-    unreadNotifCount = typeof res.unread_count === "number"
-      ? res.unread_count
-      : items.filter((n) => !n.is_read && !n.read_at).length;
-    renderNotifications();
-  } catch {
-    renderNotifications();
+  const request = ++noticeRequest;
+  const account = me;
+  const canTriage = adminMode && account?.role === "admin" &&
+    ["support", "admin", "owner"].includes(account.admin_role);
+  const [personal, queue] = await Promise.allSettled([
+    api("notifications"),
+    canTriage ? api("admin/notifications") : null,
+  ]);
+  if (!tokens || account !== me || request !== noticeRequest) return;
+  const res = personal.value;
+  const items = Array.isArray(res) ? res : (res?.items || []);
+  cachedNotifications = [...items];
+  unreadNotifCount = res?.unread_count ?? items.filter(n => !n.is_read && !n.read_at).length;
+  // Pending work is distinct from personal read receipts.
+  if (queue.value) {
+    for (const [field, section] of [["open_inquiries", "Team Plan Inquiries"], ["open_tickets", "Support Tickets"]]) {
+      const pending = queue.value[field];
+      if (!Number.isInteger(pending) || pending <= 0) continue;
+      cachedNotifications.unshift({section, pending, title: section, body: pending + " open"});
+      unreadNotifCount += pending;
+    }
   }
+  if (personal.status === "rejected" || queue.status === "rejected") {
+    cachedNotifications.push({title: "Some notifications could not load. Reopen to retry.", is_read: true});
+  }
+  renderNotifications();
 }
 let cmdTimer = null;
 let cmdSelectedIndex = 0;
@@ -591,6 +624,8 @@ function reset() {
   cachedThreads = [];
   cachedNotifications = [];
   unreadNotifCount = 0;
+  noticeRequest++;
+  renderNotifications();
   save(null);
   me = null;
   docs = [];

@@ -185,3 +185,7 @@ Study cards return `evidence` and `page` for review. Changed fields include `rem
 Receipts and account costs use offset pagination with `more` indicating another page. Increase `offset` by 20 for receipts and 50 for costs.
 
 [Backend routes](../backend/app/api/v1/) · [Request schemas](../backend/app/schemas/requests.py) · [Deployment](../DEPLOYMENT.md)
+
+### Administrator promotion
+
+`POST /api/v1/admin/team/promote` accepts only `{"email":"new-admin@example.org"}`. The authenticated caller must have the explicit owner role and recent password confirmation. A verified, active ordinary account becomes an administrator. Existing sessions are revoked and the promotion is audited. Ineligible targets return 409. This endpoint never creates credentials or grants ownership.

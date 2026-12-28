@@ -443,18 +443,7 @@
 
   async function loadAdminNotifications() {
     if (!tokens || me?.role !== "admin" || !adminMode) return;
-    try {
-      const res = await api("admin/notifications");
-      const items = Array.isArray(res) ? res : res.items || [];
-      cachedNotifications = items;
-      unreadNotifCount =
-        typeof res.unread_count === "number"
-          ? res.unread_count
-          : items.filter((n) => !n.is_read && !n.read_at).length;
-      renderNotifications();
-    } catch {
-      renderNotifications();
-    }
+    return loadNotifications();
   }
 
   async function adminSearch(query) {
@@ -1592,6 +1581,15 @@
         </section>
         <section id="adminTeam">
           <p class="sub">Manage administrator roles for your team. Only owners can assign or change roles.</p>
+          ${isOwner() ? `<form id="promoteAdmin" class="panel">
+            <h2>Add an administrator</h2>
+            <p class="sub" id="promoteHelp">New to DocuMind? Ask them to create an account and verify their email first. Promoting a registered user signs them out and gives them access to user management, subscriptions and support.</p>
+            <label for="promoteEmail">Verified account email</label>
+            <div class="actions">
+              <input type="email" id="promoteEmail" autocomplete="off" maxlength="254" aria-describedby="promoteHelp" required>
+              <button type="submit">Promote to admin</button>
+            </div>
+          </form>` : ""}
           <div id="adminTeamList" class="admin-table-wrap" aria-live="polite"></div>
           <div class="panel admin-sessions-panel" id="adminTeamSessionsCard" hidden>
             <div class="row">
@@ -1628,6 +1626,19 @@
     click("manageRequests", () => open("Team Plan Inquiries"));
     click("manageTickets", () => open("Support Tickets"));
     click("reviewHistory", () => open("Activity History"));
+    if (isOwner() && $("promoteAdmin")) {
+      form("promoteAdmin", async () => {
+        const field = $("promoteEmail");
+        const email = field.value.trim();
+        if (!confirm(`Grant administrator access to ${email}? This will sign them out on all devices.`)) return;
+        await adminApi("admin/team/promote", "POST", { email });
+        teamAssigneesCache = null;
+        notify("Administrator added. They can sign in again now.");
+        if (!field.isConnected) return;
+        field.value = "";
+        await loadTeam(maskEmails);
+      });
+    }
     if ($("refreshAdminSessions")) {
       click("refreshAdminSessions", () => loadTeamSessions(maskEmails));
     }
