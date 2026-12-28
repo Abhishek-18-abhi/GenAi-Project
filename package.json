@@ -12,5 +12,10 @@
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
     "tailwindcss": "^4.3.5"
+  },
+  "overrides": {
+    "@vercel/queue": {
+      "minimatch": "11.0.28"
+    }
   }
 }
