@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
-from ...core.admin_auth import require_admin_role
+from ...core.admin_auth import mask_email_hint, require_admin_role
 from ...core.config import settings
 from ...core.database import db
 from ...core.health import check_runtime_role, production, role_ready
@@ -141,6 +141,8 @@ async def users(
                     ORDER BY {order}""",
                 **params,
             )
+    for row in rows:
+        row["email"] = mask_email_hint(row.get("email"))
     return {"items": rows[:20], "more": len(rows) > 20}
 
 
@@ -277,23 +279,26 @@ async def audit(
     async with db(u["id"]) as s:
         rows = await s.rows(
             """SELECT a.id, u.email AS actor_email, a.action, a.details, a.created_at,
-                      'Completed' AS result
+                      coalesce(a.result,'Completed') AS result, a.target_id
                FROM public.audit_logs a LEFT JOIN public.users u ON u.id=a.user_id
                WHERE (CAST(:start AS date) IS NULL OR (a.created_at AT TIME ZONE 'UTC')::date>=:start)
                  AND (CAST(:end AS date) IS NULL OR (a.created_at AT TIME ZONE 'UTC')::date<=:end)
                  AND strpos(lower(concat_ws(' ',a.action,u.email,a.details->>'target_email',
                      a.details->>'target_user_id',a.details->>'ticket_id',a.details->>'announcement_id',
-                     a.details->>'target_id')),lower(:q))>0
+                     a.details->>'target_id',a.target_id,a.details->>'inquiry_id')),lower(:q))>0
                ORDER BY a.created_at DESC, a.id DESC LIMIT 21 OFFSET :offset""",
             offset=offset, q=q.strip(), start=start, end=end,
         )
     for row in rows:
+        row["actor_email"] = mask_email_hint(row.get("actor_email"))
         details = row["details"] or {}
+        if details.get("target_email"):
+            details["target_email"] = mask_email_hint(details["target_email"])
         row["details"] = {k:details[k] for k in (
             "target_email","target_user_id","ticket_id","announcement_id","target_id",
-            "reason","status","plan","days","keys") if k in details}
+            "reason","status","plan","days","keys","previous","expires","inquiry_id") if k in details}
         row["target"] = next((str(details[k]) for k in (
-            "ticket_id","announcement_id","target_id","target_user_id","plan") if details.get(k)), "Platform")
+            "ticket_id","inquiry_id","announcement_id","target_id","target_user_id","plan") if details.get(k)), row.get("target_id") or "Platform")
     return {"items": rows[:20], "more": len(rows) > 20}
 
 

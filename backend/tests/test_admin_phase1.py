@@ -20,7 +20,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://user:pass@localhost:5432/doc
 os.environ.setdefault("JWT_SECRET", "t" * 40)
 
 from app import main as app_main
-from app.api.v1 import admin_rbac
+from app.api.v1 import admin_rbac, collaboration
 from app.core import admin_auth
 from app.core.security import user as get_current_user
 from app.main import app
@@ -183,23 +183,27 @@ def test_step_up_required_and_success():
     admin_auth.require_step_up(u, fresh)
 
 
+def test_viewer_search_and_ticket_thread_respect_support_access():
+    client = _client_as(_make_user(admin_role="viewer"))
+    fake = _FakeSession()
+    with patch.object(admin_rbac, "db", _fake_db_factory(fake)):
+        response = client.get("/api/v1/admin/search?q=alice")
+        assert response.status_code == 200
+        assert response.json() == {"users": [], "tickets": [], "inquiries": []}
+        assert len(fake.queries) == 1
+    with patch.object(collaboration, "db", _fake_db_factory(fake)):
+        assert client.get(f"/api/v1/tickets/{uuid4()}/replies").status_code == 404
+        assert fake.queries[-1][1]["admin"] is False
+
+
 def test_step_up_endpoint_password_and_mfa_disable_guard():
     pw = "CorrectHorseBatteryStaple!"
     pw_hash = PasswordHasher().hash(pw)
     u = _make_user(role="admin", admin_role="owner")
     client = _client_as(u)
 
-    # Step-up with valid password returns 200
-    fake_step = _FakeSession(
-        one_results=[
-            {
-                "password_hash": pw_hash,
-                "admin_mfa_enabled": False,
-                "admin_mfa_secret_enc": None,
-                "admin_mfa_recovery_hashes": [],
-            }
-        ]
-    )
+    assert client.post("/api/v1/admin/step-up", json={"code": "123456"}).status_code == 422
+    fake_step = _FakeSession(one_results=[{"password_hash": pw_hash}])
     with patch.object(admin_rbac, "db", _fake_db_factory(fake_step)):
         resp = client.post("/api/v1/admin/step-up", json={"password": pw})
         assert resp.status_code == 200

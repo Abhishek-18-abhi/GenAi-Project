@@ -58,10 +58,11 @@
     info: "Info",
     warning: "Warning",
     critical: "Critical",
+    success: "Success",
   };
   const announcementDeliveries = {
     banner: "Banner",
-    notification: "Notification",
+    in_app: "Notification",
     both: "Banner & notification",
   };
   const newsKinds = {
@@ -83,7 +84,6 @@
   const ADMIN_NOTIF_POLL_MS = 60000;
 
   let notifPollTimer = null;
-  // MFA removed across project; password-only step-up confirmation is used.
   let inquiryTemplatesCache = null;
   let cannedResponsesCache = null;
   let teamAssigneesCache = null;
@@ -998,7 +998,7 @@
 
     const data = raw && typeof raw === "object" ? raw : {};
     const tickets = normalizeAttentionBucket(
-      data.tickets_waiting_24h ?? data.tickets_waiting_over_24h ?? data.overdue_tickets,
+      data.tickets_over_24h ?? data.tickets_waiting_24h ?? data.tickets_waiting_over_24h ?? data.overdue_tickets,
     );
     const grants = normalizeAttentionBucket(
       data.expiring_grants_7d ??
@@ -1304,7 +1304,9 @@
       renderNeedsAttention(box, k.needs_attention ?? data.needs_attention);
 
       // Chart 1: Registrations & Active Users (Line chart)
+      const activeByDate = new Map((data.series?.active_users || []).map(r => [r.date, r.count]));
       const regSeries =
+        data.series?.registrations?.map(r => ({ ...r, active_users: activeByDate.get(r.date) ?? 0 })) ||
         data.series?.registrations_and_active ||
         data.charts?.registrations_and_active ||
         data.growth ||
@@ -1315,6 +1317,7 @@
 
       // Chart 2: Plan Distribution over time (Stacked bar chart)
       const planSeries =
+        (k.plan_distribution && [{ date: "Current", ...k.plan_distribution }]) ||
         data.series?.plan_distribution ||
         data.charts?.plan_distribution ||
         (data.free !== undefined || data.pro !== undefined || data.business !== undefined
@@ -1368,6 +1371,7 @@
       box.append(chartsGrid);
 
       accounts.replaceChildren();
+      accounts.parentElement.hidden = !Array.isArray(data.recent);
       for (const item of data.recent || []) {
         const p = document.createElement("p");
         p.textContent =
@@ -1553,7 +1557,6 @@
           <div id="analyticsBody" aria-live="polite"></div>
         </section>
         <section id="adminTickets">
-          <h2>Support Tickets</h2>
           <form id="ticketSearch" class="actions panel">
             <label>Search tickets<input name="q" type="search" placeholder="Subject, email or ticket ID" maxlength="200"></label>
             <label>Status<select name="status" id="ticketStatusFilter"><option value="all">All statuses</option>${supportOptions(supportStatuses)}</select></label>
@@ -1601,9 +1604,6 @@
             <div id="adminTeamSessionsList" class="admin-table-wrap" aria-live="polite"></div>
           </div>
         </section>
-        <section id="adminSecurity">
-          <div id="adminMfaBody" aria-live="polite"></div>
-        </section>
       </div>`,
     );
 
@@ -1620,7 +1620,6 @@
       adminTickets: "Support Tickets",
       adminPlatform: "Announcements",
       adminTeam: "Team & roles",
-      adminSecurity: "Admin security",
     })) {
       $(id).hidden = title !== section;
     }
@@ -1674,7 +1673,6 @@
           isOwner() ? loadTeamSessions(maskEmails) : Promise.resolve(),
         ]);
       }
-      if (section === "Admin security") return loadMfaSettings();
     };
 
     form("auditSearch", async () => {
@@ -1907,7 +1905,7 @@
         const ids = Array.from(selectedUserIds);
         const res = await adminApi("admin/users/bulk/export", "POST", {
           user_ids: ids,
-          mask_emails: Boolean(mask),
+          mask_emails: Boolean(mask) || !["owner", "admin"].includes(me?.admin_role),
         });
         if (typeof res === "string") {
           const a = document.createElement("a");
@@ -3399,6 +3397,14 @@
     dialog.showModal();
   }
 
+  function announcementStatus(item) {
+    if (item.archived_at || item.archived) return "Archived";
+    if (item.status) return item.status;
+    if (Date.parse(item.starts_at) > Date.now()) return "Scheduled";
+    if (Date.parse(item.ends_at) <= Date.now()) return "Expired";
+    return "Published";
+  }
+
   function editNews(item = {}) {
     const editor = $("newsEditor");
     if (!editor || !canManageAnnouncements()) return;
@@ -3408,12 +3414,7 @@
     const initialAud = announcementAudiences[normAud] ? normAud : "all";
     const initialSev = announcementSeverities[item.severity] ? item.severity : "info";
     const initialDeliv = announcementDeliveries[item.delivery] ? item.delivery : "both";
-    const initialAction =
-      item.status === "Scheduled" || item.status === "scheduled"
-        ? "schedule"
-        : item.status === "Published" || item.status === "published"
-          ? "publish"
-          : "draft";
+    const initialAction = announcementStatus(item) === "Scheduled" ? "schedule" : "publish";
 
     const h2 = document.createElement("h2");
     h2.textContent = item.id ? "Edit announcement" : "New announcement";
@@ -3437,7 +3438,6 @@
       return lbl;
     };
     row1.append(
-      makeSelectField("Type", "kind", newsKinds, item.kind || "general"),
       makeSelectField("Audience", "audience", announcementAudiences, initialAud),
       makeSelectField("Severity", "severity", announcementSeverities, initialSev),
       makeSelectField("Delivery", "delivery", announcementDeliveries, initialDeliv),
@@ -3470,7 +3470,7 @@
     const actionLbl = makeSelectField(
       "Publication",
       "action",
-      { draft: "Save draft", publish: "Publish now", schedule: "Schedule" },
+      { publish: "Publish now", schedule: "Schedule" },
       initialAction,
     );
     const startsLbl = document.createElement("label");
@@ -3503,7 +3503,7 @@
     const hint = document.createElement("p");
     hint.className = "sub";
     hint.textContent =
-      "Times use your local time zone. Saving a draft removes it from active banners and notification centers.";
+      "Times use your local time zone. Publishing now makes this announcement visible immediately.";
     editor.append(hint);
 
     const previewBox = document.createElement("article");
@@ -3535,7 +3535,7 @@
 
     const fields = editor.elements;
     const currentDraft = () => ({
-      kind: fields.kind.value,
+      kind: item.kind || "general",
       audience: fields.audience.value,
       severity: fields.severity.value,
       delivery: fields.delivery.value,
@@ -3564,6 +3564,10 @@
       const action = fields.action.value;
       const startsIso = action === "schedule" ? draft.starts_at : null;
       const endsIso = draft.ends_at;
+      if (action === "schedule" && !(Date.parse(startsIso) > Date.now()))
+        return notify("Choose a future start time.");
+      if (endsIso && Date.parse(endsIso) <= (startsIso ? Date.parse(startsIso) : Date.now()))
+        return notify("Choose an end time after publication.");
       const v2Payload = {
         title: draft.title,
         body: draft.body,
@@ -3662,7 +3666,7 @@
         sevBadge.textContent = announcementSeverities[sev] || "Info";
         const statusBadge = document.createElement("span");
         statusBadge.className = "badge";
-        statusBadge.textContent = n.status || (n.archived ? "Archived" : "Draft");
+        statusBadge.textContent = announcementStatus(n);
         badges.append(sevBadge, statusBadge);
         headerRow.append(titleEl, badges);
         article.append(headerRow);
@@ -3704,7 +3708,7 @@
           });
         actions.append(prevBtn);
 
-        if (!n.archived && allowEdit) {
+        if (announcementStatus(n) !== "Archived" && allowEdit) {
           const editBtn = document.createElement("button");
           editBtn.type = "button";
           editBtn.textContent = "Edit";
@@ -3808,6 +3812,7 @@
   }
 
   function extractPlanFields(p) {
+    if (p?.config) p = { ...p.config, ...p };
     const limits = p?.limits || {};
     const name = p?.plan || p?.name || p?.tier || "Plan";
     const rawPages =
@@ -3838,14 +3843,8 @@
           limits.max_file_mb ??
           25,
       ),
-      questions: Number(
-        p?.questions ??
-          p?.questions_per_month ??
-          limits.questions_per_month ??
-          limits.questions ??
-          0,
-      ),
-      storageMb: Number(p?.storage_mb ?? limits.storage_mb ?? 0),
+      workspaces: Number(p?.workspaces ?? 1),
+      members: Number(p?.workspace_members ?? 1),
       publishedAt: p?.published_at || p?.updated_at || null,
       draft: p?.draft || p?.pending_draft || null,
     };
@@ -4050,10 +4049,10 @@
             " pages/PDF · " +
             info.maxSizeMb +
             " MB max · " +
-            info.questions +
-            " Qs/mo · " +
-            info.storageMb +
-            " MB storage";
+            info.workspaces +
+            " workspaces · " +
+            info.members +
+            " members/workspace";
 
           item.append(top, meta, detail);
 
@@ -4095,7 +4094,7 @@
     load();
   }
 
-  function buildDraftPayload(formEl, planName) {
+  function buildDraftPayload(formEl, planName, base) {
     const fd = new FormData(formEl);
     const unlimited =
       planName === "Business" &&
@@ -4104,19 +4103,14 @@
     const documents = Number(fd.get("documents"));
     const pages = unlimited ? null : Number(fd.get("pages"));
     const maxSizeMb = Number(fd.get("max_size_mb"));
-    const questions = Number(fd.get("questions"));
-    const storageMb = Number(fd.get("storage_mb"));
     return {
-      price,
+      ...base,
+      price_inr_monthly: price,
       documents,
-      documents_per_month: documents,
-      pages,
       pages_per_pdf: pages,
-      max_size_mb: maxSizeMb,
       max_file_mb: maxSizeMb,
-      questions,
-      questions_per_month: questions,
-      storage_mb: storageMb,
+      workspaces: Number(fd.get("workspaces")),
+      workspace_members: Number(fd.get("workspace_members")),
     };
   }
 
@@ -4210,8 +4204,8 @@
       ["PDFs / month", live.documents.toLocaleString("en-IN")],
       ["Pages / PDF", live.pages == null ? "Unlimited" : live.pages.toLocaleString("en-IN")],
       ["Max size", live.maxSizeMb.toLocaleString("en-IN") + " MB"],
-      ["Questions / month", live.questions.toLocaleString("en-IN")],
-      ["Storage", live.storageMb.toLocaleString("en-IN") + " MB"],
+      ["Workspaces", live.workspaces.toLocaleString("en-IN")],
+      ["Members / workspace", live.members.toLocaleString("en-IN")],
     ];
     for (const [label, value] of stats) {
       const wrap = document.createElement("div");
@@ -4282,7 +4276,7 @@
         1000000,
         live.name === "Free",
       );
-      const docsField = mkNum("PDFs / month", "documents", initial.documents, 1, 10000);
+      const docsField = mkNum("PDFs / month", "documents", initial.documents, 1, 100000);
       const pagesField = mkNum(
         "Pages / PDF",
         "pages",
@@ -4291,17 +4285,17 @@
         10000,
         false,
       );
-      const sizeField = mkNum("Max size (MB)", "max_size_mb", initial.maxSizeMb, 1, 1000);
-      const qField = mkNum("Questions / month", "questions", initial.questions, 0, 1000000);
-      const storageField = mkNum("Storage (MB)", "storage_mb", initial.storageMb, 1, 1000000);
+      const sizeField = mkNum("Max size (MB)", "max_size_mb", initial.maxSizeMb, 1, 1024);
+      const workspacesField = mkNum("Workspaces", "workspaces", initial.workspaces, 1, 1000);
+      const membersField = mkNum("Members / workspace", "workspace_members", initial.members, 1, 10000);
 
       fieldsGrid.append(
         priceField.lbl,
         docsField.lbl,
         pagesField.lbl,
         sizeField.lbl,
-        qField.lbl,
-        storageField.lbl,
+        workspacesField.lbl,
+        membersField.lbl,
       );
 
       if (live.name === "Business") {
@@ -4335,7 +4329,7 @@
       previewBtn.type = "button";
       previewBtn.textContent = "Preview Impact";
       previewBtn.onclick = () => {
-        const payload = buildDraftPayload(formEl, live.name);
+        const payload = buildDraftPayload(formEl, live.name, raw.draft || raw.config);
         run(async () => {
           const res = await adminApi(
             "admin/plans/" + encodeURIComponent(live.name) + "/preview",
@@ -4354,21 +4348,22 @@
         publishBtn.className = "primary";
         publishBtn.textContent = "Publish";
         publishBtn.onclick = () => {
-          const payload = buildDraftPayload(formEl, live.name);
+          if (!formEl.reportValidity()) return;
+          const payload = buildDraftPayload(formEl, live.name, raw.draft || raw.config);
           const summaryText =
             "₹" +
-            payload.price.toLocaleString("en-IN") +
+            payload.price_inr_monthly.toLocaleString("en-IN") +
             "/mo · " +
             payload.documents +
             " PDFs/mo · " +
-            (payload.pages == null ? "Unlimited" : payload.pages) +
+            (payload.pages_per_pdf == null ? "Unlimited" : payload.pages_per_pdf) +
             " pages/PDF · " +
-            payload.max_size_mb +
+            payload.max_file_mb +
             " MB · " +
-            payload.questions +
-            " Qs/mo · " +
-            payload.storage_mb +
-            " MB storage";
+            payload.workspaces +
+            " workspaces · " +
+            payload.workspace_members +
+            " members/workspace";
           run(async () => {
             const confirmed = await promptPlanPublish(live.name, summaryText);
             if (!confirmed) return;
@@ -4389,7 +4384,7 @@
 
       formEl.onsubmit = (e) => {
         e.preventDefault();
-        const payload = buildDraftPayload(formEl, live.name);
+        const payload = buildDraftPayload(formEl, live.name, raw.draft || raw.config);
         run(async () => {
           await adminApi(
             "admin/plans/" + encodeURIComponent(live.name) + "/draft",
@@ -5348,7 +5343,7 @@
       const table = document.createElement("table");
       table.className = "admin-table";
       table.innerHTML =
-        "<thead><tr><th>Member</th><th>Role</th><th>MFA</th><th>Actions</th></tr></thead>";
+        "<thead><tr><th>Member</th><th>Role</th><th>Actions</th></tr></thead>";
       const tbody = document.createElement("tbody");
       const roleChoices = Array.isArray(res?.available_roles) && res.available_roles.length
         ? res.available_roles
@@ -5373,13 +5368,6 @@
         badge.className = "badge";
         badge.textContent = adminRoleLabels[memberRole] || memberRole;
         tdRole.append(badge);
-
-        const tdMfa = document.createElement("td");
-        const mfaBadge = document.createElement("span");
-        const mfaOn = Boolean(member.mfa_enabled);
-        mfaBadge.className = "badge " + (mfaOn ? "ready" : "pending");
-        mfaBadge.textContent = mfaOn ? "Enabled" : "Off";
-        tdMfa.append(mfaBadge);
 
         const tdActions = document.createElement("td");
         const isSelf = uid === me?.id || member.email === me?.email;
@@ -5427,7 +5415,7 @@
           tdActions.append(wrap);
         }
 
-        tr.append(tdMember, tdRole, tdMfa, tdActions);
+        tr.append(tdMember, tdRole, tdActions);
         tbody.append(tr);
       }
       table.append(tbody);
@@ -5582,193 +5570,6 @@
       }
     };
     return btn;
-  }
-
-  async function loadMfaSettings(enrollment = null) {
-    const body = $("adminMfaBody");
-    if (!body) return;
-    setLoading(body, "Loading security settings…");
-    try {
-      const status = await adminApi("admin/mfa/status");
-      if (!body.isConnected) return;
-      const enabled = Boolean(status?.enabled || status?.mfa_enabled);
-      mfaEnabledCache = enabled;
-      body.replaceChildren();
-
-      const card = document.createElement("section");
-      card.className = "panel admin-mfa-card";
-
-      const head = document.createElement("div");
-      head.className = "row";
-      const h2 = document.createElement("h2");
-      h2.textContent = "Two-factor authentication (MFA)";
-      const badge = document.createElement("span");
-      badge.className = "badge " + (enabled ? "ready" : "pending");
-      badge.textContent = enabled ? "Enabled" : "Not enabled";
-      head.append(h2, badge);
-      card.append(head);
-
-      const copy = document.createElement("p");
-      copy.className = "sub";
-      copy.textContent = enabled
-        ? "Your admin account is protected with an authenticator app."
-        : "Protect your admin account by enrolling an authenticator app (TOTP).";
-      card.append(copy);
-
-      if (typeof status?.recovery_codes_remaining === "number" && enabled) {
-        const rem = document.createElement("p");
-        rem.textContent =
-          "Recovery codes remaining: " + status.recovery_codes_remaining;
-        card.append(rem);
-      }
-
-      if (enrollment) {
-        const setupBox = document.createElement("div");
-        setupBox.className = "admin-mfa-setup";
-
-        const warning = document.createElement("p");
-        warning.className = "admin-mfa-warning";
-        warning.textContent =
-          "Save this setup key and recovery codes now. They are shown only once.";
-        setupBox.append(warning);
-
-        const secretVal = enrollment.secret || enrollment.manual_key || "";
-        if (secretVal) {
-          const secretRow = document.createElement("div");
-          secretRow.className = "admin-mfa-secret-row";
-          const codeEl = document.createElement("code");
-          codeEl.className = "admin-mfa-secret";
-          codeEl.textContent = secretVal;
-          secretRow.append(codeEl, makeCopyButton(secretVal, "Copy key"));
-          setupBox.append(secretRow);
-        }
-
-        const codes = Array.isArray(enrollment.recovery_codes)
-          ? enrollment.recovery_codes
-          : [];
-        if (codes.length) {
-          const codesHeading = document.createElement("h3");
-          codesHeading.textContent = "Recovery codes";
-          const grid = document.createElement("ul");
-          grid.className = "admin-recovery-grid";
-          for (const rc of codes) {
-            const li = document.createElement("li");
-            const rcCode = document.createElement("code");
-            rcCode.textContent = rc;
-            li.append(rcCode);
-            grid.append(li);
-          }
-          setupBox.append(
-            codesHeading,
-            grid,
-            makeCopyButton(codes.join("\n"), "Copy all recovery codes"),
-          );
-        }
-
-        const verifyForm = document.createElement("form");
-        verifyForm.className = "actions admin-mfa-verify-form";
-        const label = document.createElement("label");
-        label.textContent = "Verification code";
-        const input = document.createElement("input");
-        input.type = "text";
-        input.name = "code";
-        input.inputMode = "numeric";
-        input.autocomplete = "one-time-code";
-        input.required = true;
-        input.maxLength = 12;
-        input.placeholder = "6-digit code";
-        label.append(input);
-        const submit = document.createElement("button");
-        submit.type = "submit";
-        submit.className = "primary";
-        submit.textContent = "Verify and enable MFA";
-        verifyForm.append(label, submit);
-        verifyForm.onsubmit = (e) => {
-          e.preventDefault();
-          run(async () => {
-            await adminApi("admin/mfa/verify", "POST", {
-              code: input.value.trim(),
-            });
-            notify("MFA enabled for your admin account.");
-            mfaEnabledCache = true;
-            await loadMfaSettings(null);
-          }, submit);
-        };
-        setupBox.append(verifyForm);
-        card.append(setupBox);
-      }
-
-      const actions = document.createElement("div");
-      actions.className = "actions";
-      if (!enabled && !enrollment) {
-        const enrollBtn = document.createElement("button");
-        enrollBtn.type = "button";
-        enrollBtn.className = "primary";
-        enrollBtn.textContent = "Enroll MFA";
-        enrollBtn.onclick = () =>
-          run(async () => {
-            const data = await adminApi("admin/mfa/enroll", "POST");
-            await loadMfaSettings(data);
-          }, enrollBtn);
-        actions.append(enrollBtn);
-      } else if (enabled) {
-        const verifyForm = document.createElement("form");
-        verifyForm.className = "actions admin-mfa-verify-form";
-        const label = document.createElement("label");
-        label.textContent = "Test code";
-        const input = document.createElement("input");
-        input.type = "text";
-        input.name = "code";
-        input.inputMode = "numeric";
-        input.autocomplete = "one-time-code";
-        input.required = true;
-        input.maxLength = 12;
-        input.placeholder = "6-digit code";
-        label.append(input);
-        const verifyBtn = document.createElement("button");
-        verifyBtn.type = "submit";
-        verifyBtn.textContent = "Verify code";
-        verifyForm.append(label, verifyBtn);
-        verifyForm.onsubmit = (e) => {
-          e.preventDefault();
-          run(async () => {
-            await adminApi("admin/mfa/verify", "POST", {
-              code: input.value.trim(),
-            });
-            notify("Authenticator code verified.");
-            input.value = "";
-          }, verifyBtn);
-        };
-        card.append(verifyForm);
-
-        const disableBtn = document.createElement("button");
-        disableBtn.type = "button";
-        disableBtn.className = "danger";
-        disableBtn.textContent = "Disable MFA";
-        disableBtn.onclick = () =>
-          run(async () => {
-            if (
-              !confirm(
-                "Disable two-factor authentication for your admin account?",
-              )
-            )
-              return;
-            await adminApi("admin/mfa/disable", "POST");
-            notify("MFA disabled.");
-            mfaEnabledCache = false;
-            await loadMfaSettings(null);
-          }, disableBtn);
-        actions.append(disableBtn);
-      }
-
-      if (actions.childElementCount) card.append(actions);
-      body.append(card);
-    } catch (err) {
-      if (!body.isConnected) return;
-      setError(body, err?.message || "Could not load MFA status.", () =>
-        loadMfaSettings(null),
-      );
-    }
   }
 
   window.DocuMindAdmin = {

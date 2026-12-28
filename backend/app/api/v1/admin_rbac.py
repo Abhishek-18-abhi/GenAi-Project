@@ -1,4 +1,4 @@
-"""Admin RBAC team management, step-up authentication, TOTP MFA, metadata search, and notifications."""
+"""Admin RBAC team management, step-up authentication, metadata search, and notifications."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from uuid import UUID
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from ...core.admin_auth import (
     STEP_UP_TTL_SECONDS,
@@ -39,14 +39,7 @@ class RoleUpdate(BaseModel):
 class StepUpBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    password: str | None = Field(default=None, max_length=256)
-    code: str | None = Field(default=None, max_length=32)
-
-
-class MfaCodeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: str = Field(min_length=6, max_length=32)
+    password: SecretStr = Field(min_length=8, max_length=128)
 
 
 async def _fetch_session_step_up(s, u: dict):
@@ -235,57 +228,30 @@ async def update_admin_role(
 
 @router.post("/admin/step-up")
 async def admin_step_up(body: StepUpBody, request: Request, u: CurrentUser) -> dict:
-    """Re-authenticate an admin session via password or TOTP/recovery code."""
+    """Confirm the current administrator's password for this session."""
     require_admin_role(u, "viewer")
-    if not body.password and not body.code:
-        raise HTTPException(422, "Provide your password or a verification code.")
-
-    verified = False
-    used_method: str | None = None
     async with db(u["id"]) as s:
         if settings.neon_auth_base_url:
-            row = await s.one(
-                """SELECT email,
-                          coalesce(admin_mfa_enabled, false) AS admin_mfa_enabled,
-                          admin_mfa_secret_enc,
-                          coalesce(admin_mfa_recovery_hashes, '[]'::jsonb) AS admin_mfa_recovery_hashes
-                   FROM public.users
-                   WHERE id = :uid""",
-                uid=u["id"],
-            )
+            try:
+                auth_uid = await authenticate(
+                    "login", Credentials(email=u["email"], password=body.password)
+                )
+                verified = str(auth_uid) == str(u["id"])
+            except HTTPException as exc:
+                if exc.status_code not in (401, 403):
+                    raise
+                verified = False
         else:
             row = await s.one(
-                """SELECT email,
-                          password_hash,
-                          coalesce(admin_mfa_enabled, false) AS admin_mfa_enabled,
-                          admin_mfa_secret_enc,
-                          coalesce(admin_mfa_recovery_hashes, '[]'::jsonb) AS admin_mfa_recovery_hashes
-                   FROM public.users
-                   WHERE id = :uid""",
+                "SELECT password_hash FROM public.users WHERE id = :uid",
                 uid=u["id"],
             )
-        if not row:
-            raise HTTPException(404, "Account not found.")
-
-        if body.password:
-            if settings.neon_auth_base_url:
-                try:
-                    auth_uid = await authenticate(
-                        "login",
-                        Credentials(email=row.get("email") or u.get("email") or "", password=body.password),
-                    )
-                    if str(auth_uid) == str(u["id"]):
-                        verified = True
-                        used_method = "password"
-                except HTTPException:
-                    verified = False
-            elif row.get("password_hash"):
-                try:
-                    _hasher.verify(row["password_hash"], body.password)
-                    verified = True
-                    used_method = "password"
-                except (VerificationError, InvalidHashError):
-                    verified = False
+            try:
+                verified = bool(row.get("password_hash")) and _hasher.verify(
+                    row["password_hash"], body.password.get_secret_value()
+                )
+            except (VerificationError, InvalidHashError):
+                verified = False
 
         if not verified:
             raise HTTPException(403, "Re-authentication failed. Please check your password.")
@@ -301,7 +267,7 @@ async def admin_step_up(body: StepUpBody, request: Request, u: CurrentUser) -> d
             request,
             "admin.step_up",
             target_id=str(u["id"]),
-            after_state={"method": used_method},
+            after_state={"method": "password"},
         )
     return {"ok": True, "expires_in_seconds": STEP_UP_TTL_SECONDS}
 
@@ -312,7 +278,7 @@ async def admin_metadata_search(
     q: str = Query(default="", max_length=120, pattern=r"^[^\x00]*$"),
 ) -> dict:
     """Metadata-only search across users, tickets, and inquiries (zero doc/chat text)."""
-    require_admin_role(u, "viewer")
+    role = require_admin_role(u, "viewer")
     term = q.strip()
     if not term:
         return {"users": [], "tickets": [], "inquiries": []}
@@ -321,10 +287,10 @@ async def admin_metadata_search(
             """SELECT id, name, email, role, suspended
                FROM public.users
                WHERE strpos(lower(concat_ws(' ', id::text, name, email)), lower(:q)) > 0
-               ORDER BY created_at DESC LIMIT 10""",
+               ORDER BY id LIMIT 10""",
             q=term,
         )
-        ticket_rows = await s.rows(
+        ticket_rows = [] if role == "viewer" else await s.rows(
             """SELECT t.id, t.subject, t.status, t.priority, t.created_at, u.email
                FROM public.support_tickets t
                LEFT JOIN public.users u ON u.id = t.user_id
@@ -332,7 +298,7 @@ async def admin_metadata_search(
                ORDER BY t.created_at DESC LIMIT 10""",
             q=term,
         )
-        inquiry_rows = await s.rows(
+        inquiry_rows = [] if role == "viewer" else await s.rows(
             """SELECT i.id, i.organization, i.handled, i.created_at, a.email
                FROM public.team_inquiries i
                JOIN public.users a ON a.id = i.user_id

@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
-from ...core.admin_auth import require_admin_role
+from ...core.admin_auth import effective_admin_role, require_admin_role
 from ...core.database import db
 from ...core.security import CurrentUser
 from ...schemas.requests import Address
@@ -732,7 +732,7 @@ async def ticket_thread(tid: UUID, u: CurrentUser, before: int = Query(922337203
     async with db(u["id"]) as s:
         if not await s.one(
             """SELECT id FROM public.support_tickets WHERE id=:tid AND (user_id=:uid OR :admin)""",
-            tid=tid, uid=u["id"], admin=u["role"] == "admin",
+            tid=tid, uid=u["id"], admin=effective_admin_role(u) in ("support", "admin", "owner"),
         ):
             raise HTTPException(404, "Ticket not found.")
         rows = await s.rows(

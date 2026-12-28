@@ -18,7 +18,13 @@ os.environ.setdefault("DATABASE_URL", "postgresql://user:pass@localhost:5432/doc
 os.environ.setdefault("JWT_SECRET", "t" * 40)
 
 from app import main as app_main
-from app.api.v1 import admin_phase2, admin_phase4, admin_plans_v2, admin_rbac
+from app.api.v1 import (
+    admin_phase2,
+    admin_phase4,
+    admin_plans_v2,
+    admin_rbac,
+    collaboration,
+)
 from app.core.security import user as get_current_user
 from app.main import app
 
@@ -393,7 +399,7 @@ def test_admin_endpoint_valid_fixture_never_returns_422(
     entry: dict[str, Any], monkeypatch
 ):
     fake_db = _fake_db_factory(_FakeSession(one_handler=_contract_one_handler))
-    for module in (admin_rbac, admin_phase2, admin_plans_v2, admin_phase4):
+    for module in (admin_rbac, admin_phase2, admin_plans_v2, admin_phase4, collaboration):
         monkeypatch.setattr(module, "db", fake_db)
 
     app.dependency_overrides[get_current_user] = _mock_owner

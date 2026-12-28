@@ -463,18 +463,33 @@ async def extend_subscription(
     if body.expected == "Free":
         raise HTTPException(422, "Only active paid/complimentary grants can be extended.")
 
-    new_expiry = datetime.now(UTC) + timedelta(days=body.days)
     async with db(u["id"]) as s:
         step_up_at = await _fetch_session_step_up(s, u)
         require_step_up(u, step_up_at)
 
+        # Serialize with dm_access before reading the current grant's expiry.
+        await s.rows("SELECT id FROM public.users WHERE id=:target FOR UPDATE", target=uid)
         result = await s.one(
-            "SELECT public.dm_access(:target, :expected, :plan, :expiry) AS status",
+            """WITH grant_end AS (
+                   SELECT expires + CAST(:days AS integer) * interval '1 day' AS expiry
+                   FROM public.dm_subscription_history(:target, 0)
+                   WHERE status = 'active' AND complimentary AND plan = :expected
+                     AND expires > now() AND expires < now() + interval '366 days'
+                   LIMIT 1
+               )
+               SELECT CASE WHEN u.id IS NULL THEN 'missing'
+                           WHEN u.role = 'admin' THEN 'forbidden'
+                           WHEN g.expiry IS NULL THEN 'conflict'
+                           ELSE public.dm_access(:target, :expected, :expected, g.expiry)
+                      END AS status, g.expiry
+               FROM (SELECT CAST(:target AS uuid) AS id) t
+               LEFT JOIN public.users u ON u.id = t.id
+               LEFT JOIN grant_end g ON true""",
             target=uid,
             expected=body.expected,
-            plan=body.expected,
-            expiry=new_expiry,
+            days=body.days,
         )
+        new_expiry = result.get("expiry")
         status = result.get("status") if result else None
         if status == "forbidden":
             raise HTTPException(403, "Administrator accounts are protected.")

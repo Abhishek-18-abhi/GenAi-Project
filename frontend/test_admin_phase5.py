@@ -55,8 +55,8 @@ def _stub_admin_api(calls: list[tuple[str, str, object]]):
                             "id": "u-123",
                             "name": "Asha Rao",
                             "email": "asha@example.org",
-                            "plan": "Pro",
-                            "complimentary": False,
+                            "plan": "Business",
+                            "complimentary": True,
                             "verified": True,
                             "can_grant": False,
                             "suspended": False,
@@ -102,8 +102,6 @@ def _stub_admin_api(calls: list[tuple[str, str, object]]):
                     },
                 }
             )
-        if method == "GET" and path == "admin/mfa/status":
-            return _resp({"enabled": True, "recovery_codes_remaining": 6})
         if method == "GET" and path == "admin/team":
             return _resp(
                 {
@@ -113,7 +111,6 @@ def _stub_admin_api(calls: list[tuple[str, str, object]]):
                             "name": "Owner Admin",
                             "email": "o***@example.org",
                             "admin_role": "owner",
-                            "admin_mfa_enabled": True,
                             "last_active_at": "2026-12-27T10:00:00Z",
                         }
                     ]
@@ -211,16 +208,19 @@ def test_admin_phase5_expanders_render_without_internals() -> None:
         assert not ui.exception
 
         # 1. KPIs & Charts
+        assert not any(b.label == "Revoke Pro" for b in ui.button)
         ui.button(key="admin_kpis_open_btn").click().run()
         assert not ui.exception
         assert any(c.value == "Billing not enabled" for c in ui.caption)
         assert any(m.label == "DAU" and m.value == "8" for m in ui.metric)
 
-        # 2. Team & roles / Admin MFA
-        ui.button(key="admin_team_mfa_open_btn").click().run()
+        # 2. Team & roles
+        ui.button(key="admin_team_open_btn").click().run()
         assert not ui.exception
-        assert any(m.label == "Admin MFA" and m.value == "Enabled" for m in ui.metric)
-        assert any("step-up verification" in c.value for c in ui.caption)
+        assert ("GET", "admin/team", None) in calls
+        assert not any(path.startswith("admin/mfa/") for _, path, _ in calls)
+        assert any("Owner Admin" in frame.value["Name"].values for frame in ui.dataframe if "Name" in frame.value)
+        assert any("confirm your password" in c.value for c in ui.caption)
 
         # 3. User detail & internal notes
         ui.text_input(key="admin_detail_uid_input").set_value("u-123").run()

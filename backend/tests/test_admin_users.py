@@ -251,7 +251,7 @@ def test_directory_and_permissions(accounts):
             dict(
                 id=str(pending),
                 name=marker,
-                email=f"{pending}@example.org",
+                email=f"{str(pending)[0]}***@example.org",
                 verified=False,
                 plan="Free",
                 complimentary=False,
@@ -488,3 +488,75 @@ def test_reporting_and_controls(accounts):
         assert client.get(api+"audit?start=2025-01-01&end=2024-01-01",headers=admin).status_code==422
     finally:
         owner.execute("DELETE FROM platform_settings WHERE updated_by=%s",(aid,))
+
+
+def test_session_enforces_live_admin_rank_and_idle_limit(accounts):
+    client, owner, create, aid, admin = accounts
+    target, _ = create()
+    owner.execute("UPDATE users SET admin_role='viewer' WHERE id=%s",(aid,))
+    assert client.get("/api/v1/auth/me",headers=admin).json()["admin_role"]=="viewer"
+    assert client.patch(f"{USERS}/{target}/pro",json={"enabled":True},headers=admin).status_code==403
+    lookup = client.get(USERS,params={"details":True,"q":str(target)}, headers=admin).json()
+    assert lookup["items"] and f"{target}@example.org" not in str(lookup)
+    payload = {"user_ids": [str(target)], "mask_emails": False}
+    assert client.post(USERS+"/bulk/export",json=payload,headers=admin).status_code == 403
+    owner.execute("UPDATE users SET admin_role='support' WHERE id=%s",(aid,))
+    assert client.get("/api/v1/auth/me",headers=admin).json()["admin_role"]=="support"
+    assert client.patch(f"{USERS}/{target}/pro",json={"enabled":True},headers=admin).status_code==403
+    owner.execute("UPDATE sessions SET last_used_at=now()-interval '31 minutes' WHERE user_id=%s",(aid,))
+    for _ in range(2):
+        assert client.get("/api/v1/admin/overview",headers=admin).status_code==401
+
+
+def test_management_metadata_on_restricted_connection(accounts):
+    client, owner, create, aid, admin = accounts
+    uid, user = create()
+    owner.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    failures = []
+    for endpoint in (
+        "dashboard/kpis", "team", "team/sessions", "notifications", "search?q=example",
+        f"users/{uid}/detail", "plans/published", "plans/Pro/history",
+        "subscriptions/overview", "canned-responses", "announcements/v2", "inquiries/templates",
+    ):
+        url = "/api/v1/admin/" + endpoint
+        for header, expected in [(admin, 200), (user, 403)]:
+            response = client.get(url, headers=header)
+            if response.status_code != expected:
+                failures.append((endpoint, expected, response.status_code))
+    assert not failures
+
+
+def test_dashboard_counts_cross_tenant_activity_without_content(accounts):
+    client, owner, create, _, admin = accounts
+    target, ordinary = create()
+    url = "/api/v1/admin/dashboard/kpis"
+    initial = client.get(url, headers=admin).json()["kpis"]
+    did = uuid4()
+    try:
+        owner.execute("""INSERT INTO documents(id,user_id,filename,storage_key,status,size_bytes,page_count)
+                         VALUES(%s,%s,'anonymous-aggregate-only.pdf',%s,'ready',1024,1)""",
+                      (did, target, str(did)))
+        result = client.get(url, headers=admin)
+        assert result.json()["kpis"]["documents_uploaded"]["current"] == initial["documents_uploaded"]["current"] + 1
+        assert result.json()["kpis"]["activation_count"]["current"] == initial["activation_count"]["current"] + 1
+        assert "anonymous-aggregate-only" not in result.text
+        assert client.get(url, headers=ordinary).status_code == 403
+        with app_connection() as connection:
+            connection.execute("SELECT set_config('documind.uid',%s,false)", (str(target),))
+            assert connection.execute("SELECT * FROM dm_period_totals(current_date,current_date)").fetchall() == []
+    finally:
+        owner.execute("DELETE FROM documents WHERE id=%s", (did,))
+
+
+def test_export_email_requires_recent_confirmation_and_audit(accounts):
+    client, owner, create, aid, admin = accounts
+    uid, _ = create()
+    url = USERS + "/bulk/export"
+    body = {"user_ids": [str(uid)], "mask_emails": False}
+    assert client.post(url, json=body, headers=admin).status_code == 403
+    owner.execute("UPDATE sessions SET admin_step_up_at=now() WHERE user_id=%s", (aid,))
+    result = client.post(url, json=body, headers=admin)
+    assert result.status_code == 200 and f"{uid}@example.org" in result.text
+    assert owner.execute(
+        "SELECT 1 FROM audit_logs WHERE user_id=%s AND action='users.export.unmasked'", (aid,)
+    ).fetchone()

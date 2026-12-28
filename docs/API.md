@@ -67,14 +67,14 @@ The admin interface labels the inquiry inbox **Team Plan Inquiries** with a live
 
 ## Admin Roles Matrix & Phase 1–4 Endpoints
 
-Platform administrators carry an `admin_role` in `public.users` (`role='admin'`). Roles are strictly ranked: `viewer` (1) < `support` (2) < `admin` (3) < `owner` (4). Every admin request enforces a 30-minute idle timeout (`last_active_at`). Actions marked **step-up** require recent re-authentication via `POST /admin/step-up` within the last 10 minutes.
+Platform administrators carry an `admin_role` in `public.users` (`role='admin'`). Roles are strictly ranked: `viewer` (1) < `support` (2) < `admin` (3) < `owner` (4). Every admin request enforces a 30-minute idle timeout (`sessions.last_used_at`). Actions marked **step-up** require recent re-authentication via `POST /admin/step-up` within the last 10 minutes.
 
 | Capability | `viewer` | `support` | `admin` | `owner` |
 | --- | :---: | :---: | :---: | :---: |
-| Dashboard KPIs, metadata search, user detail, bulk CSV export, published plans, plan history, subscriptions overview | ✓ | ✓ | ✓ | ✓ |
-| MFA status / enroll / verify, own step-up re-auth, MFA disable (step-up) | ✓ | ✓ | ✓ | ✓ |
+| Dashboard KPIs, metadata search, user detail, masked bulk CSV export, published plans, plan history, subscriptions overview | ✓ | ✓ | ✓ | ✓ |
+| Confirm own password for sensitive actions | ✓ | ✓ | ✓ | ✓ |
 | Admin notification counts, user internal notes, inquiry templates, inquiry/ticket workflows, list canned responses | — | ✓ | ✓ | ✓ |
-| Audited reveal-email (step-up), bulk temp-Pro (step-up), inquiry approve-grant Business (step-up) | — | — | ✓ | ✓ |
+| Audited email reveal and unmasked bulk CSV export (step-up), bulk temp-Pro (step-up), inquiry approve-grant Business (step-up) | — | — | ✓ | ✓ |
 | Plan draft & impact preview, subscription extend/revoke (step-up), canned responses CRUD, announcements v2 CRUD/archive | — | — | ✓ | ✓ |
 | Plan publish (step-up + typed `PUBLISH <PLAN>`), plan rollback (step-up), list admin team, update admin role (step-up), list & revoke active admin sessions (step-up for revoke) | — | — | — | ✓ |
 
@@ -86,10 +86,7 @@ Platform administrators carry an `admin_role` in `public.users` (`role='admin'`)
 | `admin_rbac` | GET | `/admin/team/sessions` | `owner` | List active sessions across platform admin accounts (masked emails, no tokens/hashes) |
 | `admin_rbac` | DELETE | `/admin/team/sessions/{sid}` | `owner` + step-up | Revoke an active platform admin session (404 if missing or non-admin) |
 | `admin_rbac` | PATCH | `/admin/team/{uid}/role` | `owner` + step-up | Update admin role; revokes target sessions on change; blocks self/last-owner demotion |
-| `admin_rbac` | POST | `/admin/step-up` | `viewer` | Re-authenticate session (10-min TTL) with password, TOTP, or recovery code |
-| `admin_rbac` | GET | `/admin/mfa/status` | `viewer` | Current admin MFA state and remaining recovery codes |
-| `admin_rbac` | POST | `/admin/mfa/enroll`, `/admin/mfa/verify` | `viewer` | Generate TOTP secret + 8 one-time recovery codes, then verify and enable |
-| `admin_rbac` | POST | `/admin/mfa/disable` | `viewer` + step-up | Disable admin MFA and clear secret/recovery hashes |
+| `admin_rbac` | POST | `/admin/step-up` | `viewer` | Re-authenticate session (10-min TTL) with the administrator password |
 | `admin_rbac` | GET | `/admin/search?q=` | `viewer` | Metadata-only search across users, tickets, and inquiries (zero doc/chat text) |
 | `admin_rbac` | GET | `/admin/notifications` | `support` | Open/new ticket and open inquiry counts for the admin bell |
 | `admin_phase2` | GET | `/admin/dashboard/kpis` | `viewer` | Aggregate KPIs, period deltas, `needs_attention` summary (tickets >24h, grants expiring in 7d, suspended accounts, unassigned inquiries), time-series, and honest `billing_enabled` status |

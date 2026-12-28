@@ -28,7 +28,7 @@ These screenshots show the running Streamlit client in Chrome with fictional acc
 
 ### Reader and admin modes
 
-Administrators can choose **Switch to Admin Panel** in the web account menu or Streamlit sidebar. The dashboard shows account growth, plans, Team Plan Inquiries and support tickets. Choose **Switch to User Mode** to return to your own library. Technical diagnostics remain separate from the business dashboard.
+Web administrators sign in to a dedicated panel. Regular users see their own library. In Streamlit, administrators can choose **Switch to Admin Panel** in the sidebar and **Switch to User Mode** to return. Technical diagnostics stay separate from the business dashboard.
 
 For older imports marked **Index for chat**, run that action before asking a question. Open a citation to read source text for a non-PDF import or view the highlighted PDF page. Evidence labels describe how closely the answer matches excerpts. They do not certify accuracy. Image import offers the OCR languages installed on the server. In Study Center, review due flashcards and revisit weak topics after submitting a practice exam.
 
@@ -37,14 +37,14 @@ For older imports marked **Index for chat**, run that action before asking a que
 DocuMind includes a dedicated, lazy-loaded Admin Panel (`public/admin.js`) with parity in the Streamlit admin view (`frontend/pages/7_Admin.py`).
 
 - **RBAC & Access Control**: Four platform admin roles (`owner`, `admin`, `support`, `viewer`) enforced server-side with a 30-minute idle timeout, owner-only team role management (cannot demote self or last owner), owner-only **Active admin sessions** inspection and step-up revocation (`GET /api/v1/admin/team/sessions`, `DELETE /api/v1/admin/team/sessions/{sid}`), and metadata-only search (`/api/v1/admin/search`).
-- **Step-Up Re-Auth & TOTP MFA**: Sensitive operations require a 10-minute step-up re-authentication via password, RFC 6238 TOTP code, or single-use recovery code. Enrollment issues 8 hashed recovery codes shown once.
+- **Password confirmation** protects sensitive operations for a 10-minute window on the current session. The admin panel does not offer TOTP enrollment or recovery codes.
 - **Append-Only Audit Logs**: `public.audit_logs` is protected by an immutability trigger (`dm_audit_immutable`) and `REVOKE UPDATE, DELETE`. Audit payloads strip secrets, tokens, and document/chat text and record `actor_role`, `ip_hint`, `user_agent`, `request_id`, `target_id`, `before_state`, `after_state`, `reason`, and `result`.
 - **Dashboard KPIs, Needs Attention & SVG Charts**: Period-over-period KPIs (registered users, DAU/WAU/MAU, activation rate, uploads, questions, open tickets, oldest ticket age, first-response hours, inquiries by status), a **Needs attention** summary (tickets older than 24h, grants expiring within 7d, suspended accounts, unassigned inquiries), and inline SVG time-series charts with honest **`Billing not enabled`** status when `BILLING_ENABLED=false`.
 - **User Detail Drawer & Bulk Actions**: Metadata-only user detail view (masked email by default, audited reveal-email requiring `admin+` and step-up, internal admin notes, usage counts, grants, tickets, inquiries, and audit history), formula-safe bulk CSV export (up to 200 users), and bulk temporary Pro grants (up to 50 non-admin users, `admin+` + step-up).
 - **Versioned Plan Administration (`enforced: true`)**: Real **draft → preview → publish → rollback** workflow backed by `public.plan_drafts` and `public.plan_versions`. Publishing and rollback require `owner` + step-up (publish also requires typed confirmation `PUBLISH <PLAN>`). Subscription overview separates active complimentary grants, 14-day expirations, and history with extend/revoke controls.
 - **Inquiry & Ticket Workflows**: State-validated transitions, assignees, priorities, internal-only notes (never exposed to users), built-in inquiry templates, canned responses CRUD, SLA badges (`ok` / `due_soon` ≥24h / `overdue` ≥48h / `closed`), and step-up **approve-grant Business** conversion for team inquiries.
 - **Scheduled & Targeted Announcements**: v2 announcements (`admin_announcements`) supporting severity, delivery (`banner`/`in_app`/`both`), audience (`all`/`free`/`pro`/`business`/`new_users`), pinning, start/end schedule windows, archiving, and per-user dismissal.
-- **Streamlit Parity**: `frontend/pages/7_Admin.py` includes read-only views for KPIs & Charts, Team & roles / Admin MFA status, Published plans & subscriptions overview, and Scheduled announcements (v2); step-up actions such as role changes, active admin session revocation, plan publishing/rollback, and announcement editing remain on the web Admin Panel.
+- **Streamlit Parity**: `frontend/pages/7_Admin.py` includes read-only views for KPIs & Charts, Team & roles, Published plans & subscriptions overview, and Scheduled announcements (v2); step-up actions such as role changes, active admin session revocation, plan publishing/rollback, and announcement editing remain on the web Admin Panel.
 - **Contracts & Privacy Regression**: Covered by the **29-endpoint** `qa/contracts/admin.json` contract suite and `backend/tests/test_admin_canary.py` (verifying canary document/chat/filename strings never leak through admin endpoints or audit payloads, and that anonymous/non-admin callers are denied).
 
 ## Phase 10 — Enterprise Security & Production Readiness
@@ -53,7 +53,17 @@ DocuMind now includes **Account Security & Device Management** (active sessions 
 
 ## Phase 9 — Business Collaboration & Administration
 
-DocuMind includes **advanced workspace collaboration** (roles: `owner`/`admin`/`editor`/`viewer`, document approval workflow, comments & `@mentions`, activity history, department branding, ownership transfer with `TRANSFER` confirmation) and an **expanded Admin platform suite** (**Analytics** separating simulated vs complimentary vs paid conversions with privacy-safe CSV export, **Support Tickets** triage, **Platform Management** with maintenance mode, announcements, feature flags & safe upload limits, **Suspend/Reactivate** & **Temp Pro**, and a **Proposed Plan Feature Matrix** marked `proposal_only`). Migration `021_phase9_business_admin.py` is live on Neon and deployed on Vercel (`853c04b`).
+Workspaces support roles, document approvals, comments, mentions, activity history, branding and ownership transfer. The admin panel covers account growth, Team Plan Inquiries, support tickets, plan changes and announcements. Access depends on the administrator's role. Emails are masked by default in user lists and exports. Exporting full addresses requires an administrator or owner to confirm their password and creates an audit entry.
+
+Migration 034 counts uploads and questions across accounts for the dashboard without returning filenames or chat text. See the [permissions matrix](docs/API.md) and [deployment checks](DEPLOYMENT.md).
+
+### Admin preview
+
+These screenshots use fictional accounts.
+
+| Dashboard | Support in dark mode | Mobile support |
+| --- | --- | --- |
+| [![Business dashboard](docs/screenshots/phase9-admin-dashboard.png)](docs/screenshots/phase9-admin-dashboard.png) | [![Support queue](docs/screenshots/phase9-admin-support-dark.png)](docs/screenshots/phase9-admin-support-dark.png) | [Mobile screenshot](docs/screenshots/phase9-admin-support-mobile.png) |
 
 ## Phase 8 — Advanced RAG & Multi-Format Intelligence
 
@@ -123,7 +133,7 @@ This Chrome capture shows the local web client using a synthetic reader, FastAPI
 
 | Plans (Free, Pro & Business) | Admin dashboard with sample data |
 | --- | --- |
-| [![Plan and usage with Free, Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin dashboard showing registrations, current plans, open inquiries and tickets](docs/screenshots/admin-overview.png)](docs/screenshots/admin-overview.png) |
+| [![Plan and usage with Free, Pro and Business pricing](docs/screenshots/billing.png)](docs/screenshots/billing.png) | [![Admin dashboard showing registrations, current plans, open inquiries and tickets](docs/screenshots/phase9-admin-dashboard.png)](docs/screenshots/phase9-admin-dashboard.png) |
 
 <details>
 <summary><strong>More screenshots (15 additional views: login, upload, summaries, quiz, workspaces, checkout, contact, dark mode, mobile)</strong></summary>
@@ -254,7 +264,7 @@ After [one-time QA setup](qa/README.md#one-time-setup), run `python qa/run_all_t
 ## Deploy the web app
 
 1. Follow [local setup](DEPLOYMENT.md#local-development) to install Python and Node dependencies. Copy [.env.example](.env.example) only for a new environment.
-2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner `MIGRATION_DATABASE_URL` in an isolated runner. Revision `012` removes developer keys irreversibly, `013` forces tenant row security, `014` updates Free plan PDF limits, `015` adds private Team inquiries, `016` adds administrator profile search and complimentary Pro controls, and `017` forces append-only RLS on `public.audit_logs` for administrator audit entries. Apply through `033` for productivity, study, multi-format imports, collaboration, account security, business reporting, in-app event notifications, server-side exam sessions, daily study streaks, workspace enhancements, support tickets, plan administration, management reporting, admin RBAC/MFA and immutable audit columns (`030`), admin user notes (`031`), versioned plan enforcement (`032`), and Phase 4 inquiry/ticket workflows, canned responses, and v2 announcements (`033`). Drain the old release before upgrading and roll back only to an application compatible with revision 033.
+2. Follow [database provisioning](DEPLOYMENT.md#production-database) for Neon, pgvector, the restricted app login and Neon Auth. Run Alembic with the direct owner `MIGRATION_DATABASE_URL` in an isolated runner. Revision `012` removes developer keys irreversibly, `013` forces tenant row security, `014` updates Free plan PDF limits, `015` adds private Team inquiries, `016` adds administrator profile search and complimentary Pro controls, and `017` forces append-only RLS on `public.audit_logs` for administrator audit entries. Apply through `034` for productivity, study, multi-format imports, collaboration, account security, business reporting, in-app event notifications, server-side exam sessions, daily study streaks, workspace enhancements, support tickets, plan administration, management reporting, admin roles, session confirmation and immutable audit columns (`030`), admin user notes (`031`), versioned plan enforcement (`032`), and Phase 4 inquiry/ticket workflows, canned responses, and v2 announcements (`033`), and privacy-preserving dashboard totals (`034`). Drain the old release before upgrading and roll back only to an application compatible with revision 034.
 3. Import the repository root into Vercel. The build runs `npm run build:css && python backend/bundle_bge.py` (compiled **Tailwind CSS v4** from `src/input.css` to `public/style.css` with zero external CDN, plus bundled BGE ONNX embeddings). Configure only the pooled restricted `DATABASE_URL` for runtime, alongside managed Auth, origin, independent session and cron secrets, and queue settings in the [Vercel release guide](DEPLOYMENT.md#vercel-release). Vercel uses Gateway with OIDC. Keep billing disabled during setup.
 4. Check staging with separate credentials. Verify public `GET /health` returns only `{"status":"ok"}`; use admin-authenticated `GET /api/v1/admin/health` for database and migration details. Test an upload, a cited answer and a summary. Follow the [release checks](DEPLOYMENT.md#release-checks) before promoting. Streamlit runs separately.
 

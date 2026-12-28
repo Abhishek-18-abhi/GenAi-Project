@@ -451,6 +451,8 @@ async def approve_and_grant_inquiry(
             raise HTTPException(404, "Inquiry not found.")
 
         current_ws = _normalize_inquiry_status(existing)
+        if current_ws == "converted":
+            raise HTTPException(409, "Business access was already granted for this inquiry.")
         try:
             validate_inquiry_transition(current_ws, "converted")
         except ValueError as exc:
@@ -469,7 +471,7 @@ async def approve_and_grant_inquiry(
             expected=expected_plan,
             expiry=expiry,
         )
-        if not grant_res or grant_res.get("status") not in ("ok", None):
+        if not grant_res or grant_res.get("status") != "ok":
             raise HTTPException(409, "Could not grant Business access.")
 
         await s.rows(
@@ -633,7 +635,7 @@ async def list_canned_responses(
         rows = await s.rows(
             """SELECT id, title, category, body, created_by, created_at, updated_at
                FROM public.admin_canned_responses
-               WHERE (:category IS NULL OR category = :category)
+               WHERE (CAST(:category AS text) IS NULL OR category = :category)
                ORDER BY category, title, created_at DESC""",
             category=category,
         )

@@ -195,20 +195,12 @@ with overview:
                     st.caption("Users by plan")
                     st.bar_chart(series["plan_stack"], x="plan", y="count")
 
-    with st.expander("Team & roles / Admin MFA"):
-        if not st.session_state.get("admin_team_mfa_open"):
-            if st.button("Load team & MFA status", key="admin_team_mfa_open_btn"):
-                st.session_state.admin_team_mfa_open = True
+    with st.expander("Team & roles"):
+        if not st.session_state.get("admin_team_open"):
+            if st.button("Load team & roles", key="admin_team_open_btn"):
+                st.session_state.admin_team_open = True
                 st.rerun()
         else:
-            mfa = api_optional("GET", "admin/mfa/status", default=None)
-            if mfa is None:
-                st.info("Admin MFA status is not available yet.")
-            else:
-                mfa_label = "Enabled" if mfa.get("enabled") else "Not enrolled"
-                mc1, mc2 = st.columns(2)
-                mc1.metric("Admin MFA", mfa_label)
-                mc2.metric("Recovery codes remaining", int(mfa.get("recovery_codes_remaining") or 0))
             team = api_optional("GET", "admin/team", default=None)
             if team is None:
                 st.info("Admin team list is not available or requires owner access.")
@@ -220,7 +212,6 @@ with overview:
                             "Name": m.get("name") or "—",
                             "Email": _display_email(m.get("email")),
                             "Role": m.get("admin_role") or "owner",
-                            "MFA": "Enabled" if m.get("admin_mfa_enabled") else "Off",
                             "Last active": m.get("last_active_at") or "—",
                         }
                         for m in team_items
@@ -228,7 +219,7 @@ with overview:
                     st.dataframe(team_rows, use_container_width=True, hide_index=True)
                 else:
                     st.caption("No administrators returned.")
-            st.caption("Role changes require step-up verification on the web admin portal.")
+            st.caption("To change roles, confirm your password in the web admin portal.")
 
 with directory:
     st.subheader("User directory")
@@ -322,10 +313,12 @@ with directory:
                 ("Revoke all sessions", "revoke-sessions", {}),
                 ("Request password reset", "password-reset", {}),
             ]
-            if user["complimentary"] or user["can_grant"]:
+            if user["plan"] == "Business":
+                st.caption("Use Business access controls in the web admin portal.")
+            elif user["complimentary"] or user["can_grant"]:
                 label = "Revoke Pro" if user["complimentary"] else "Grant Pro"
                 actions.insert(0, (label, "pro", {"enabled": not user["complimentary"]}))
-            if user["can_grant"] and not suspended:
+            if user["plan"] != "Business" and user["can_grant"] and not suspended:
                 actions.append(("Grant temporary Pro", "pro-temp", {}))
             with st.container(horizontal=True):
                 for label, endpoint, body in actions:

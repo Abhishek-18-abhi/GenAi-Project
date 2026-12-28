@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..services.limits import limit
+from .admin_auth import ADMIN_IDLE_TIMEOUT_SECONDS
 from .config import settings
 from .database import actor, db
 
@@ -80,6 +81,26 @@ async def user(
         )
         if not row:
             raise HTTPException(401, "Session expired.")
+        if row["role"] == "admin":
+            # Resolve the live rank on every request. Activity on another
+            # device must never extend this session's idle deadline.
+            admin = await s.one(
+                """SELECT u.admin_role, coalesce(s.last_used_at,s.created_at) AS last_active_at
+                   FROM users u JOIN sessions s ON s.user_id=u.id
+                   WHERE u.id=:uid AND u.role='admin' AND NOT u.suspended AND s.id=:sid
+                     AND s.nonce=:nonce AND coalesce(s.last_used_at,s.created_at)
+                         >= now() - :idle * interval '1 second'""",
+                **claims, idle=ADMIN_IDLE_TIMEOUT_SECONDS,
+            )
+            if not admin:
+                raise HTTPException(401, "Administrator session expired. Sign in again.")
+            row.update(admin)
+            await s.rows(
+                """UPDATE sessions SET last_used_at=now()
+                   WHERE id=:sid AND user_id=:uid AND nonce=:nonce
+                     AND coalesce(last_used_at,created_at)<now()-interval '1 minute'""",
+                **claims,
+            )
         if row.pop("touch", False):
             await s.rows("""UPDATE users SET last_active_at=now() WHERE id=:uid
                             AND (last_active_at IS NULL OR last_active_at<now()-interval '10 minutes')""",

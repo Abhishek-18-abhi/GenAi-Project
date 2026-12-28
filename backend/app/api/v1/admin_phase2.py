@@ -159,27 +159,13 @@ async def dashboard_kpis(
         ) or {}
 
         usage_agg = await s.one(
-            """SELECT
-                coalesce((SELECT count(*)::int FROM public.documents
-                          WHERE (created_at AT TIME ZONE 'UTC')::date BETWEEN :start AND :end), 0) AS docs_curr,
-                coalesce((SELECT count(*)::int FROM public.documents
-                          WHERE (created_at AT TIME ZONE 'UTC')::date BETWEEN :prev_start AND :prev_end), 0) AS docs_prev,
-                coalesce((SELECT count(*)::int FROM public.messages
-                          WHERE role = 'user'
-                            AND (created_at AT TIME ZONE 'UTC')::date BETWEEN :start AND :end), 0) AS q_curr,
-                coalesce((SELECT count(*)::int FROM public.messages
-                          WHERE role = 'user'
-                            AND (created_at AT TIME ZONE 'UTC')::date BETWEEN :prev_start AND :prev_end), 0) AS q_prev,
-                coalesce((SELECT count(DISTINCT d.user_id)::int FROM public.documents d
-                          JOIN public.dm_business_accounts() usr ON usr.id = d.user_id
-                          WHERE (usr.created_at AT TIME ZONE 'UTC')::date BETWEEN :start AND :end), 0) AS act_curr,
-                coalesce((SELECT count(DISTINCT d.user_id)::int FROM public.documents d
-                          JOIN public.dm_business_accounts() usr ON usr.id = d.user_id
-                          WHERE (usr.created_at AT TIME ZONE 'UTC')::date BETWEEN :prev_start AND :prev_end), 0) AS act_prev""",
-            start=start,
-            end=end,
-            prev_start=prev_start,
-            prev_end=prev_end,
+            """SELECT c.uploads AS docs_curr,p.uploads AS docs_prev,
+                      c.questions AS q_curr,p.questions AS q_prev,
+                      c.activated AS act_curr,p.activated AS act_prev,
+                      c.converted AS paid_curr,p.converted AS paid_prev
+               FROM public.dm_period_totals(:start,:end) c
+               CROSS JOIN public.dm_period_totals(:prev_start,:prev_end) p""",
+            start=start, end=end, prev_start=prev_start, prev_end=prev_end,
         ) or {}
 
         support_agg = await s.one(
@@ -343,7 +329,10 @@ async def dashboard_kpis(
                 int(usage_agg.get("q_curr") or 0),
                 int(usage_agg.get("q_prev") or 0),
             ),
-            "free_to_paid_conversions": compute_period_delta(0, 0),
+            "free_to_paid_conversions": compute_period_delta(
+                int(usage_agg.get("paid_curr") or 0) if billing_enabled else 0,
+                int(usage_agg.get("paid_prev") or 0) if billing_enabled else 0,
+            ),
             "plan_distribution": {
                 "Free": plan_free,
                 "Pro": plan_pro,
@@ -602,12 +591,17 @@ async def reveal_user_email(uid: UUID, request: Request, u: CurrentUser) -> dict
 
 @router.post("/admin/users/bulk/export")
 async def bulk_export_users(
-    body: BulkExportBody, u: CurrentUser
+    body: BulkExportBody, request: Request, u: CurrentUser
 ) -> dict:
     """Export selected user metadata as formula-safe CSV (zero doc/chat text)."""
     require_admin_role(u, "viewer")
     unique_ids = [str(uid) for uid in dict.fromkeys(body.user_ids)]
     async with db(u["id"]) as s:
+        if not body.mask_emails:
+            require_admin_role(u, "admin")
+            require_step_up(u, await _fetch_session_step_up(s, u))
+            await write_admin_audit(s, u, request, "users.export.unmasked",
+                                    details={"requested_count": len(unique_ids)})
         rows = await s.rows(
             """SELECT id, name, email, plan, suspended, verified, created_at, last_active_at
                FROM public.dm_business_accounts()

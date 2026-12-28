@@ -33,6 +33,7 @@ jobs:
         working-directory: frontend
       - run: |
           node --check public/app.js
+          node --check public/admin.js
           node --check api/identity.mjs
           node --check api/ingest.mjs
           node --test backend/tests/origin.test.mjs backend/tests/csv.test.mjs
@@ -118,7 +119,7 @@ jobs:
           TEST_PHASE_A: "1"
           LLM_PROVIDER: local
           EMBEDDING_BACKEND: onnx
-        run: python -m pytest -q tests/test_access.py tests/test_live.py tests/test_phase_a.py tests/test_reliability.py tests/test_trust.py tests/test_admin_users.py tests/test_productivity_live.py tests/test_import_contract.py tests/test_study_contract.py
+        run: python -m pytest -q tests/test_access.py tests/test_live.py tests/test_phase_a.py tests/test_reliability.py tests/test_trust.py tests/test_admin_users.py tests/test_productivity_live.py tests/test_import_contract.py tests/test_study_contract.py tests/test_workspaces9.py tests/test_plans9.py tests/test_support9.py tests/test_admin_workflows_live.py
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15

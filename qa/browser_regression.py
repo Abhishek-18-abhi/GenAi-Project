@@ -29,7 +29,7 @@ def check_password_reset(browser):
     tickets_state = [
         {
             "id": "t1",
-            "subject": "Upload timeout on large scan",
+            "subject": "Upload timeout on large scan", "sla_age": "26h",
             "email": "sample+ticket@example.org",
             "message": "A 45 MB PDF timed out during upload.",
             "status": "open",
@@ -65,7 +65,7 @@ def check_password_reset(browser):
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
-        if path in ["/", "/style.css", "/app.js", "/favicon.svg"]:
+        if path in ["/", "/style.css", "/app.js", "/admin.js", "/favicon.svg"]:
             route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
         elif path == "/api/v1/auth/google":
             route.fulfill(json={"enabled": False})
@@ -287,6 +287,8 @@ def check(browser, navigation_only=False):
     chat_folders = []
     annotations = []
     announcements = []
+    verified_passwords = []
+    published_plans = []
     notifications = [
         {"id": "n1", "title": "Sample.pdf indexed", "body": "Ready for Q&A", "is_read": False, "created_at": "2026-01-01T12:00:00Z"}
     ]
@@ -306,7 +308,7 @@ def check(browser, navigation_only=False):
     trashed_docs = []
     profile_state = {
         "id": "self",
-        "role": "admin",
+        "role": "user",
         "name": LONG_NAME if navigation_only else "Sample",
         "email": email,
         "preferences": {"language": "English", "beginner": False},
@@ -380,7 +382,7 @@ def check(browser, navigation_only=False):
     tickets_state = [
         {
             "id": "t1",
-            "subject": "Upload timeout on large scan",
+            "subject": "Upload timeout on large scan", "sla_age": "26h",
             "email": "sample+ticket@example.org",
             "message": "A 45 MB PDF timed out during upload.",
             "status": "open",
@@ -418,7 +420,7 @@ def check(browser, navigation_only=False):
         parsed = urlsplit(req.url)
         path = parsed.path
         qs = parse_qs(parsed.query, keep_blank_values=True)
-        if path in ["/", "/style.css", "/app.js", "/favicon.svg"]:
+        if path in ["/", "/style.css", "/app.js", "/admin.js", "/favicon.svg"]:
             route.fulfill(path=PUBLIC / (path[1:] or "index.html"))
             return
         name = path.removeprefix("/api/v1/")
@@ -427,7 +429,7 @@ def check(browser, navigation_only=False):
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
         fixtures = {
-            "auth/me": profile_state,
+            "auth/me": ({**profile_state, "role": "admin", "admin_role": "owner"} if req.frame.page is admin_page else profile_state),
             "dashboard": {
                 "greeting_name": "Alexandria" if navigation_only else "Sample",
                 "stats": {"documents": 1, "pages": 1, "questions": 1, "storage_bytes": 204800, "favorites": 0, "trashed": 0, "unread_notifications": 1},
@@ -869,18 +871,33 @@ def check(browser, navigation_only=False):
         elif name == "workspaces/w1/transfer" and req.method == "POST":
             assert req.post_data_json == {"new_owner_id": "m1", "confirm": "TRANSFER"}
             route.fulfill(json={"ok": True, "workspace_id": "w1", "new_owner_id": "m1"})
-        elif name == "admin/overview":
+        elif name == "admin/dashboard/kpis":
             if "start" in qs:
                 assert qs == {"start": ["2026-01-01"], "end": ["2026-01-03"]}
-            route.fulfill(json={"users": 18, "active": 9, "free": 12, "pro": 5, "business": 1,
-                                "new_users": 3, "open_tickets": 1, "open_inquiries": 1,
-                                "recent": [
-                                    {"name": "QA Member", "created_at": "2026-01-03T10:00:00Z"},
-                                    {"name": "Sam Taylor", "created_at": "2026-01-03T09:00:00Z"},
-                                    {"name": "Jamie Rao", "created_at": "2026-01-02T11:00:00Z"},
-                                ],
-                                "growth": [{"date": "2026-01-02", "count": 1},
-                                           {"date": "2026-01-03", "count": 2}]})
+            def metric(current, previous):
+                return {"current": current, "previous": previous,
+                        "delta_pct": round(100 * (current - previous) / previous, 2)}
+
+            def series(counts):
+                return [{"date": f"2026-01-0{day}", "count": count}
+                        for day, count in enumerate(counts, 1)]
+
+            route.fulfill(json={
+                "billing_enabled": False,
+                "kpis": {
+                    "registered_users": metric(18, 15), "new_registrations": metric(3, 2),
+                    "dau": metric(9, 8), "wau": metric(12, 11), "mau": metric(16, 14),
+                    "activation_rate": metric(67, 62), "documents_uploaded": metric(84, 70),
+                    "questions_asked": metric(215, 205), "open_tickets": 1,
+                    "oldest_ticket_age_hours": 26, "ticket_first_response_hours": 1.5,
+                    "plan_distribution": {"Free": 12, "Pro": 5, "Business": 1},
+                    "inquiries_by_status": {"New": 1},
+                },
+                "needs_attention": {"tickets_over_24h": {"count": 1, "items": [
+                    {"id": "t1", "subject": tickets_state[0]["subject"], "age_hours": 26, "priority": "normal"},
+                ]}},
+                "series": {"registrations": series([0, 1, 2]), "active_users": series([7, 5, 9])},
+            })
         elif name == "admin/analytics":
             route.fulfill(json={
                 "dau": 14,
@@ -893,9 +910,9 @@ def check(browser, navigation_only=False):
             if req.method == "POST":
                 tickets_state.append(dict(req.post_data_json, id="t2", status="open", priority="normal", created_at="2026-01-03T10:00:00Z"))
             route.fulfill(json={"items": tickets_state})
-        elif name == "admin/announcements":
+        elif name == "admin/announcements/v2":
             if req.method == "POST":
-                announcements.append(dict(req.post_data_json, id="a1", status="Published"))
+                announcements.append(dict(req.post_data_json, id="a1", active=True, archived_at=None))
             route.fulfill(json={"items": announcements})
         elif name == "admin/tickets" and req.method == "GET":
             tickets_state[0].update(user_email="sample+ticket@example.org", category="PDF upload")
@@ -903,7 +920,7 @@ def check(browser, navigation_only=False):
             st = qs.get("status", ["all"])[0]
             items = tickets_state if st == "all" else [t for t in tickets_state if t["status"] == st]
             route.fulfill(json={"items": items})
-        elif name == "admin/tickets/t1" and req.method == "PATCH":
+        elif name == "admin/tickets/t1/workflow" and req.method == "PATCH":
             tickets_state[0].update(req.post_data_json)
             route.fulfill(json=tickets_state[0])
         elif name == "admin/platform/settings" and req.method == "GET":
@@ -911,13 +928,31 @@ def check(browser, navigation_only=False):
         elif name == "admin/platform/settings" and req.method == "PATCH":
             platform_state.update(req.post_data_json)
             route.fulfill(json=platform_state)
-        elif name == "admin/plans":
-            route.fulfill(json={"enforced": False, "items": [
+        elif name == "admin/step-up":
+            assert req.post_data_json == {"password": "fixture-password"}
+            verified_passwords.append(True)
+            route.fulfill(json={"ok": True})
+        elif name == "admin/plans/Pro/publish":
+            if not verified_passwords:
+                route.fulfill(status=403, json={"detail": {"code": "step_up_required"}})
+                return
+            published_plans.append(req.post_data_json)
+            route.fulfill(json={"ok": True})
+        elif name == "admin/plans/published":
+            plans = [
                 {"plan": "Free", "price": 0, "documents": 10, "pages": 100, "features": [], "trial_days": 7},
                 {"plan": "Pro", "price": 2499, "documents": 100, "pages": 300, "features": ["branding"], "trial_days": 7},
                 {"plan": "Business", "price": 20000, "documents": 1000, "pages": None, "features": ["branding"], "trial_days": 7},
+            ]
+            route.fulfill(json={"enforced": True, "items": [
+                {"plan": plan["plan"], "config": {
+                    "price_inr_monthly": plan["price"], "pages_per_pdf": plan["pages"],
+                    "documents": plan["documents"], "max_file_mb": 50, "workspaces": 10,
+                    "workspace_members": 20, "priority_indexing": True,
+                }, "version": 1, "draft": None, "enforced": True}
+                for plan in plans
             ]})
-        elif name == "admin/subscriptions":
+        elif name == "admin/subscriptions/overview":
             route.fulfill(json={"items": [], "more": False})
         elif name in {"admin/users/u1/revoke-sessions", "admin/users/u1/password-reset"}:
             assert req.method == "POST" and not req.post_data
@@ -976,9 +1011,9 @@ def check(browser, navigation_only=False):
                 "handled": False, "name": "Test Applicant", "user_id": "u1", "status": "New",
             })
             route.fulfill(json={"ok": True})
-        elif name == "admin/inquiries/a" and req.method == "PATCH":
-            assert req.post_data_json == {"status": "Under review", "response": "Reviewing your request."}
-            inquiries[0].update(req.post_data_json)
+        elif name == "admin/inquiries/a/workflow" and req.method == "PATCH":
+            assert req.post_data_json == {"workflow_status":"in_review","response":"Reviewing your request.","assigned_to":None,"internal_note":None}
+            inquiries[0].update(req.post_data_json, status="Under review")
             route.fulfill(json={"ok": True})
         elif name == "chat/a" and req.method == "PATCH":
             body = req.post_data_json
@@ -1042,6 +1077,7 @@ def check(browser, navigation_only=False):
         await new Promise(resolve=>window.releaseContact=resolve);
       return response;
     }""")
+    admin_page = None
     page.goto(BASE)
     page.wait_for_function("!!window.releaseDocs")
     if navigation_only:
@@ -1077,28 +1113,43 @@ def check(browser, navigation_only=False):
 
         return printed
 
-    def switch_mode():
-        page.click("#accountButton")
-        page.click("#accountMode")
-
-    switch_mode()
+    user_page = page
+    admin_page = browser.new_page(viewport={"width": 1280, "height": 720})
+    admin_page.route("**/*", serve)
+    admin_page.add_init_script("sessionStorage.setItem('session', JSON.stringify({access_token:'admin-fixture'}))")
+    page = admin_page
+    page.goto(BASE)
     expect(page.locator("#adminOverview")).to_be_visible()
     expect(page.locator("#costs, #adminHealth, #exportCostsCsv")).to_have_count(0)
-    page.evaluate("window.releaseDocs()")
-    # Wait for the stale fetch and the next browser paint.
+    user_page.evaluate("window.releaseDocs()")
+    # Both roles keep their own dashboard while the delayed user fetch finishes.
     page.evaluate(
         "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
     )
     expect(page.locator("h1")).to_have_text("Dashboard")
     expect(page.locator("#businessMetrics")).to_contain_text("Registered users")
-    expect(page.locator("#newAccounts")).to_contain_text("QA Member")
+    expect(page.locator("#businessMetrics .admin-chart-svg")).to_have_count(2)
     page.select_option("#rangeDays","custom")
     page.fill("#rangeStart","2026-01-01")
     page.fill("#rangeEnd","2026-01-03")
-    with page.expect_response("**/admin/overview?start=2026-01-01&end=2026-01-03"):
+    with page.expect_response("**/admin/dashboard/kpis?start=2026-01-01&end=2026-01-03"):
         page.click("#businessRange button")
-    expect(page.locator("#businessMetrics progress")).to_have_count(5)
+    expect(page.locator("#businessMetrics .admin-kpi-card").first).to_contain_text("18")
     expect(page.locator("#recentActions")).to_contain_text("No activity yet.")
+    def capture_admin(name, width, height, theme):
+        if not os.getenv("CAPTURE_PHASE9"):
+            return
+        expect(page.locator("#notice")).to_be_hidden(timeout=8000)
+        original = page.viewport_size
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme=theme)
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
+        page.evaluate("window.scrollTo(0, 0)")
+        page.screenshot(path=PUBLIC.parent / f"docs/screenshots/phase9-admin-{name}.png", caret="initial")
+        page.set_viewport_size(original)
+        page.emulate_media(color_scheme="light")
+
+    capture_admin("dashboard", 1440, 1080, "light")
     if os.getenv("CAPTURE_ADMIN_OVERVIEW"):
         page.set_viewport_size({"width": 1440, "height": 1120})
         page.screenshot(path=PUBLIC.parent / "docs/screenshots/admin-overview.png", caret="initial")
@@ -1106,7 +1157,7 @@ def check(browser, navigation_only=False):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(page.locator("nav").get_by_text("Upload", exact=True)).to_have_count(0)
     # Phase 6: Dashboard + Notifications + Ctrl+K Command Palette
-    switch_mode()
+    page = user_page
     expect(page.locator("h1")).to_contain_text("Welcome back")
     expect(page.locator("#resumeReading")).to_contain_text("Resume page 1")
     expect(page.locator("#dashActivity")).to_contain_text("Saved Sample Study Notes")
@@ -1319,7 +1370,7 @@ def check(browser, navigation_only=False):
         {"organization": organization, "team_size": 12, "message": message}
     ] * 2
     assert not billing_mutations
-    switch_mode()
+    page = admin_page
     page.click("#manageUsers")
     users = page.locator("#users")
     expect(users).to_contain_text(user["name"])
@@ -1380,12 +1431,12 @@ def check(browser, navigation_only=False):
     expect(inbox.locator("p")).to_have_text(message)
     expect(inbox.locator("em, b")).to_have_count(0)
     inbox.locator("summary").click()
-    inbox.locator("select").select_option("Under review")
-    inbox.locator("textarea").fill("Reviewing your request.")
+    inbox.locator("select[name=status]").select_option("in_review")
+    inbox.locator("textarea[name=response]").fill("Reviewing your request.")
     page.once("dialog", lambda dialog: dialog.accept())
-    inbox.get_by_role("button", name="Notify applicant").click()
-    expect(inbox.locator(".badge")).to_have_text("Under review")
-    nav("Switch to User Mode")
+    inbox.get_by_role("button", name="Save & notify").click()
+    expect(inbox.locator(".badge").first).to_have_text("In review")
+    page = user_page
     nav("Plan")
     page.click("#choosePro")
     expect(page.get_by_text("Pro checkout", exact=False)).to_be_visible()
@@ -1561,7 +1612,7 @@ def check(browser, navigation_only=False):
     expect(page.locator("#intelBody")).to_contain_text("2134")
     expect(page.locator("#intelBody")).to_contain_text("Test retrieval")
     expect(page.locator("#intelBody")).to_contain_text("Your feedback")
-    expect(page.locator("#intelBody")).to_contain_text("34 / 9")
+    expect(page.locator("#intelBody")).not_to_contain_text("Cache")
     expect(page.get_by_role("row").filter(has_text="Test retrieval").locator("td")).to_have_text(
         ["Test retrieval", "75.0%", "85.1%", "69.2%"]
     )
@@ -1600,8 +1651,8 @@ def check(browser, navigation_only=False):
     page.fill("#newTicket textarea", "The preview appears blank.")
     page.click("#newTicket button")
     expect(page.locator("#ticketsList")).to_contain_text("PDF rendering")
-    # Phase 9: Admin Analytics, Support Tickets, Platform Management & Matrix
-    switch_mode()
+    # Phase 9: Analytics, published plans, step-up, support and announcements
+    page = admin_page
     nav("Plans & Subscriptions")
     expect(page.locator("#analyticsBody")).to_contain_text("14")
     expect(page.locator("#analyticsBody")).to_contain_text("82")
@@ -1610,29 +1661,50 @@ def check(browser, navigation_only=False):
     expect(page.locator("#analyticsBody")).to_contain_text("Paid (Live)")
     expect(page.locator("#analyticsBody")).not_to_contain_text("Latency")
     expect(page.locator("#analyticsBody")).not_to_contain_text("Indexing")
-    expect(page.locator("#adminMatrixCard")).to_contain_text("Proposal Only · Not Enforced")
+    expect(page.locator("#adminMatrixCard")).to_contain_text("Enforced")
     expect(page.locator("#subscriptionMatrixBody")).to_contain_text("₹2,499")
+    pro = page.locator(".admin-plan-card").filter(has=page.get_by_role("heading", name="Pro", exact=True))
+    pro.locator("summary").click()
+    pro.locator("input[name=workspaces]").fill("11")
+    pro.get_by_role("button", name="Publish", exact=True).click()
+    page.fill("#adminPublishPlanDialog input", "PUBLISH PRO")
+    page.click("#adminPublishPlanDialog button[type=submit]")
+    expect(page.locator("#adminStepUpDialog input")).to_have_count(1)
+    page.fill("#adminStepUpDialog input[type=password]", "fixture-password")
+    page.click("#adminStepUpDialog button[type=submit]")
+    expect(page.locator("#notice")).to_contain_text("Pro plan published")
+    assert verified_passwords == [True] and len(published_plans) == 1
+    assert published_plans[0]["confirm"] == "PUBLISH PRO"
+    assert published_plans[0]["config"]["workspaces"] == 11
+    assert published_plans[0]["config"]["priority_indexing"] is True
     with page.expect_download() as analytics_dl:
         page.click("#exportAnalyticsCsv")
     assert "DAU" in analytics_dl.value.path().read_text(encoding="utf-8-sig")
     nav("Support Tickets")
     expect(page.locator("#ticketsList")).to_contain_text("Upload timeout on large scan")
     card = page.locator(".admin-ticket-card").filter(has_text="Upload timeout on large scan")
+    capture_admin("support-dark", 1440, 1080, "dark")
+    capture_admin("support-mobile", 390, 960, "dark")
     card.locator("select[name=status]").select_option("in_progress")
     card.locator("select[name=priority]").select_option("high")
-    card.locator("textarea").fill("Investigating upload limit.")
+    card.locator("textarea[name=message]").fill("Investigating upload limit.")
     page.once("dialog", lambda d: d.accept())
     card.locator("button[type=submit]").click()
-    expect(card.locator(".badge")).to_have_text("In progress")
+    expect(card.locator(".admin-ticket-badge")).to_have_text("In progress")
     expect(card).to_contain_text("High priority")
+    assert tickets_state[0]["reply"] == "Investigating upload limit."
     nav("Announcements")
     page.fill("#newsEditor input[name=title]", "Faster previews")
     page.fill("#newsEditor textarea", "Try a PDF in the library.")
     expect(page.locator("#newsEditor article")).to_contain_text("Faster previews")
+    expect(page.locator("#newsEditor option[value=draft]")).to_have_count(0)
+    page.select_option("#newsEditor select[name=delivery]", "in_app")
     page.select_option("#newsEditor select[name=action]", "publish")
     page.once("dialog", lambda d: d.accept())
     page.click("#newsEditor button[type=submit]")
     expect(page.locator("#newsList")).to_contain_text("Faster previews")
+    assert announcements[0]["delivery"] == "in_app"
+    expect(page.locator("#newsList")).to_contain_text("Published")
     page.click("#platformSettingsPanel summary")
     page.once("dialog", lambda d: d.accept())
     page.fill("#pmAnnouncement", "Updated platform announcement.")
@@ -1648,6 +1720,7 @@ def check(browser, navigation_only=False):
     assert not billing_mutations
     page.close()
 
+    user_page.close()
     # A regular account must hide cache data even if an older API includes it.
     profile_state["role"] = "user"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -1674,5 +1747,5 @@ if __name__ == "__main__":
             check(browser)
         browser.close()
     print("PASS navigation and themes" if args.navigation_only else
-        "PASS Study Center, password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries and simulator"
+        "PASS Study Center, password reset, user directory, navigation race, chat deletion, cross-language search, citations, exports, summary refresh, repeated page views, Team inquiries, simulator, workspaces, admin plans, step-up, support and announcements"
     )

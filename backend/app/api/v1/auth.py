@@ -211,6 +211,8 @@ async def refresh(
             WHERE id=:sid AND user_id=:uid AND nonce=:nonce AND expires_at>now()
             AND dm_session_ok(user_id,created_at) AND EXISTS
             (SELECT FROM users WHERE users.id=:uid AND NOT suspended
+             AND (users.role<>'admin' OR coalesce(sessions.last_used_at,sessions.created_at)
+                  >= now() - interval '30 minutes')
              AND (NOT :managed OR neon_id IS NOT NULL)) RETURNING id""",
             new=nonce,
             managed=bool(settings.neon_auth_base_url),
@@ -232,16 +234,9 @@ async def profile(u: CurrentUser) -> dict:
             )
         data.setdefault("preferences", extra.get("preferences") or {})
         data.setdefault("avatar_data", extra.get("avatar_data"))
-    if data.get("role") == "admin" and "admin_role" not in data:
-        try:
-            async with db(u["id"]) as s:
-                row = await s.one(
-                    "SELECT admin_role FROM users WHERE id=:uid",
-                    uid=u["id"],
-                )
-            data["admin_role"] = (row or {}).get("admin_role") or "owner"
-        except Exception:
-            data.setdefault("admin_role", "owner")
+    if data.get("role") == "admin":
+        # The authenticated dependency already read the current administrator rank.
+        data["admin_role"] = data.get("admin_role") or "owner"
     return data
 
 
