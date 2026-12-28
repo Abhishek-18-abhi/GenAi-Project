@@ -13,55 +13,47 @@ BASE = "https://documind.test"
 LONG_NAME = "Alexandria Verylongsurname With Additional Names"
 
 
+def check_status(browser):
+    page = browser.new_page(viewport={"width": 320, "height": 700})
+    replies = iter([
+        (200, {}),
+        (503, {"detail": "private error text"}),
+        (200, {"status": "degraded", "components": {"api": "operational", "database": "degraded"}}),
+        (200, {"status": "ok", "components": {"api": "operational", "database": "operational"}}),
+    ])
+
+    def serve(route):
+        path = urlsplit(route.request.url).path
+        if path in ["/status.html", "/status.js", "/style.css", "/favicon.svg", "/privacy.html", "/terms.html"]:
+            route.fulfill(path=PUBLIC / path[1:])
+        elif path == "/api/v1/status":
+            status, body = next(replies)
+            route.fulfill(status=status, json=body)
+        else:
+            route.abort()
+
+    page.route("**/*", serve)
+    page.goto(BASE + "/status.html")
+    expect(page.locator("#statusBadge")).to_have_text("Unavailable")
+    for label in ("Unavailable", "Degraded", "Ok"):
+        page.click("#statusRefresh")
+        expect(page.locator("#statusRefresh")).to_be_enabled()
+        expect(page.locator("#statusBadge")).to_have_text(label)
+        expect(page.locator("body")).not_to_contain_text("private error text")
+    for path in ("/status.html", "/privacy.html", "/terms.html"):
+        if path != "/status.html":
+            page.goto(BASE + path)
+        expect(page.locator("h1")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), path
+    page.close()
+
+
 def check_password_reset(browser):
     page = browser.new_page(viewport={"width": 360, "height": 780})
     email = "sample@example.org"
     password = "new password"
     requests = []
 
-    audit_entries = []
-    platform_state = {
-        "maintenance_mode": False,
-        "announcement": "Scheduled maintenance Sunday 02:00 UTC.",
-        "feature_flags": {"study_center": True, "intelligence_hub": True},
-        "max_upload_mb": 25,
-    }
-    tickets_state = [
-        {
-            "id": "t1",
-            "subject": "Upload timeout on large scan", "sla_age": "26h",
-            "email": "sample+ticket@example.org",
-            "message": "A 45 MB PDF timed out during upload.",
-            "status": "open",
-            "admin_note": "",
-            "created_at": "2026-01-03T10:00:00Z",
-        }
-    ]
-    ws_comments = [
-        {
-            "id": "c1",
-            "author_name": "Sample",
-            "author_email": email,
-            "body": "Please review @teammate@example.org",
-            "document_id": "sample",
-            "created_at": "2026-01-02T09:00:00Z",
-        }
-    ]
-    ws_activity = [
-        {
-            "id": "ev1",
-            "action": "document.shared",
-            "actor_email": email,
-            "summary": "Shared Sample.pdf",
-            "created_at": "2026-01-02T08:00:00Z",
-        }
-    ]
-    ws_members = [
-        {"user_id": "m1", "email": "teammate@example.org", "accepted": True, "role": "editor"}
-    ]
-    ws_docs = [
-        {"id": "sample", "filename": "Sample.pdf", "page_count": 1, "approval_status": "pending", "department": "Operations", "minimum_role": "editor"}
-    ]
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
@@ -217,6 +209,25 @@ def check_navigation(page):
         page.locator("#accountProfile").click()
         expect(page.locator("#pageTitle")).to_have_text("Profile")
         expect(account_menu).to_be_hidden()
+        expect(page.locator("#privRetentionDays")).to_have_value("45")
+        expect(page.locator("#privAnalyticsOptIn")).to_be_checked()
+        expect(page.locator("#secSessions")).to_contain_text("Chrome on Android")
+        expect(page.locator("#secEvents")).to_contain_text("Unfamiliar device")
+        if os.getenv("CAPTURE_PHASE10") and width in {390, 1440}:
+            theme = "dark" if width == 390 else "light"
+            page.emulate_media(color_scheme=theme)
+            expect(page.locator("html")).to_have_attribute("data-theme", theme)
+            expect(page.locator("#notice")).to_be_hidden(timeout=8000)
+            panel = page.locator("#securityPrivacy")
+            panel.evaluate("el => window.scrollBy({top:el.getBoundingClientRect().top-80,behavior:'instant'})")
+            page.wait_for_timeout(450)
+            page.screenshot(path=PUBLIC.parent / f"docs/screenshots/phase10-security-{theme}.png", caret="initial")
+            page.emulate_media(color_scheme="light")
+        if width == 320:
+            page.fill("#privRetentionDays", "90")
+            page.click("#privSaveBtn")
+            expect(page.locator("#privStatus")).to_have_text("Privacy preferences saved.")
+            expect(page.locator("#privRetentionDays")).to_have_value("90")
         expect(page.locator("#profile").get_by_role("button", name="Sign out", exact=True)).to_have_count(0)
         account.click()
         page.locator("#accountSettings").click()
@@ -428,7 +439,22 @@ def check(browser, navigation_only=False):
             billing_mutations.append((req.method, name))
         if name.startswith("billing/test-checkout"):
             test_checkout_requests.append(name)
+        if name == "account/privacy":
+            assert req.method == "PATCH"
+            assert req.post_data_json == {
+                "retention_days": 90,
+                "privacy_prefs": {"essential_only": False, "analytics_opt_in": True, "product_emails": False},
+            }
+            route.fulfill(json={"ok": True, **req.post_data_json})
+            return
         fixtures = {
+            "auth/security-status": {
+                "mfa_guidance": "Google 2-Step Verification protects Google sign-in only. It does not protect password sign-in.",
+                "mfa_supported": False, "privacy_prefs": {"essential_only": False, "analytics_opt_in": True},
+                "retention_days": 45,
+            },
+            "auth/sessions": {"items": [{"id": "fixture-id", "label": "Chrome on Android", "is_current": True, "ip_hint": "203.0.113.*", "last_used_at": "2026-12-26T09:00:00Z"}]},
+            "auth/security-events": {"items": [{"event_type": "login.unfamiliar", "summary": "Unfamiliar device"}]},
             "auth/me": ({**profile_state, "role": "admin", "admin_role": "owner"} if req.frame.page is admin_page else profile_state),
             "dashboard": {
                 "greeting_name": "Alexandria" if navigation_only else "Sample",
@@ -1190,7 +1216,7 @@ def check(browser, navigation_only=False):
     nav("Favorites")
     expect(page.locator("#list")).to_contain_text("Sample.pdf")
     nav("Trash")
-    expect(page.locator(".trash-notice")).to_contain_text("Items in Trash are retained for 30 days.")
+    expect(page.locator(".trash-notice")).to_contain_text("Items stay in Trash until you restore or permanently delete them.")
     nav("Library")
     page.click("#add")
     expect(page.locator("#fileform")).to_be_visible()
@@ -1743,6 +1769,7 @@ if __name__ == "__main__":
         if args.navigation_only:
             check(browser, navigation_only=True)
         else:
+            check_status(browser)
             check_password_reset(browser)
             check(browser)
         browser.close()

@@ -303,11 +303,15 @@ with st.expander("Export My Data (JSON)", expanded=False):
             key="profile_export_download_btn",
         )
 
-privacy_defaults = (
-    me.get("privacy")
-    if isinstance(me.get("privacy"), dict)
-    else prefs.get("privacy") if isinstance(prefs.get("privacy"), dict) else {}
-)
+# Read the same authoritative preferences as the web client before editing.
+if "profile_privacy_defaults" not in st.session_state:
+    ok, payload, err = api_try("GET", "auth/security-status")
+    if ok and isinstance(payload, dict) and "privacy_prefs" in payload:
+        st.session_state.profile_privacy_defaults = {
+            **(payload["privacy_prefs"] or {}),
+            "retention_days": payload.get("retention_days") or 0,
+        }
+privacy_defaults = st.session_state.get("profile_privacy_defaults", {})
 raw_retention = privacy_defaults.get("retention_days", 0)
 try:
     default_retention = max(0, min(3650, int(raw_retention)))
@@ -315,7 +319,13 @@ except (TypeError, ValueError):
     default_retention = 0
 
 with st.expander("Document retention & privacy preferences", expanded=False):
-    st.caption("Configure how long uploaded documents are kept and choose your privacy preferences.")
+    st.caption(
+        "When you open your library, ready or failed files move to Trash after the selected "
+        "number of days since upload, last opening or restoration, whichever is most recent. "
+        "Permanent deletion is manual. Enter 0 to turn retention off."
+    )
+    if not privacy_defaults:
+        st.warning("Could not load privacy preferences. Reload before saving changes.")
     with st.form("profile_privacy_settings"):
         retention_days = int(
             st.number_input(
@@ -342,26 +352,25 @@ with st.expander("Document retention & privacy preferences", expanded=False):
             value=bool(privacy_defaults.get("product_emails", False)),
             key="profile_product_emails",
         )
-        if st.form_submit_button("Save privacy preferences"):
+        if st.form_submit_button("Save privacy preferences", disabled=not privacy_defaults):
             if retention_days != 0 and retention_days < 7:
                 st.warning("Retention days must be 0 (keep indefinitely) or between 7 and 3650.")
             else:
                 privacy_payload = {
                     "retention_days": retention_days,
-                    "essential_only": bool(essential_only),
-                    "analytics_opt_in": bool(analytics_opt_in),
-                    "product_emails": bool(product_emails),
+                    "privacy_prefs": {
+                        "essential_only": bool(essential_only),
+                        "analytics_opt_in": bool(analytics_opt_in),
+                        "product_emails": bool(product_emails),
+                    },
                 }
                 ok, payload, err = api_try("PATCH", "account/privacy", json=privacy_payload)
                 if ok:
-                    saved_privacy = dict(privacy_payload)
-                    if isinstance(payload, dict):
-                        if isinstance(payload.get("privacy"), dict):
-                            saved_privacy.update(payload["privacy"])
-                        else:
-                            for k in privacy_payload:
-                                if k in payload:
-                                    saved_privacy[k] = payload[k]
+                    saved_privacy = {
+                        **payload["privacy_prefs"],
+                        "retention_days": payload["retention_days"],
+                    }
+                    st.session_state.profile_privacy_defaults = saved_privacy
                     st.session_state.me = {**me, "privacy": saved_privacy}
                     st.success("Privacy preferences saved.")
                 else:

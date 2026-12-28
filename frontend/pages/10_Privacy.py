@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import streamlit as st
+from utils.api_client import api_try
 
 policy = (Path(__file__).resolve().parents[2] / "public" / "privacy.html").read_text(
     encoding="utf8"
@@ -19,12 +20,19 @@ st.markdown(
 )
 
 st.subheader("Related documents & service info")
-st.markdown(
-    """
-- **Terms & Conditions (`terms.html`):** Hosted deployments may publish Terms & Conditions at `/terms.html` alongside this privacy policy.
-- **Service Status (`status.html`):** Hosted deployments may publish operational status and maintenance notices at `/status.html`.
-""".strip()
-)
+with st.expander("Terms & Conditions"):
+    terms = (Path(__file__).resolve().parents[2] / "public" / "terms.html").read_text(encoding="utf8")
+    body = terms.split('<main class="policy">')[1].split("</main>")[0]
+    st.html(body.replace('<a href="/privacy.html">', "").replace('<a href="/status.html">', "").replace("</a>", ""))
+
+if st.button("Check service status"):
+    ok, data, _ = api_try("GET", "status", timeout=8)
+    if ok and isinstance(data, dict) and data.get("status") == "ok":
+        st.success("API and database are operational.")
+    elif ok and isinstance(data, dict) and data.get("status") == "degraded":
+        st.warning("Service is degraded. Please retry later.")
+    else:
+        st.error("Service status is unavailable. Please retry later.")
 
 st.caption(
     "Local installations may store PDFs on disk and use local password hashes and server-side session state instead of hosted authentication."

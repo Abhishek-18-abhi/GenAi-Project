@@ -380,7 +380,16 @@ def test_admin_monitoring_rejects_non_admin() -> None:
 def test_admin_monitoring_returns_privacy_safe_metrics() -> None:
     admin = {"id": uuid4(), "sid": uuid4(), "role": "admin", "email": "admin@example.com"}
     fake_db = _FakeSession(
-        one_map={"count(*)::int AS c": {"c": 5}},
+        one_map={"dm_management_report()": {
+            "report": {
+                "registrations": {"total": 5},
+                "indexing": {"success": 3, "failed": 1, "in_progress": 2},
+                "storage_bytes": 700,
+                "latency_ms": {"p95": 1000},
+                "features": {"messages": 1, "conversations": 2, "workspaces": 3, "support_tickets": 4},
+            },
+            "total": 0, "spend": 0, "sessions": 5, "failed_jobs": 1, "failed_docs": 1,
+        }},
         rows_map={
             "FROM public.user_security_events": [
                 {"event_type": "session.revoked", "count": 4},
@@ -392,6 +401,10 @@ def test_admin_monitoring_returns_privacy_safe_metrics() -> None:
         res = asyncio.run(security.admin_monitoring(admin))
     assert res["status"] == "ok"
     assert res["counts"]["users"] == 5
+    assert res["counts"]["documents"] == 6
+    assert "failed_documents" in res["alerts"]
+    assert res["account_scope"] == "current_administrator"
+    assert len(fake_db.executed) == 2
     assert res["active_sessions"] == 5
     assert res["security_events_24h"]["total"] == 6
     assert "email" not in str(res).lower()

@@ -156,15 +156,34 @@ def test_reset_invalidates_only_affected_sessions(monkeypatch):
             first = managed_pair(client, email, identities)
             second = client.post(
                 "/api/v1/auth/login",
+                headers={"user-agent": "Chrome/123 Android private-sentinel"},
                 json={"email": email, "password": CHANGE["password"]},
             ).json()
             unaffected = managed_pair(client, other, identities)
+            headers = {"Authorization": "Bearer " + second["access_token"]}
+            sessions = client.get("/api/v1/auth/sessions", headers=headers).json()
+            assert sessions["count"] == 2
+            current, = [item for item in sessions["items"] if item["is_current"]]
+            assert current["label"] == "Chrome on Android"
+            assert "private-sentinel" not in str(sessions)
+            events = client.get("/api/v1/auth/security-events", headers=headers).json()["items"]
+            assert [item["event_type"] for item in events] == ["login.unfamiliar", "login.success"]
+            assert "private-sentinel" not in str(events)
+            notices = client.get("/api/v1/notifications", headers=headers).json()
+            assert notices[0]["title"] == "Unfamiliar device or network"
             monkeypatch.setattr(auth, "exchange", Mock(return_value={"ok": True}))
             assert client.post(FORGOT, json={"email": email}).status_code == 200
             assert client.post(FORGOT, json={"email": email.upper()}).status_code == 429
             response = client.post(RESET, json=CHANGE | {"email": email.upper()})
             assert response.status_code == 200 and response.json() == {"ok": True}
             assert "set-cookie" not in response.headers
+            reset_accounts = conn.execute(
+                """SELECT u.email FROM public.users u
+                   JOIN public.notifications n ON n.user_id=u.id AND n.title='Password reset'
+                   JOIN public.user_security_events e ON e.user_id=u.id AND e.event_type='password.reset'
+                   WHERE u.email=ANY(%s)""", (accounts,)
+            ).fetchall()
+            assert reset_accounts == [(email,)]
             for pair, status in [(first, 401), (second, 401), (unaffected, 200)]:
                 headers = {"Authorization": "Bearer " + pair["access_token"]}
                 assert (

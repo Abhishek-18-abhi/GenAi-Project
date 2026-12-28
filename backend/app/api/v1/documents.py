@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from ...core.config import settings
 from ...core.database import db
+from ...core.operations import alert
 from ...core.security import CurrentUser
 from ...schemas.requests import DocumentUpdate, pdf_filename
 from ...services.limits import limit
@@ -28,7 +29,6 @@ from .productivity import _ensure_folder, classify_document
 
 router = APIRouter(prefix="/documents")
 PART = 3 * 1024**2
-TRASH_RETENTION_DAYS = 30
 _DOC_SORTS = {
     "newest": "d.created_at DESC",
     "oldest": "d.created_at ASC",
@@ -73,6 +73,8 @@ async def capacity(s, uid, plan, size, exclude=None):
     )
     if row["busy"] >= plan["upload_slots"]:
         raise HTTPException(429, "Wait for another upload to finish.")
+    if (row["bytes"] + size) * 5 >= plan["stored_mb"] * 1024**2 * 4:
+        alert("account_storage_pressure")
     if row["bytes"] + size > plan["stored_mb"] * 1024**2:
         raise HTTPException(402, "Storage limit reached. Delete a PDF first.")
 
@@ -116,6 +118,15 @@ async def library(
     )
     where_sql = " AND ".join(conditions)
     async with db(uid) as s:
+        # Apply inactivity preferences only to this library. Trash stays recoverable.
+        await s.rows(
+            """UPDATE documents d SET deleted_at=now()
+               FROM users u WHERE u.id=:uid AND d.user_id=u.id AND d.deleted_at IS NULL
+               AND u.retention_days BETWEEN 7 AND 3650 AND d.status IN ('ready','failed')
+               AND greatest(d.created_at,d.last_opened_at)<now()-make_interval(days=>u.retention_days)
+               RETURNING d.id""",
+            uid=uid,
+        )
         files = await s.rows(
             f"""SELECT d.id,d.filename,d.page_count,d.status,d.created_at,
         d.folder_id,d.tags,d.category,d.is_favorite,d.last_opened_at,d.last_page,
@@ -464,7 +475,7 @@ async def bulk(body: BulkAction, u: CurrentUser) -> dict:
             )
         elif body.action == "restore":
             rows = await s.rows(
-                """UPDATE documents SET deleted_at=NULL
+                """UPDATE documents SET deleted_at=NULL, last_opened_at=now()
                 WHERE user_id=:uid AND id=ANY(:ids) RETURNING id""",
                 uid=uid,
                 ids=ids,
@@ -531,14 +542,14 @@ async def trash(did: UUID, u: CurrentUser) -> dict:
         )
         if not row:
             raise HTTPException(404, "Document unavailable.")
-    return {**row, "retention_days": TRASH_RETENTION_DAYS}
+    return {**row, "retention_days": None}
 
 
 @router.post("/{did}/restore")
 async def restore(did: UUID, u: CurrentUser) -> dict:
     async with db(u["id"]) as s:
         row = await s.one(
-            """UPDATE documents SET deleted_at=NULL
+            """UPDATE documents SET deleted_at=NULL, last_opened_at=now()
             WHERE id=:did AND user_id=:uid
             RETURNING id, deleted_at""",
             did=did,

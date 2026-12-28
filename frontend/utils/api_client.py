@@ -16,6 +16,7 @@ def invalidate_library() -> None:
 
 def _send(method: str, path: str, stream: bool = False, **kwargs):
     extra = kwargs.pop("headers", {})
+    timeout = kwargs.pop("timeout", (12, 900))
     for attempt in range(2):
         pair = st.session_state.get("tokens")
         headers = {"Authorization": "Bearer " + pair["access_token"]} if pair else {}
@@ -23,7 +24,7 @@ def _send(method: str, path: str, stream: bool = False, **kwargs):
             method,
             base + path,
             headers={**extra, **headers},
-            timeout=(12, 900),
+            timeout=timeout,
             stream=stream,
             **kwargs,
         )

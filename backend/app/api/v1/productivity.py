@@ -13,6 +13,7 @@ from ...core.database import db
 from ...core.security import CurrentUser
 from ...services.limits import limit
 from ...services.usage_service import usage
+from .security import _log_security_event
 
 router = APIRouter()
 
@@ -635,6 +636,11 @@ async def update_profile(body: ProfileUpdate, u: CurrentUser) -> dict:
         )
         if not row:
             raise HTTPException(404, "Account unavailable.")
+        if "name" in fields:
+            await _log_security_event(
+                s, u["id"], "profile.updated", "Your display name was updated.",
+                notice="Profile updated",
+            )
         return row
 
 

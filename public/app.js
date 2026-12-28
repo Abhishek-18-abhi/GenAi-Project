@@ -1344,7 +1344,7 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
          ${isTrash ? '<button id="toggleSelect" type="button">Select</button>' : ""}
        </div>
      </div>
-     ${isTrash ? '<div class="trash-notice" role="note">Items in Trash are retained for 30 days. Permanent deletion removes PDFs, text and vectors immediately. Account deletion overrides Trash retention.</div>' : ""}
+     ${isTrash ? '<div class="trash-notice" role="note">Items stay in Trash until you restore or permanently delete them. Permanent deletion removes files, text and vectors.</div>' : ""}
      ${mode === "all" ? '<div id="library-stats"></div><div id="folderBar" class="folder-bar" aria-label="Folders"></div>' : ""}
      <div class="lib-toolbar">
        <input id="search" type="search" placeholder="Search your library" aria-label="Search your library">
@@ -1595,7 +1595,7 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
         await reload();
       });
       click("bulkTrash", async () => {
-        if (!confirm("Move " + ids.length + " document(s) to Trash? You can restore them within 30 days.")) return;
+        if (!confirm("Move " + ids.length + " document(s) to Trash? You can restore them from Trash.")) return;
         await api("documents/bulk", "POST", { ids, action: "trash" });
         selectedIds.clear();
         notify(ids.length + " document(s) moved to Trash.");
@@ -1684,7 +1684,7 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
       '<div class="empty"><h3>' +
         (isTrash ? "Trash is empty" : isFav ? "No favorites yet" : files.length ? "No matching documents" : "Your library is ready") +
         "</h3><p>" +
-        (isTrash ? "Deleted PDFs appear here for 30 days." : isFav ? "Star any PDF in your library to keep it close." : files.length ? "Try a different filter or filename." : "Add a PDF to start asking questions.") +
+        (isTrash ? "Trashed files appear here until you restore or permanently delete them." : isFav ? "Star any PDF in your library to keep it close." : files.length ? "Try a different filter or filename." : "Add a PDF to start asking questions.") +
         "</p></div>";
     if (matches.length > visible) {
       list.insertAdjacentHTML("beforeend", '<button id="more-documents">Show more documents</button>');
@@ -1754,7 +1754,7 @@ async function library(query = "", visible = 20, mode = "all", activeFolder = ""
         }
       });
       click("d" + d.id, async () => {
-        if (confirm("Move " + d.filename + " to Trash? Items in Trash are retained for 30 days.")) {
+        if (confirm("Move " + d.filename + " to Trash? You can restore it from Trash.")) {
           await api("documents/" + d.id + "/trash", "POST");
           await reload();
         }
@@ -4095,10 +4095,10 @@ function profile(proof = null) {
            <div class="sec-block-head">
              <div>
                <h3>Document retention &amp; privacy preferences</h3>
-               <small>Leave retention blank or 0 to keep documents indefinitely, or set 7&ndash;3650 days.</small>
+               <small>Leave blank or enter 0 to turn retention off. With 7&ndash;3650 days set, opening your library moves ready or failed files to Trash after that many days since upload, last opening or restoration, whichever was most recent. Permanent deletion is manual.</small>
              </div>
            </div>
-           <form id="privacyPrefsForm">
+           <form id="privacyPrefsForm"><fieldset id="privacyFields" disabled>
              <div class="sec-retention-row">
                <label for="privRetentionDays">Document retention (days)</label>
                <input type="number" id="privRetentionDays" min="0" max="3650" step="1" placeholder="Keep indefinitely (0 or blank)">
@@ -4111,7 +4111,7 @@ function profile(proof = null) {
              <div class="actions">
                <button type="submit" class="primary" id="privSaveBtn">Save privacy preferences</button>
              </div>
-             <p id="privStatus" class="sec-status-text sub" role="status"></p>
+             </fieldset><p id="privStatus" class="sec-status-text sub" role="status"></p>
            </form>
          </div>
 
@@ -4300,7 +4300,7 @@ function profile(proof = null) {
     mfaBox.replaceChildren(makeSecMessage("Checking MFA status…", "sec-empty m-0"));
     try {
       const data = await api("auth/security-status");
-      if (!$("secMfa")) return;
+      if ($("secMfa") !== mfaBox) return;
       mfaBox.replaceChildren();
 
       const head = document.createElement("div");
@@ -4314,7 +4314,7 @@ function profile(proof = null) {
       badge.className = mfaEnabled ? "badge sec-badge-current" : "badge sec-event-badge";
       badge.textContent = mfaEnabled
         ? "Enabled via identity provider"
-        : (data?.mfa_status ? String(data.mfa_status) : "Managed by identity provider");
+        : (data?.mfa_supported === false ? "Not enabled in DocuMind" : "Managed by identity provider");
       head.append(badge);
       mfaBox.append(head);
 
@@ -4324,14 +4324,14 @@ function profile(proof = null) {
         data?.mfa_guidance ||
         data?.mfa_message ||
         data?.guidance ||
-        "DocuMind does not store custom TOTP secrets. Two-factor authentication is managed through your connected identity provider (for example, Google or Neon Auth).";
+        "Google 2-Step Verification protects Google sign-in only. It does not protect password sign-in.";
       mfaBox.append(note);
 
-      if (data?.privacy || data?.preferences) {
-        applyPrivacyPrefsToForm(data.privacy || data.preferences);
-      }
+      applyPrivacyPrefsToForm({ ...data.privacy_prefs, retention_days: data.retention_days });
+      $("privacyFields").disabled = false;
     } catch (err) {
-      if (!$("secMfa")) return;
+      if ($("secMfa") !== mfaBox) return;
+      $("privStatus").textContent = "Preferences unavailable. Reopen Profile to retry.";
       mfaBox.replaceChildren(
         makeSecMessage(
           err?.message || "Could not load security status right now.",
@@ -4340,7 +4340,7 @@ function profile(proof = null) {
       );
     }
   }
-  applyPrivacyPrefsToForm(me?.privacy || me?.privacy_preferences || {});
+
   click("secRefreshSessions", loadSessions);
   click("secRefreshEvents", loadSecurityEvents);
   click("secRevokeAll", async () => {
@@ -4358,7 +4358,14 @@ function profile(proof = null) {
   click("secExportBtn", async () => {
     const statusEl = $("secExportStatus");
     if (statusEl) statusEl.textContent = "Preparing JSON export…";
-    const data = await api("account/export");
+    let data;
+    try {
+      data = await api("account/export");
+    } catch (error) {
+      if (statusEl) statusEl.textContent = "Export failed. Please try again.";
+      throw error;
+    }
+    if ($("secExportStatus") !== statusEl) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: "application/json;charset=utf-8",
     });
@@ -4390,12 +4397,15 @@ function profile(proof = null) {
     }
     const payload = {
       retention_days: retentionDays,
-      essential_only: $("privEssentialOnly").checked,
-      analytics_opt_in: $("privAnalyticsOptIn").checked,
-      product_emails: $("privProductEmails").checked,
+      privacy_prefs: {
+        essential_only: $("privEssentialOnly").checked,
+        analytics_opt_in: $("privAnalyticsOptIn").checked,
+        product_emails: $("privProductEmails").checked,
+      },
     };
     const res = await api("account/privacy", "PATCH", payload);
-    me.privacy = res?.privacy || res || payload;
+    if ($("privStatus") !== statusEl) return;
+    me.privacy = { ...res.privacy_prefs, retention_days: res.retention_days };
     applyPrivacyPrefsToForm(me.privacy);
     if (statusEl) statusEl.textContent = "Privacy preferences saved.";
     notify("Privacy preferences updated.");

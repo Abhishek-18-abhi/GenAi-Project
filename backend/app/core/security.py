@@ -71,6 +71,7 @@ async def user(
             """SELECT u.id,u.email,u.role,u.name,s.id sid,
           (SELECT jsonb_object_agg(key,value) FROM platform_settings
            WHERE key IN ('maintenance_mode','feature_flags')) controls,
+          (coalesce(s.last_used_at,s.created_at)<now()-interval '5 minutes') AS touch_session,
           (u.last_active_at IS NULL OR u.last_active_at < now()-interval '10 minutes') AS touch
         FROM users u
         JOIN sessions s ON u.id=s.user_id WHERE u.id=:uid AND s.id=:sid AND s.nonce=:nonce
@@ -95,6 +96,7 @@ async def user(
             if not admin:
                 raise HTTPException(401, "Administrator session expired. Sign in again.")
             row.update(admin)
+        if row.pop("touch_session", False) or row["role"] == "admin":
             await s.rows(
                 """UPDATE sessions SET last_used_at=now()
                    WHERE id=:sid AND user_id=:uid AND nonce=:nonce

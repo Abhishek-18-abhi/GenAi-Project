@@ -34,6 +34,7 @@ jobs:
       - run: |
           node --check public/app.js
           node --check public/admin.js
+          node --check public/status.js
           node --check api/identity.mjs
           node --check api/ingest.mjs
           node --test backend/tests/origin.test.mjs backend/tests/csv.test.mjs
@@ -135,7 +136,7 @@ jobs:
         run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact --gitleaks-ignore-path=/repo/.gitleaksignore /repo
       - name: Check JavaScript dependencies
         if: always()
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate
       - name: Check hosted Python dependencies
         if: always()
         run: |

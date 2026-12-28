@@ -12,7 +12,7 @@ This runbook documents operational procedures for diagnosing incidents, recoveri
 
 1. **Check public status:** `GET https://genai-demo-documind.vercel.app/api/v1/status` (or open `/status.html`).
 2. **Check basic health:** `GET https://genai-demo-documind.vercel.app/health` (returns `{"status":"ok"}`).
-3. **Check admin monitoring (admin only):** `GET /api/v1/admin/monitoring` for failed documents, active sessions, and recent 24-hour security event counts.
+3. **Check admin monitoring (admin only):** `GET /api/v1/admin/monitoring` for [platform totals and instance metrics](OPERATIONS.md). Session, security-event and recent failure details are scoped to the calling account.
 4. **Check deployment state:** Confirm the latest Vercel production deployment is `READY` and matches `origin/main`, and check GitHub Actions (`test`, `db`, `security`).
 5. **Check Neon Postgres:** Confirm the database is awake, connections are not exhausted, and Alembic head matches the deployed code.
 
@@ -21,11 +21,11 @@ This runbook documents operational procedures for diagnosing incidents, recoveri
 ### A. Intermittent HTTP 500 or Database Timeout
 1. Inspect Vercel function logs for the request ID and error type.
 2. Verify Neon compute status (scale-to-zero wake-up latency or connection limit).
-3. Verify the runtime role (`documind_app`) has expected grants on all tables added in the latest migration.
+3. Verify the runtime role (`documind_web` on Neon, `documind_app` in CI) has expected grants on all tables added in the latest migration.
 4. If caused by a bad deploy, roll back Vercel to the previous `READY` deployment immediately while investigating on a local copy.
 
 ### B. Failed Document Indexing / Stuck Processing
-1. Open **Admin → Failed jobs / monitoring** to inspect failure counts (without exposing user document content).
+1. Inspect the platform queue totals in `GET /api/v1/admin/monitoring` and look for `index_retry`, `index_failed` and `queue_publish_failed` in function logs. These diagnostics stay outside the business panel.
 2. Confirm `/api/v1/internal/index` and `/api/v1/internal/recover` reject unsigned calls and that queue configuration matches Vercel settings.
 3. Users can retry individual failed documents from the Library. For widespread stalls, fix the root cause before triggering recovery.
 
@@ -49,6 +49,8 @@ This runbook documents operational procedures for diagnosing incidents, recoveri
 2. Verify `BILLING_ENABLED` remains `false` (simulated checkout only) and check unsettled AI reservations in the Admin dashboard.
 
 ## 4. Backup Restoration Verification (Isolated Branch Only)
+
+For a synthetic local rehearsal, use a dedicated PostgreSQL 16 pgvector test container named `dm-phase10-test` with the migrated `documind` schema and the restricted `documind_app` role. From the repository root run `python qa/restore_drill.py`. It copies the schema only, seeds a temporary database with one fictional document and vector, backs it up, restores into a second temporary database, then verifies the owner read and denial without a tenant. It drops only those two generated databases. The archive stays in memory. This does not verify production snapshots, identity-provider recovery or external file storage. For those, use an approved isolated restore and verify file checksums, permissions and authentication before any traffic switch.
 
 Run backup drills periodically on a **disposable Neon branch** or local Docker Postgres (`pgvector/pgvector:pg16`):
 

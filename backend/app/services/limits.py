@@ -43,3 +43,5 @@ async def by_ip(request: Request) -> None:
         ip = request.headers.get("x-vercel-forwarded-for", ip).split(",")[0].strip()
     auth = path.startswith("/api/v1/auth/") and request.method == "POST"
     await limit("auth-ip" if auth else "ip", ip, 30 if auth else 180)
+    # A committed limit-window update is already a fresh database check.
+    request.state.database_checked = True

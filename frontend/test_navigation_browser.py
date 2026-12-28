@@ -48,6 +48,7 @@ def fixture_responses():
         "active": True,
     }
     return {
+        "auth/security-status": {"privacy_prefs": {}, "retention_days": None},
         "auth/me": {
             "id": "fixture",
             "name": "Test Admin",
@@ -136,10 +137,8 @@ def test_native_navigation_on_phone(tmp_path: Path) -> None:
     shutil.copyfile(frontend / "app.py", app_dir / "application.py")
     (app_dir / "app.py").write_text(HARNESS, encoding="utf-8")
     (tmp_path / "public").mkdir()
-    shutil.copyfile(
-        frontend.parent / "public" / "privacy.html",
-        tmp_path / "public" / "privacy.html",
-    )
+    for filename in ("privacy.html", "terms.html"):
+        shutil.copyfile(frontend.parent / "public" / filename, tmp_path / "public" / filename)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

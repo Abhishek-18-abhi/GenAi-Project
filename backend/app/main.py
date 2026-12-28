@@ -43,6 +43,7 @@ from .api.v1 import (
 from .core.config import settings
 from .core.database import actor
 from .core.health import check_runtime_role, production, role_ready, runtime_ready
+from .core.operations import record_request
 from .llm.factory import gateway_token
 from .services.limits import by_ip
 
@@ -123,13 +124,11 @@ async def trace(request: Request, call_next):
     request.state.started = start
     try:
         if not await runtime_ready():
-            return JSONResponse(
-                {"status": "unavailable"},
-                status_code=503,
-                headers={"Cache-Control": "private, no-store"},
-            )
-        await by_ip(request)
-        response = await call_next(request)
+            response = JSONResponse({"status": "unavailable"}, status_code=503)
+            response.headers["Retry-After"] = "1"
+        else:
+            await by_ip(request)
+            response = await call_next(request)
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else str(exc.detail)
         response = failure(request, exc.status_code, detail)
@@ -154,14 +153,7 @@ async def trace(request: Request, call_next):
         response = failure(request, 500, "Request failed. Please retry.")
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Request-ID"] = request.state.request_id
-    logger.info(
-        "%s %s %s %d %.2fs",
-        request.state.request_id,
-        request.method,
-        getattr(request.scope.get("route"), "path", "-"),
-        response.status_code,
-        time.perf_counter() - start,
-    )
+    record_request(request, response.status_code, time.perf_counter() - start)
     return response
 
 

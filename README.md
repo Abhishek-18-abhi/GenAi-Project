@@ -49,7 +49,17 @@ DocuMind includes a dedicated, lazy-loaded Admin Panel (`public/admin.js`) with 
 
 ## Phase 10 — Enterprise Security & Production Readiness
 
-DocuMind now includes **Account Security & Device Management** (active sessions list, single-session revoke, **Sign out all devices**, security activity log, and honest managed-provider MFA/2FA guidance — no custom cryptography), **Data Protection & Privacy** (personal data JSON export excluding password hashes/tokens, configurable document retention `0` or `7–3650` days, privacy/cookie preferences, static [Terms & Conditions](public/terms.html), and updated [Privacy Policy](public/privacy.html)), **Monitoring & Runbooks** (public privacy-safe [Service Status](public/status.html) at `GET /api/v1/status`, admin-only `GET /api/v1/admin/monitoring`, and [Incident & Backup Recovery Runbook](docs/INCIDENT-RUNBOOK.md)).
+Use **Profile → Security & Privacy** to review active sessions, sign out devices, export personal data or choose a retention period. A new sign-in, a changed device or network, a password reset or a profile change can generate an in-app notice. Device and network hints are approximate. [Neon Auth](https://neon.com/docs/auth/roadmap) does not currently enforce a second factor for this app. Google 2-Step Verification only applies to Google sign-in.
+
+By default files remain in the library. With a retention period of 7–3650 days, loading the library moves ready or failed documents to Trash after that many days since upload, last open or restoration, whichever was most recent. Restore resets the timer. Permanent removal is manual. The JSON export covers account records and study content, not original file binaries or credentials.
+
+See [Privacy](public/privacy.html), [Terms](public/terms.html), [Service status](public/status.html), [Operations](docs/OPERATIONS.md) and the [recovery drill](docs/INCIDENT-RUNBOOK.md). Status reflects a point-in-time check. Process metrics reset on cold starts.
+
+| Security settings · light | Security settings · dark |
+| --- | --- |
+| [![Security settings with a fictional profile](docs/screenshots/phase10-security-light.png)](docs/screenshots/phase10-security-light.png) | [![Security settings in dark mode](docs/screenshots/phase10-security-dark.png)](docs/screenshots/phase10-security-dark.png) |
+
+The Phase 10 offline rerun matched the [reference scores and reproduction steps](backend/benchmark/expanded/report.md) across 104 questions and the 56-question holdout. The original real-document checks passed 10/10 and the additional layout checks passed 15/15. No hosted model was used.
 
 ## Phase 9 — Business Collaboration & Administration
 
@@ -96,7 +106,7 @@ Open **Study Center** on the web or in Streamlit and choose a ready PDF. The too
 
 ## Phase 6 — Productivity & Split-Screen Workspace
 
-DocuMind now includes a personalized **Dashboard**, collapsible desktop sidebar + mobile drawer, **`Ctrl+K` Command Palette** global search, **Notification center**, Library **folders/subfolders, tags, auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, and 30-day Trash recovery**, a **split-screen PDF reader + Chat + Notes** modal (with rotate, zoom, in-doc search, reading position memory), enhanced **Chat** (pinned threads, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code blocks), and **Profile** editing (display name, default answer preferences, validated avatar). *Note: Phase 6 schema migration `018_phase6_productivity.py` is committed locally and pending publishing approval.*
+DocuMind now includes a personalized **Dashboard**, collapsible desktop sidebar + mobile drawer, **`Ctrl+K` Command Palette** global search, **Notification center**, Library **folders/subfolders, tags, auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, and Trash recovery**, a **split-screen PDF reader + Chat + Notes** modal (with rotate, zoom, in-doc search, reading position memory), enhanced **Chat** (pinned threads, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code blocks), and **Profile** editing (display name, default answer preferences, validated avatar).
 
 | Personalized Dashboard | Split-Screen PDF Reader & Chat |
 | --- | --- |
@@ -108,7 +118,7 @@ DocuMind now includes a personalized **Dashboard**, collapsible desktop sidebar 
 | Screen | Preview | Screen | Preview |
 | --- | --- | --- | --- |
 | Command Palette (`Ctrl+K`) | [![Global search command palette](docs/screenshots/phase6-command-palette.png)](docs/screenshots/phase6-command-palette.png) | Library (Folders, Tags, Grid) | [![Document library with folders, categories, tags and favorites](docs/screenshots/phase6-library.png)](docs/screenshots/phase6-library.png) |
-| Trash (30-day retention) | [![Trash view with restore and permanent delete](docs/screenshots/phase6-trash.png)](docs/screenshots/phase6-trash.png) | Enhanced Chat | [![Chat with pinned thread, folder, table, feedback and latency](docs/screenshots/phase6-chat.png)](docs/screenshots/phase6-chat.png) |
+| Trash and restore | [![Trash view with restore and permanent delete](docs/screenshots/phase6-trash.png)](docs/screenshots/phase6-trash.png) | Enhanced Chat | [![Chat with pinned thread, folder, table, feedback and latency](docs/screenshots/phase6-chat.png)](docs/screenshots/phase6-chat.png) |
 | Profile & Preferences | [![Profile editor with avatar and default preferences](docs/screenshots/phase6-profile.png)](docs/screenshots/phase6-profile.png) | Dark Mode Dashboard | [![Dark mode dashboard and sidebar](docs/screenshots/phase6-dark-mode.png)](docs/screenshots/phase6-dark-mode.png) |
 | Mobile Dashboard (`390px`) | [![Responsive mobile dashboard](docs/screenshots/phase6-mobile.png)](docs/screenshots/phase6-mobile.png) | | |
 
@@ -156,7 +166,7 @@ All web screenshots above are genuine Chrome captures rendered from `public/` us
 
 | Area | Capabilities |
 | --- | --- |
-| Library | Personalized Dashboard, folders/subfolders, tags & auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, 30-day Trash recovery, indexing progress, retry, and English OCR. |
+| Library | Personalized Dashboard, folders/subfolders, tags & auto-categories, Favorites, Recent, Grid/List views, multi-file drag-and-drop upload with duplicate detection, bulk actions, Trash recovery, indexing progress, retry, and English OCR. |
 | Split Reader & Chat | Side-by-side resizable PDF reader & Chat (zoom, rotate 90°, in-doc search, reading position memory, notes/bookmarks/saved passages). Pinned chats, folders, saved answers, Copy, Regenerate, thumbs feedback, response-time badge, pure-DOM Markdown tables/code, read-aloud and cross-language search. |
 | Summaries | Choose short, detailed, key points, by section, executive or beginner. Reopen cached results, regenerate within your allowance and export Markdown or PDF. Local models use page-linked excerpts for executive and beginner guides, chapter summaries and long documents. |
 | Workspaces | Invite registered readers in either client and share selected PDFs as read-only page text. Accept or decline under Workspaces. |
@@ -184,6 +194,10 @@ flowchart TB
     Course["Course browser · localhost"] --> UI["Python · Streamlit"]
     UI -->|Server-side REST calls| API
     API -->|Workspace permissions| DB
+    Web -->|Availability| Status["Public status · /api/v1/status"]
+    Status -->|Readiness| DB
+    API -->|Route template, time and result| Logs["Instance logs · no request bodies"]
+    API -->|Account events| Notices["In-app security notices"]
     Cron["Daily recovery"] -->|Overdue jobs| API
     API -->|Sign in| Bridge["Node SDK bridge"]
     Bridge --> Auth["Neon Auth · Better Auth"]

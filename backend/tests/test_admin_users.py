@@ -514,7 +514,7 @@ def test_management_metadata_on_restricted_connection(accounts):
     owner.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
     failures = []
     for endpoint in (
-        "dashboard/kpis", "team", "team/sessions", "notifications", "search?q=example",
+        "dashboard/kpis", "monitoring", "team", "team/sessions", "notifications", "search?q=example",
         f"users/{uid}/detail", "plans/published", "plans/Pro/history",
         "subscriptions/overview", "canned-responses", "announcements/v2", "inquiries/templates",
     ):
@@ -560,3 +560,35 @@ def test_export_email_requires_recent_confirmation_and_audit(accounts):
     assert owner.execute(
         "SELECT 1 FROM audit_logs WHERE user_id=%s AND action='users.export.unmasked'", (aid,)
     ).fetchone()
+
+
+def test_private_export_and_inactivity_retention(accounts):
+    client, owner, create, _, _ = accounts
+    uid, headers = create()
+    other, other_headers = create()
+    did, foreign = uuid4(), uuid4()
+    for key, actor in [(did, uid), (foreign, other)]:
+        owner.execute("""INSERT INTO documents
+            (id,user_id,filename,storage_key,status,size_bytes,page_count,created_at)
+            VALUES(%s,%s,%s,%s,'ready',512,1,now()-interval '8 days')""",
+                      (key, actor, f"{key}.pdf", str(key)))
+    owner.execute("""INSERT INTO study_materials(user_id,document_id,kind,title,content)
+        VALUES(%s,%s,'syllabus_map','My map','{"chapter":1}')""", (uid, did))
+    owner.execute("""INSERT INTO flashcards(user_id,document_id,prompt,answer,evidence,page_number)
+        VALUES(%s,%s,'What?','Example','Source',1)""", (uid, did))
+    api = "/api/v1/"
+    exported = client.get(api+"account/export", headers=headers)
+    assert exported.status_code == 200 and str(foreign) not in exported.text
+    items = exported.json()["study_items"]
+    assert items["materials"][0]["payload"] == {"chapter": 1}
+    assert items["flashcards"][0]["back"] == "Example"
+    assert str(did) not in client.get(api+"account/export", headers=other_headers).text
+    path = api+"documents"
+    assert str(did) in client.get(path, headers=headers).text
+    result = client.patch(api+"account/privacy", json={"retention_days":7}, headers=headers)
+    assert result.status_code == 200
+    assert client.get(path, headers=headers).json() == []
+    assert str(did) in client.get(path+"?trashed=true", headers=headers).text
+    assert str(foreign) in client.get(path, headers=other_headers).text
+    assert client.post(f"{path}/{did}/restore", headers=headers).status_code == 200
+    assert str(did) in client.get(path, headers=headers).text

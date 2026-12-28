@@ -90,13 +90,15 @@ def test_productivity_live(monkeypatch, test_owner_connection):
             assert hits["annotations"][0]["id"] == bookmark["id"]
             assert not any(call("GET", search, headers=other).values())
 
-            assert dash["stats"]["unread_notifications"] == 2
-            assert not call("GET", "notifications", headers=other)
+            assert dash["stats"]["unread_notifications"] == 4
+            (login,) = call("GET", "notifications", headers=other)
+            assert login["title"] == "New sign-in"
             wid = call("POST", "workspaces", 201, name="Orchid")["id"]
             space = "workspaces/" + wid
             call("POST", space + "/members", email=emails[1])
             call("POST", space + "/accept", headers=other)
-            (invitation,) = call("GET", "notifications", headers=other)
+            invitation, existing = call("GET", "notifications", headers=other)
+            assert existing == login
             assert invitation["kind"] == "invitation"
             assert "Orchid" not in str(invitation)
             call("PATCH", "notifications/" + invitation["id"] + "/read", 404)
@@ -118,15 +120,17 @@ def test_productivity_live(monkeypatch, test_owner_connection):
                 ("plan", "Plan activated"),
                 ("plan", "Plan cancellation scheduled"),
                 ("plan", "Plan ended"),
+                ("system", "New sign-in"),
+                ("system", "Profile updated"),
             ]
             assert "Botany" not in str(notices)
             nid = notices[0]["id"]
             read = "notifications/" + nid + "/read"
             call("PATCH", read, 404, other)
             assert call("PATCH", read)["read_at"]
-            assert call("POST", "notifications/read-all")["updated"] == 4
+            assert call("POST", "notifications/read-all")["updated"] == 6
             assert call("POST", "notifications/read-all")["updated"] == 0
-            assert call("GET", "notifications", headers=other) == [invitation]
+            assert call("GET", "notifications", headers=other) == [invitation, login]
 
             call("POST", path + "/trash", 404, other)
             call("POST", path + "/trash")

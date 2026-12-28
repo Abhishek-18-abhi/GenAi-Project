@@ -86,6 +86,8 @@ def test_profile_security_sessions_events_mfa_export_and_privacy() -> None:
         if method == "GET" and path == "auth/security-status":
             return _resp(
                 {
+                    "privacy_prefs": {"essential_only": False, "analytics_opt_in": True},
+                    "retention_days": 45,
                     "mfa_enabled": False,
                     "mfa_managed": True,
                     "provider": "Neon Auth",
@@ -95,7 +97,7 @@ def test_profile_security_sessions_events_mfa_export_and_privacy() -> None:
         if method == "GET" and path == "account/export":
             return _resp({"user": {"email": "asha@example.org"}, "documents": []})
         if method == "PATCH" and path == "account/privacy":
-            return _resp({"ok": True, "privacy": kwargs["json"]})
+            return _resp({"ok": True, **kwargs["json"]})
         return _resp({"detail": "Not found"}, 404)
 
     with patch("requests.request", send):
@@ -139,6 +141,8 @@ def test_profile_security_sessions_events_mfa_export_and_privacy() -> None:
         assert any(d.key == "profile_export_download_btn" for d in downloads)
 
         # Privacy retention validation & save
+        assert ui.number_input(key="profile_retention_days").value == 45
+        assert ui.toggle(key="profile_analytics_opt_in").value
         ui.number_input(key="profile_retention_days").set_value(3)
         _btn(ui, "Save privacy preferences").click().run()
         assert any("0 (keep indefinitely) or between 7 and 3650" in w.value for w in ui.warning)
@@ -154,9 +158,11 @@ def test_profile_security_sessions_events_mfa_export_and_privacy() -> None:
             "account/privacy",
             {
                 "retention_days": 90,
-                "essential_only": False,
-                "analytics_opt_in": True,
-                "product_emails": True,
+                "privacy_prefs": {
+                    "essential_only": False,
+                    "analytics_opt_in": True,
+                    "product_emails": True,
+                },
             },
         ) in calls
         assert any("Privacy preferences saved." in s.value for s in ui.success)
@@ -183,7 +189,7 @@ def test_profile_security_graceful_errors() -> None:
         ui.button(key="profile_load_security_events_btn").click().run()
         ui.button(key="profile_load_mfa_status_btn").click().run()
         ui.button(key="profile_export_data_btn").click().run()
-        _btn(ui, "Save privacy preferences").click().run()
+        assert _btn(ui, "Save privacy preferences").disabled
         assert not ui.exception
         assert any("Service temporarily unavailable" in e.value for e in ui.error)
         assert not any("Traceback" in e.value for e in ui.error)
@@ -199,5 +205,8 @@ def test_privacy_page_phase10_disclosures() -> None:
     assert "Security activity logs" in md_text
     assert "documind-data-export.json" in md_text
     assert "Retention & privacy preferences" in md_text
-    assert "terms.html" in md_text
-    assert "status.html" in md_text
+    assert any(item.label == "Terms & Conditions" for item in ui.expander)
+    with patch("utils.api_client.api_try", return_value=(True, {"status": "degraded"}, None)):
+        _btn(ui, "Check service status").click().run()
+    assert not ui.exception
+    assert any("degraded" in item.value for item in ui.warning)

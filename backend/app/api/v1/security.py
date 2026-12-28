@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
 
@@ -39,27 +41,30 @@ def _require_admin(u: dict, min_role: str = "viewer") -> None:
 def _ip_hint(request: Request | None) -> str | None:
     if request is None:
         return None
-    forwarded = request.headers.get("x-forwarded-for", "")
-    raw = forwarded.split(",")[0].strip() if forwarded else ""
-    if not raw and getattr(request, "client", None):
-        raw = getattr(request.client, "host", "") or ""
-    if not raw:
+    raw = request.client.host if getattr(request, "client", None) else ""
+    if os.getenv("VERCEL"):
+        raw = request.headers.get("x-vercel-forwarded-for", raw).split(",")[0].strip()
+    try:
+        address = ip_address(raw)
+    except ValueError:
         return None
-    if ":" in raw:
-        # IPv6: keep only first two groups for privacy
-        parts = raw.split(":")
-        return ":".join(parts[:2]) + "::*"
-    octets = raw.split(".")
-    if len(octets) == 4:
-        return ".".join(octets[:2]) + ".*.*"
-    return raw[:40]
+    if address.version == 6:
+        return ":".join(address.exploded.split(":")[:2]) + "::*"
+    return ".".join(str(address).split(".")[:2]) + ".*.*"
 
 
 def _ua_hint(request: Request | None) -> str | None:
+    """Keep recognizable device families without persisting arbitrary header content."""
     if request is None:
         return None
-    ua = request.headers.get("user-agent", "").strip()
-    return ua[:200] if ua else None
+    ua = request.headers.get("user-agent", "").lower()
+    browser = next((label for token, label in (
+        ("edg/", "Edge"), ("firefox/", "Firefox"), ("chrome/", "Chrome"),
+        ("safari/", "Safari"), ("python-requests/", "Python client"),
+    ) if token in ua), "Unknown browser")
+    platform = next((token for token in ("Android", "iPhone", "iPad", "Windows", "Macintosh", "Linux")
+                     if token.lower() in ua), None)
+    return f"{browser} on {platform}" if platform else browser
 
 
 async def _log_security_event(
@@ -69,7 +74,14 @@ async def _log_security_event(
     summary: str,
     request: Request | None = None,
     metadata: dict[str, Any] | None = None,
+    notice: str | None = None,
 ) -> None:
+    if notice:
+        await s.rows(
+            """INSERT INTO public.notifications(user_id,kind,title,body)
+               VALUES (:uid,'system',:title,:body)""",
+            uid=uid, title=notice, body=summary,
+        )
     await s.execute(
         text(
             """INSERT INTO public.user_security_events
@@ -110,15 +122,6 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, list):
         return [_json_safe(v) for v in value]
     return value
-
-
-async def _safe_rows(s: Any, sql: str, **params: Any) -> list[dict]:
-    """Query an optional/secondary table defensively without breaking the export."""
-    try:
-        async with s.begin_nested():
-            return await s.rows(sql, **params)
-    except Exception:  # noqa: BLE001 - optional tables may differ across schemas
-        return []
 
 
 async def _safe_count(s: Any, sql: str, **params: Any) -> int:
@@ -301,9 +304,8 @@ async def security_status(u: CurrentUser) -> dict:
         "mfa_enabled": False,
         "mfa_supported": False,
         "mfa_guidance": (
-            "DocuMind AI does not implement custom TOTP or DIY MFA cryptography. "
-            "For multi-factor authentication, enable 2FA through your managed identity "
-            "provider (for example, Google Sign-In with 2-Step Verification or Neon Auth MFA)."
+            "DocuMind does not enforce MFA. When using managed Google sign-in, "
+            "you can enable Google 2-Step Verification. This does not protect password sign-in."
         ),
         "auth_provider": "managed_neon_auth" if managed else "local_password",
         "password_change_available": managed,
@@ -327,13 +329,12 @@ async def export_account_data(u: CurrentUser) -> dict:
     async with db(uid) as s:
         profile = await s.one(
             """SELECT id, email, name, role, verified_at, preferences,
-                      privacy_prefs, retention_days, created_at, updated_at
+                      privacy_prefs, retention_days
                FROM public.users
                WHERE id = :uid""",
             uid=uid,
         )
-        documents = await _safe_rows(
-            s,
+        documents = await s.rows(
             """SELECT id, filename, page_count, status, category, tags,
                       is_favorite, folder_id, created_at, updated_at
                FROM public.documents
@@ -341,32 +342,28 @@ async def export_account_data(u: CurrentUser) -> dict:
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        folders = await _safe_rows(
-            s,
+        folders = await s.rows(
             """SELECT id, parent_id, kind, name, created_at
                FROM public.folders
                WHERE user_id = :uid
                ORDER BY created_at ASC""",
             uid=uid,
         )
-        annotations = await _safe_rows(
-            s,
+        annotations = await s.rows(
             """SELECT id, document_id, page_number, kind, content, quote, created_at
                FROM public.annotations
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        conversations = await _safe_rows(
-            s,
+        conversations = await s.rows(
             """SELECT id, document_id, title, folder_id, is_pinned, created_at, updated_at
                FROM public.conversations
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        messages = await _safe_rows(
-            s,
+        messages = await s.rows(
             """SELECT id, conversation_id, role, content, citations, model,
                       tokens, is_saved, feedback, created_at
                FROM public.messages
@@ -374,48 +371,42 @@ async def export_account_data(u: CurrentUser) -> dict:
                ORDER BY created_at ASC""",
             uid=uid,
         )
-        summaries = await _safe_rows(
-            s,
+        summaries = await s.rows(
             """SELECT id, filename, summaries, updated_at
                FROM public.documents
                WHERE user_id = :uid AND summaries IS NOT NULL
                ORDER BY updated_at DESC""",
             uid=uid,
         )
-        study_materials = await _safe_rows(
-            s,
-            """SELECT id, document_id, kind, title, payload, created_at
+        study_materials = await s.rows(
+            """SELECT id, document_id, kind, title, content AS payload, created_at
                FROM public.study_materials
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        flashcards = await _safe_rows(
-            s,
-            """SELECT id, document_id, front, back, ease, interval_days, due_at, created_at
+        flashcards = await s.rows(
+            """SELECT id, document_id, prompt AS front, answer AS back, ease, interval_days, due_at, created_at
                FROM public.flashcards
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        tickets = await _safe_rows(
-            s,
-            """SELECT id, subject, message, category, status, admin_note, created_at, updated_at
+        tickets = await s.rows(
+            """SELECT id, subject, message, category, status, created_at, updated_at
                FROM public.support_tickets
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        receipts = await _safe_rows(
-            s,
+        receipts = await s.rows(
             """SELECT id, amount_minor, currency, provider, status, created_at
                FROM public.payments
                WHERE user_id = :uid
                ORDER BY created_at DESC""",
             uid=uid,
         )
-        security_events = await _safe_rows(
-            s,
+        security_events = await s.rows(
             """SELECT id, event_type, summary, ip_hint, user_agent, metadata, created_at
                FROM public.user_security_events
                WHERE user_id = :uid
@@ -500,12 +491,13 @@ async def update_privacy_prefs(
 
 
 @router.get("/status")
-async def public_status() -> dict:
+async def public_status(request: Request = None) -> dict:
     """Public read-only, privacy-safe service status. No secrets, PII, URLs, or stack traces."""
     db_status = "operational"
     try:
-        async with db() as s:
-            await s.one("SELECT 1 AS ok")
+        if request is None or not getattr(request.state, "database_checked", False):
+            async with db() as s:
+                await s.one("SELECT 1 AS ok")
     except Exception:  # noqa: BLE001 - never expose exception details publicly
         db_status = "degraded"
     overall = "ok" if db_status == "operational" else "degraded"
@@ -523,58 +515,62 @@ async def public_status() -> dict:
 @router.get("/admin/monitoring")
 async def admin_monitoring(u: CurrentUser) -> dict:
     """Admin-only structured operational metrics. Privacy-safe (no emails or doc text)."""
+    from ...core.operations import budget_warning, snapshot
+
     _require_admin(u)
     async with db(u["id"]) as s:
-        counts = {
-            "users": await _safe_count(s, "SELECT count(*)::int AS c FROM public.users"),
-            "documents": await _safe_count(s, "SELECT count(*)::int AS c FROM public.documents"),
-            "conversations": await _safe_count(
-                s, "SELECT count(*)::int AS c FROM public.conversations"
-            ),
-            "messages": await _safe_count(s, "SELECT count(*)::int AS c FROM public.messages"),
-            "workspaces": await _safe_count(s, "SELECT count(*)::int AS c FROM public.workspaces"),
-            "support_tickets": await _safe_count(
-                s, "SELECT count(*)::int AS c FROM public.support_tickets"
-            ),
-        }
-        recent_failed_docs = await _safe_count(
-            s,
-            """SELECT count(*)::int AS c FROM public.documents
-               WHERE status = 'failed' AND updated_at >= now() - interval '24 hours'""",
+        # Never treat a tenant-scoped direct table scan as a platform total.
+        data = await s.one(
+            """SELECT public.dm_management_report() AS report, b.total, b.spend,
+                      (SELECT count(*) FROM public.sessions
+                       WHERE user_id=:uid AND expires_at>now()) AS sessions,
+                      count(j.document_id) AS failed_jobs,
+                      count(d.id) FILTER (WHERE d.status='failed') AS failed_docs
+               FROM public.dm_budget() b
+               LEFT JOIN public.ingestion_jobs j ON j.user_id=:uid AND j.state='failed'
+                   AND j.updated_at>=now()-interval '24 hours'
+               LEFT JOIN public.documents d ON d.id=j.document_id AND d.user_id=:uid
+               GROUP BY b.total,b.spend""",
+            uid=u["id"],
         )
-        recent_failed_jobs = await _safe_count(
-            s,
-            """SELECT count(*)::int AS c FROM public.ingestion_jobs
-               WHERE status = 'failed' AND updated_at >= now() - interval '24 hours'""",
+        if not data.get("report"):
+            raise HTTPException(503, "Monitoring temporarily unavailable.")
+        events = await s.rows(
+            """SELECT event_type, count(*)::int AS count FROM public.user_security_events
+               WHERE user_id=:uid AND created_at>=now()-interval '24 hours'
+               GROUP BY event_type ORDER BY count DESC, event_type""",
+            uid=u["id"],
         )
-        active_sessions = await _safe_count(
-            s, "SELECT count(*)::int AS c FROM public.sessions WHERE expires_at > now()"
-        )
-        security_events_rows = await _safe_rows(
-            s,
-            """SELECT event_type, count(*)::int AS count
-               FROM public.user_security_events
-               WHERE created_at >= now() - interval '24 hours'
-               GROUP BY event_type
-               ORDER BY count DESC, event_type ASC
-               LIMIT 25""",
-        )
-        total_events_24h = sum(int(r.get("count", 0)) for r in security_events_rows)
-
+    report = data["report"]
+    queue = report["indexing"]
+    monthly = {"tokens": int(data["total"]), "micros": int(data["spend"])}
+    alerts = []
+    if budget_warning(**monthly):
+        alerts.append("ai_budget_pressure")
+    if queue["failed"]:
+        alerts.append("failed_documents")
     return {
         "status": "ok",
         "timestamp": datetime.now(UTC).isoformat(),
-        "counts": counts,
-        "recent_failures_24h": {
-            "documents": recent_failed_docs,
-            "ingestion_jobs": recent_failed_jobs,
+        "counts": {
+            "users": report["registrations"]["total"],
+            "documents": sum(queue[key] for key in ("success", "failed", "in_progress")),
+            **{key: report["features"][key] for key in ("conversations", "messages", "workspaces", "support_tickets")},
         },
-        "active_sessions": active_sessions,
+        "queue": queue,
+        "storage_bytes": report["storage_bytes"],
+        "assistant_latency_ms_30d": report["latency_ms"],
+        "monthly_ai_reservations": monthly,
+        "alerts": alerts,
+        "instance": snapshot(),
+        "account_scope": "current_administrator",
+        "recent_failures_24h": {
+            "ingestion_jobs": data["failed_jobs"],
+            "documents": data["failed_docs"],
+        },
+        "active_sessions": data["sessions"],
         "security_events_24h": {
-            "total": total_events_24h,
-            "by_type": [
-                {"event_type": r["event_type"], "count": int(r["count"])}
-                for r in security_events_rows
-            ],
+            "total": sum(item["count"] for item in events),
+            "by_type": events[:25],
         },
     }

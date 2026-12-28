@@ -277,7 +277,7 @@ def test_library_favorites_trash_folders_tags_and_annotations() -> None:
         # Trash view & restore
         next(s for s in ui.segmented_control if s.key == "library_view").set_value("Trash").run()
         assert not ui.exception
-        assert any("30 days" in c.value for c in ui.caption)
+        assert any("until you restore or permanently delete" in c.value for c in ui.caption)
         assert [t.value for t in ui.text] == ["Old.pdf"]
         _btn(ui, "Restore").click().run()
         assert ("POST", "documents/d3/restore", None) in calls

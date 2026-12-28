@@ -29,6 +29,7 @@ from ...services.billing_service import release_unlinked
 from ...services.limits import limit
 from ...services.neon_identity import authenticate, exchange, profile_id
 from ...services.storage import storage
+from .security import _ip_hint, _log_security_event, _ua_hint
 
 router = APIRouter(prefix="/auth")
 hasher = PasswordHasher()
@@ -96,12 +97,18 @@ async def reset_password(body: PasswordReset) -> dict:
             400, "That code was invalid or expired. Request another code."
         )
     async with db() as s:
-        await s.rows(
-            """DELETE FROM sessions USING users
-            WHERE sessions.user_id=users.id AND users.neon_id IS NOT NULL
-            AND lower(users.email)=:email""",
-            email=email,
+        account = await s.one(
+            """SELECT id FROM users WHERE neon_id IS NOT NULL
+               AND lower(email)=:email FOR UPDATE""", email=email,
         )
+        if account:
+            uid = account["id"]
+            await s.rows("DELETE FROM sessions WHERE user_id=:uid", uid=uid)
+            await s.rows("SELECT set_config('documind.uid', :actor, true)", actor=str(uid))
+            await _log_security_event(
+                s, uid, "password.reset", "Your password was reset and all devices were signed out.",
+                notice="Password reset",
+            )
     return {"ok": True}
 
 
@@ -127,18 +134,36 @@ def deliver(request, response, uid, sid, nonce):
 
 async def issue(s: Repository, uid: UUID, request: Request, response: Response) -> dict:
     sid, nonce = uuid4(), uuid4()
+    device, network = _ua_hint(request), _ip_hint(request)
     # Serialize sign-in with the administrator's suspension and session revocation.
     session = await s.one(
-        """INSERT INTO sessions(id,user_id,nonce,expires_at)
-           SELECT :sid,id,:nonce,now()+interval '14 days'
+        """INSERT INTO sessions(id,user_id,nonce,expires_at,user_agent,ip_hint,label,last_used_at)
+           SELECT :sid,id,:nonce,now()+interval '14 days',:device,:network,:device,now()
            FROM users WHERE id=:uid AND NOT suspended FOR UPDATE
            RETURNING id""",
         uid=uid,
         sid=sid,
-        nonce=nonce,
+        nonce=nonce, device=device, network=network,
     )
     if not session:
         raise HTTPException(403, "Account access is disabled. Contact support.")
+    # The notice and event belong to the verified account and commit with the session.
+    await s.rows("SELECT set_config('documind.uid', :actor, true)", actor=str(uid))
+    recent = await s.rows(
+        """SELECT user_agent,ip_hint FROM public.user_security_events
+           WHERE user_id=:uid AND event_type IN ('login.success','login.unfamiliar')
+             AND created_at > now()-interval '30 days'
+           ORDER BY created_at DESC LIMIT 20""",
+        uid=uid,
+    )
+    unfamiliar = bool(recent) and not any(
+        event["user_agent"] == device and event["ip_hint"] == network for event in recent
+    )
+    await _log_security_event(
+        s, uid, "login.unfamiliar" if unfamiliar else "login.success",
+        f"Signed in using {device}. If this wasn't you, revoke the session and reset your password.",
+        request=request, notice="Unfamiliar device or network" if unfamiliar else "New sign-in",
+    )
     return deliver(request, response, uid, sid, nonce)
 
 

@@ -124,7 +124,7 @@ if not view:
     view = "All documents"
 
 if view == "Trash":
-    st.caption("Trashed documents are kept for 30 days before permanent removal.")
+    st.caption("Items stay in Trash until you restore or permanently delete them.")
 
 folders = _as_list(api_optional("GET", "folders?kind=document", default=[]))
 folder_names = {str(f["id"]): f.get("name", "Untitled") for f in folders if f.get("id")}

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from ..core.config import settings
 from ..core.database import db
+from ..core.operations import alert
 from ..services.chunker import chunks
 from ..services.embeddings import embed
 from ..services.pdf_parser import parse_range
@@ -64,15 +65,23 @@ async def dispatch(uid):
         return
     async with db(uid) as s:
         rows = await s.rows(
-            f"""UPDATE ingestion_jobs SET notified_at=now() WHERE user_id=:uid AND {DUE}
-        AND (notified_at IS NULL OR notified_at<now()-interval '60 seconds') RETURNING document_id""",
+            f"""WITH due AS (
+                SELECT document_id FROM ingestion_jobs WHERE user_id=:uid AND {DUE}
+                AND (notified_at IS NULL OR notified_at<now()-interval '60 seconds')
+                ORDER BY available_at LIMIT 4 FOR UPDATE SKIP LOCKED
+            ) UPDATE ingestion_jobs SET notified_at=now() WHERE user_id=:uid
+            AND document_id IN (SELECT document_id FROM due) RETURNING document_id""",
             uid=uid,
         )
-    for job in rows:
+
+    async def publish(job):
         try:
             await wake(uid, job["document_id"])
         except Exception as err:
+            alert("queue_publish_failed")
             log.warning("Queue notification failed (%s)", type(err).__name__)
+
+    await asyncio.gather(*(publish(job) for job in rows))
 
 
 async def claim_due() -> list[dict]:
@@ -94,6 +103,7 @@ async def recover_due():
                 await wake(row["user_id"], row["document_id"])
                 return 1
             except Exception as exc:
+                alert("queue_publish_failed")
                 log.warning("Scheduled notification failed (%s)", type(exc).__name__)
                 return 0
 
@@ -110,6 +120,8 @@ async def fail(s, job, message):
         **keys,
     )
     if changed:
+        if message != INDEXING_CANCELLED:
+            alert("index_failed")
         doc = await s.one(
             """UPDATE documents SET status='failed',error=:msg WHERE user_id=:uid AND id=:did RETURNING page_count""",
             msg=message,
@@ -240,6 +252,7 @@ async def step(uid: UUID, did: UUID, cached: dict | None = None) -> int | None:
                 **keys,
                 seconds=delay,
             )
+            alert("index_retry")
             return delay
 
 

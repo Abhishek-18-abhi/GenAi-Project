@@ -73,8 +73,9 @@
   }
 
   function renderSuccess(data) {
-    const overallRaw = data?.status || data?.overall || data?.state || "ok";
+    const overallRaw = data?.status || data?.overall || data?.state;
     const overallState = classifyState(overallRaw);
+    if (overallState === "unknown") throw new Error("Unrecognized service response.");
     const overallLabel = formatStatusLabel(overallRaw);
 
     const apiRaw = extractComponentState(data, "api");
@@ -85,6 +86,9 @@
     const version = data?.version || data?.app_version || "—";
     const ts = data?.timestamp || data?.checked_at || data?.updated_at || new Date().toISOString();
 
+    if (overallState === "ok" && [apiRaw, dbRaw].some(x => classifyState(x) !== "ok")) {
+      throw new Error("Incomplete service checks.");
+    }
     setIndicator(overallState, overallLabel);
     if (overallState === "ok") {
       overallEl.textContent = "All monitored systems are operational";
@@ -118,8 +122,11 @@
 
   async function loadStatus() {
     setLoading();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch("/api/v1/status", {
+        signal: controller.signal,
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
@@ -129,8 +136,9 @@
       const data = await res.json();
       renderSuccess(data);
     } catch (err) {
-      renderError(err);
+      renderError(new Error(controller.signal.aborted ? "The status check timed out." : "Please retry in a moment."));
     } finally {
+      clearTimeout(timeout);
       refreshBtn.disabled = false;
       refreshBtn.textContent = "Refresh";
     }

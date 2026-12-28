@@ -28,6 +28,7 @@ def test_navigation() -> None:
     }
     data = {
         "auth/signup": {"access_token": "stub", "refresh_token": "stub"},
+        "auth/security-status": {"privacy_prefs": {}, "retention_days": None},
         "auth/me": {
             "id": "u",
             "name": "Example",

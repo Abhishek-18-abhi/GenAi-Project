@@ -8,6 +8,6 @@ COPY frontend/assets assets
 COPY frontend/components components
 COPY frontend/utils utils
 COPY frontend/app.py .
-COPY public/privacy.html /public/privacy.html
+COPY public/privacy.html public/terms.html /public/
 USER reader
 CMD ["sh","-c","exec streamlit run app.py --server.address 0.0.0.0 --server.port ${PORT:-8501} --server.headless true --browser.gatherUsageStats false"]

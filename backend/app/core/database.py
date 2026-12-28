@@ -24,6 +24,10 @@ if url.database != "documind":
 engine = create_async_engine(
     url.set(drivername="postgresql+psycopg"),
     pool_pre_ping=True,
+    # Bound connection growth and backpressure on each warm serverless instance.
+    pool_size=5,
+    max_overflow=3,
+    pool_timeout=3,
     hide_parameters=True,
     connect_args={"prepare_threshold": None, "connect_timeout": 10},
 )
@@ -44,8 +48,9 @@ class Repository(AsyncSession):
 async def db(uid: UUID | None = None) -> AsyncIterator[Repository]:
     """Retry initial checkout only, never replay writes."""
     async with Repository(engine) as session:
+        started = asyncio.get_running_loop().time()
         tenant = uid or actor.get()
-        for retry in range(4):
+        for retry in range(3):
             try:
                 await session.connection()
                 if tenant:
@@ -56,9 +61,11 @@ async def db(uid: UUID | None = None) -> AsyncIterator[Repository]:
                 break
             except (OperationalError, InterfaceError):
                 await session.rollback()
-                if retry == 3:
+                # A slow checkout already consumed the retry window. Do not
+                # multiply a database outage by four connection timeouts.
+                if retry == 2 or asyncio.get_running_loop().time() - started >= 3:
                     raise
-                await asyncio.sleep(2**retry)
+                await asyncio.sleep(0.25 * 2**retry)
         try:
             yield session
             await session.commit()

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from ..core.config import settings
 from ..core.database import db
+from ..core.operations import alert, budget_warning
 from ..llm.base import GatewayUnavailable, LLMProvider, Usage
 from ..llm.openai_provider import Gateway
 from .usage_service import meter, usage
@@ -109,6 +110,8 @@ class Budget(LLMProvider):
                     402,
                     "Monthly AI budget reached. Try a shorter document or upgrade your plan.",
                 )
+            if budget_warning(row["total"] + n, row["spend"] + cost):
+                alert("ai_budget_pressure")
             if (
                 row["total"] + n > settings.global_monthly_tokens
                 or row["spend"] + cost > settings.global_monthly_cents * 10000

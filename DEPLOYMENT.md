@@ -216,3 +216,11 @@ Open [the local UI](http://localhost:8502). The UI receives `API_URL=http://api:
 | Release regression | Restore a known working application compatible with revision 034. Before any database downgrade, stop affected clients and workers and verify a backup. Running `alembic downgrade 024` drops active exam sessions and account streaks. Saved attempts and study plans remain. Downgrading further to 023 also disables new event notifications. Existing notices remain available. If reverting the database to 022 is required, stop clients and workers using the new functions, verify a backup, then run `alembic downgrade 022` from `backend/` with the migration owner. This removes the two business functions and associated policies. Revision 012 removes stored developer keys irreversibly. Restore a verified backup only through a planned recovery if the schema must be reverted. |
 
 The [Phase A notes](PHASE_A.md) describe an earlier migration sequence. Use the current release checks above for this revision.
+
+## Phase 10 release checks
+
+Use the existing revision 034 and the existing environment variables. No new provider, migration, outbound alert destination or billing change is required. Use Node 24 and install from the lockfile. The queue SDK has a scoped minimatch override. Recheck queue routing and run `npm audit --audit-level=moderate` before changing it.
+
+On staging, check `/status.html`, verify an ordinary account cannot access `/api/v1/admin/monitoring`, then check an administrator session separately. Confirm the export includes only the signed-in user's records. Use a fictional account to test document inactivity settings before publishing. A nonzero saved preference now moves qualifying documents into Trash on the next library load. Restoring a file restarts its timer. Notify affected users before rollout.
+
+Review [operations](docs/OPERATIONS.md) and rehearse [isolated recovery](docs/INCIDENT-RUNBOOK.md). In the Streamlit coursework client open Profile, check device sessions, download the JSON export and verify privacy settings persist after a refresh. For rollback, redeploy the previous build at revision 034. Restore any affected files from Trash separately.

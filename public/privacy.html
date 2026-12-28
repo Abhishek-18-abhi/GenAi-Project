@@ -48,13 +48,11 @@
       </p>
       <h2>AI and translations</h2>
       <p>
-        Chat sends the question, up to four recent messages and selected,
-        screened document excerpts to the configured model. Question
-        translation can also send the question to that model. Summaries may
-        process the document text. In local development, the default model is
-        Qwen2.5-1.5B-Instruct running on the application computer. The hosted
-        Vercel app sends this content through Vercel AI Gateway to
-        google/gemini-3.1-flash-lite. Operators can configure other direct
+        When model generation is enabled, chat may send the question, recent
+        messages and screened source excerpts to the configured provider.
+        Translation and summaries may also send questions or document text.
+        Hosted deployments can use Vercel AI Gateway. Operators may run local
+        models or configure other direct
         providers locally. Provider services may process and retain requests
         under their own terms. If generation is unavailable, the app may show
         screened source extracts instead. Embeddings are produced by the local
@@ -64,7 +62,7 @@
       <h2>Usage and payments</h2>
       <p>
         We count uploads, pages, questions and tokens to enforce limits.
-        Administrators can see email addresses and estimated model costs. Abuse
+        Authorized administrators can view account metadata and usage. Abuse
         controls use keyed identifiers derived from IP addresses, accounts and
         emails. Operational logs can include request IDs, routes, timings and
         status codes.
@@ -102,8 +100,16 @@
       <p>
         From Profile &rarr; Security &amp; Privacy, you can download a personal
         data export in JSON format and configure document retention preferences
-        (keep indefinitely or between 7 and 3650 days) alongside optional
-        analytics and product email settings.
+        alongside optional analytics and product email preferences. The session
+        cookie is required for sign-in. Choosing essential cookies only does
+        not disable sign-in or security features.
+      </p>
+      <p>
+        Retention is off by default (0 days). If you choose 7 to 3650 days,
+        opening your library moves ready or failed files to Trash after that
+        many days since upload, last opening or restoration, whichever happened
+        most recently. Files stay in Trash until you restore or permanently
+        delete them. Permanent deletion is manual.
       </p>
       <h2>Admin access boundary</h2>
       <p>

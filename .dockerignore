@@ -17,6 +17,7 @@
 !frontend/utils/**
 !public/
 !public/privacy.html
+!public/terms.html
 **/__pycache__/
 **/.env*
 **/*.log
