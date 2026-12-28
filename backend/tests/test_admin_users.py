@@ -664,3 +664,61 @@ def test_background_notifications_do_not_extend_admin_session(accounts):
     assert owner.execute("SELECT last_used_at FROM sessions WHERE user_id=%s", (aid,)).fetchone() == previous
     assert client.get("/api/v1/auth/me", headers=admin).status_code == 200
     assert owner.execute("SELECT last_used_at FROM sessions WHERE user_id=%s", (aid,)).fetchone() > previous
+
+
+def test_revoke_admin_requires_confirmed_owner_and_protects_owners(accounts):
+    client, db, create, aid, admin = accounts
+    ordinary, user = create()
+    target, _ = create("admin")
+    peer, _ = create("admin")
+    legacy, _ = create("admin")
+    db.execute("UPDATE users SET admin_role='admin' WHERE id=%s", (target,))
+    db.execute("UPDATE users SET admin_role='owner' WHERE id IN (%s,%s)", (aid, peer))
+    db.execute("UPDATE users SET admin_role=NULL WHERE id=%s", (legacy,))
+
+    def revoke(uid, headers=admin):
+        return client.post(f"/api/v1/admin/team/{uid}/revoke-admin", headers=headers)
+
+    assert revoke(target, user).status_code == 403
+    assert revoke(target).status_code == 403
+    db.execute("UPDATE sessions SET admin_step_up_at=now() WHERE user_id=%s", (aid,))
+    for rank in (None, "viewer", "support", "admin"):
+        db.execute("UPDATE users SET admin_role=%s WHERE id=%s", (rank, aid))
+        assert revoke(target).status_code == 403
+    db.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    for uid in (aid, peer, ordinary, legacy, uuid4()):
+        assert revoke(uid).status_code == 409
+    assert db.execute("SELECT admin_role FROM users WHERE id=%s", (target,)).fetchone() == ("admin",)
+    assert db.execute("SELECT count(*) FROM users WHERE id IN (%s,%s) AND admin_role='owner'",
+                      (aid, peer)).fetchone() == (2,)
+
+
+@pytest.mark.parametrize("rank", ["viewer", "support", "admin"])
+def test_revoke_admin_preserves_library_and_revokes_all_sessions(accounts, rank):
+    client, db, create, aid, admin = accounts
+    uid, old = create("admin")
+    did = uuid4()
+    db.execute("UPDATE users SET admin_role='owner' WHERE id=%s", (aid,))
+    db.execute("UPDATE sessions SET admin_step_up_at=now() WHERE user_id=%s", (aid,))
+    db.execute("UPDATE users SET admin_role=%s WHERE id=%s", (rank, uid))
+    db.execute("""INSERT INTO documents(id,user_id,filename,storage_key,status,size_bytes,page_count)
+                  VALUES(%s,%s,'preserved.pdf',%s,'ready',512,1)""", (did, uid, str(did)))
+    add_session = "INSERT INTO sessions(id,user_id,nonce,expires_at) VALUES(%s,%s,%s,now()+interval '1 hour')"
+    db.execute(add_session, (uuid4(), uid, uuid4()))
+    path = f"/api/v1/admin/team/{uid}/revoke-admin"
+    response = client.post(path, headers=admin)
+    assert response.status_code == 200
+    assert response.json()["role"] == "user" and response.json()["admin_role"] is None
+    assert db.execute("SELECT role,admin_role FROM users WHERE id=%s", (uid,)).fetchone() == ("user", None)
+    assert db.execute("SELECT count(*) FROM sessions WHERE user_id=%s", (uid,)).fetchone() == (0,)
+    assert client.get("/api/v1/auth/me", headers=old).status_code == 401
+    assert client.post(path, headers=admin).status_code == 409
+    assert db.execute(
+        "SELECT count(*) FROM audit_logs WHERE user_id=%s AND action='admin.team.revoke' AND target_id=%s",
+        (aid, str(uid)),
+    ).fetchone() == (1,)
+    sid, nonce = uuid4(), uuid4()
+    db.execute(add_session, (sid, uid, nonce))
+    fresh = {"Authorization": "Bearer " + tokens(uid, sid, nonce)["access_token"]}
+    assert client.get("/api/v1/admin/overview", headers=fresh).status_code == 403
+    assert str(did) in client.get("/api/v1/documents", headers=fresh).text

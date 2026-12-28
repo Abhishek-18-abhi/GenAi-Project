@@ -5423,6 +5423,24 @@
               if (node.isConnected) await loadTeam(mask);
             }, saveBtn);
           wrap.append(select, saveBtn);
+          if (isOwner() && uid && ["admin", "support", "viewer"].includes(memberRole)) {
+            const revoke = document.createElement("button");
+            revoke.type = "button";
+            revoke.className = "danger";
+            revoke.textContent = "Revoke admin access";
+            const label = member.name ? member.name + " (" + shownEmail + ")" : shownEmail;
+            revoke.setAttribute("aria-label", "Revoke admin access for " + label);
+            revoke.onclick = () => run(async () => {
+              if (!confirm(
+                `Revoke admin access for ${label}? They will be signed out on all devices and can sign back in as a regular user. Their documents and plan will stay unchanged.`,
+              )) return;
+              await adminApi("admin/team/" + encodeURIComponent(uid) + "/revoke-admin", "POST");
+              teamAssigneesCache = null;
+              notify("Admin access revoked. They can sign in as a regular user.");
+              if (node.isConnected) await Promise.all([loadTeam(mask), loadTeamSessions(mask)]);
+            }, revoke);
+            wrap.append(revoke);
+          }
           tdActions.append(wrap);
         }
 

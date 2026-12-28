@@ -18,6 +18,13 @@
       "body": {"email": "user@example.org"}
     },
     {
+      "name": "revoke_admin",
+      "method": "POST",
+      "path": "/api/v1/admin/team/{uid}/revoke-admin",
+      "sample_path_params": {"uid": "11111111-1111-4111-8111-111111111111"},
+      "body": null
+    },
+    {
       "name": "update_admin_role",
       "method": "PATCH",
       "path": "/api/v1/admin/team/{uid}/role",

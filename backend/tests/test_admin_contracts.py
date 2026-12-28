@@ -177,6 +177,8 @@ def _mock_owner() -> dict[str, Any]:
 
 def _contract_one_handler(sql: str, params: dict[str, Any]) -> dict[str, Any] | None:
     lower = sql.lower()
+    if "dm_revoke_admin" in lower:
+        return {"previous_rank": "admin"}
     if "dm_promote_admin" in lower:
         return {"promoted": uuid4()}
     if "select admin_step_up_at" in lower:
@@ -313,11 +315,12 @@ def _format_path(template: str, params: dict[str, Any]) -> str:
 def test_admin_contract_has_all_expected_endpoints():
     contract = _load_contract()
     endpoints = contract["endpoints"]
-    assert len(endpoints) == 27
+    assert len(endpoints) == 28
     keys = {(e["method"].upper(), e["path"]) for e in endpoints}
     expected = {
         ("POST", "/api/v1/admin/step-up"),
         ("POST", "/api/v1/admin/team/promote"),
+        ("POST", "/api/v1/admin/team/{uid}/revoke-admin"),
         ("PATCH", "/api/v1/admin/team/{uid}/role"),
         ("DELETE", "/api/v1/admin/team/sessions/{sid}"),
         ("POST", "/api/v1/admin/users/{uid}/notes"),

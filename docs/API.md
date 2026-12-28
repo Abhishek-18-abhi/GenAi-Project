@@ -189,3 +189,7 @@ Receipts and account costs use offset pagination with `more` indicating another 
 ### Administrator promotion
 
 `POST /api/v1/admin/team/promote` accepts only `{"email":"new-admin@example.org"}`. The authenticated caller must have the explicit owner role and recent password confirmation. A verified, active ordinary account becomes an administrator. Existing sessions are revoked and the promotion is audited. Ineligible targets return 409. This endpoint never creates credentials or grants ownership.
+
+### Removing administrator access
+
+`POST /api/v1/admin/team/{uid}/revoke-admin` takes no body. Only an explicit owner with recent password confirmation may return an admin, support or viewer account to the user role. Self, owners, regular accounts and missing targets are ineligible. The role change, session revocation and audit entry commit together.

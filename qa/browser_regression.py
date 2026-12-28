@@ -963,7 +963,18 @@ def check(browser, navigation_only=False):
             promoted.append({"id": "candidate", "name": "Sample Admin", "email": "candidate@example.org", "admin_role": "admin"})
             route.fulfill(json={"ok": True, "admin_role": "admin", "sessions_revoked": True})
         elif name == "admin/team":
-            route.fulfill(json={"items": promoted})
+            route.fulfill(json={"items": [
+                {"id": "self", "name": "Current", "email": email, "admin_role": "owner"},
+                {"id": "other", "name": "Second Owner", "email": "other@example.org", "admin_role": "owner"},
+                *promoted,
+            ]})
+        elif name == "admin/team/candidate/revoke-admin":
+            assert req.method == "POST"
+            if not verified_passwords:
+                route.fulfill(status=403, json={"detail": {"code": "step_up_required"}})
+            else:
+                promoted.clear()
+                route.fulfill(json={"ok": True})
         elif name == "admin/team/sessions":
             route.fulfill(json={"items": []})
         elif name == "admin/step-up":
@@ -1769,6 +1780,22 @@ def check(browser, navigation_only=False):
     page.click("#promoteAdmin button")
     expect(page.locator("#adminTeamList")).to_contain_text("Sample Admin")
     expect(page.locator("#promoteEmail")).to_have_value("")
+    verified_passwords.clear()
+    revoke = page.locator("#adminTeamList").get_by_role("button", name="Revoke admin access", exact=False)
+    expect(revoke).to_have_count(1)
+    page.once("dialog", lambda d: d.dismiss())
+    revoke.click()
+    assert promoted
+    page.once("dialog", lambda d: d.accept())
+    revoke.click()
+    expect(page.locator("#adminStepUpDialog input[type=password]")).to_be_visible()
+    assert promoted
+    page.fill("#adminStepUpDialog input[type=password]", "fixture-password")
+    page.click("#adminStepUpDialog button[type=submit]")
+    expect(page.locator("#adminTeamList")).not_to_contain_text("Sample Admin")
+    expect(page.locator("#adminTeamList")).to_contain_text("Second Owner")
+    expect(revoke).to_have_count(0)
+    assert verified_passwords == [True] and not promoted
     assert not test_checkout_requests
     assert not billing_mutations
     page.close()

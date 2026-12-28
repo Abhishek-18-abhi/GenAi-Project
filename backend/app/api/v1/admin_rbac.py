@@ -80,6 +80,29 @@ async def promote_admin(body: PromoteAdminBody, request: Request, u: CurrentUser
     return {"ok": True, "id": uid, "admin_role": "admin", "sessions_revoked": True}
 
 
+@router.post("/admin/team/{uid}/revoke-admin")
+async def revoke_admin(uid: UUID, request: Request, u: CurrentUser) -> dict:
+    """Remove platform access, keeping the account and its user-owned data."""
+    require_admin_role(u, "owner")
+    if u.get("admin_role") != "owner":
+        raise HTTPException(403, "An explicit owner role is required.")
+    async with db(u["id"]) as s:
+        require_step_up(u, await _fetch_session_step_up(s, u))
+        row = await s.one(
+            "SELECT public.dm_revoke_admin(:sid, :uid) AS previous_rank",
+            sid=u["sid"], uid=uid,
+        )
+        if not row or not row["previous_rank"]:
+            raise HTTPException(409, "Choose an administrator, support member or viewer. Owners are protected.")
+        state = {"role": "user", "admin_role": None, "sessions_revoked": True}
+        await write_admin_audit(
+            s, u, request, "admin.team.revoke", target_id=str(uid),
+            before_state={"role": "admin", "admin_role": row["previous_rank"]},
+            after_state=state,
+        )
+    return {"ok": True, "id": str(uid), **state}
+
+
 @router.get("/admin/team")
 async def list_admin_team(u: CurrentUser) -> dict:
     """List platform administrators (owner only). Emails are masked."""
@@ -207,7 +230,7 @@ async def update_admin_role(
         target = await s.one(
             """SELECT id, email, role, coalesce(admin_role, 'owner') AS admin_role, suspended
                FROM public.users
-               WHERE id = :uid""",
+               WHERE id = :uid FOR UPDATE""",
             uid=uid,
         )
         if not target or target.get("role") != "admin":
