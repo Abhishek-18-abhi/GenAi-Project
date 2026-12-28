@@ -15,12 +15,15 @@ def upgrade():
                       AND role='admin' AND NOT suspended))""")
     op.execute("""CREATE FUNCTION public.dm_period_totals(lo date, hi date)
         RETURNS TABLE(uploads bigint, questions bigint, activated bigint, converted bigint)
-        LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog
-        SET documind.operation='management_report' SET timezone='UTC' AS $$
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+        SET timezone='UTC' AS $$
+        DECLARE prev text := current_setting('documind.operation',true);
         BEGIN
           IF NOT EXISTS (SELECT FROM public.users WHERE id=public.dm_uid()
                          AND role='admin' AND NOT suspended)
              OR lo IS NULL OR hi IS NULL OR hi<lo OR hi-lo>366 THEN RETURN; END IF;
+          -- Neon restricts custom function SET clauses. Scope the flag as in revision 029.
+          PERFORM set_config('documind.operation','management_report',true);
           RETURN QUERY SELECT
             (SELECT count(*) FROM public.documents
               WHERE created_at>=lo AND created_at<hi+1),
@@ -34,6 +37,7 @@ def upgrade():
                 WHERE provider='razorpay' AND status='captured' AND amount_minor>0
                 GROUP BY user_id HAVING min(created_at)>=lo AND min(created_at)<hi+1
             ) first_payments);
+          PERFORM set_config('documind.operation',coalesce(prev,''),true);
         END $$""")
     op.execute(f"REVOKE ALL ON FUNCTION {SIGNATURE} FROM PUBLIC")
     for role in ("documind_app", "documind_web"):
